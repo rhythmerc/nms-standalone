@@ -1,0 +1,11 @@
+# The game's files and anything derived from them never go in the repository
+out/
+generated/
+build*/
+__pycache__/
+.venv/
+*.pak
+*.exe
+*.dll
+*.bin
+*.apk

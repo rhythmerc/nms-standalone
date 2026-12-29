@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds the PC program from lift_all.py's output: pc.sh <its folder>. Then: <its folder>/nms_pc <NMS.exe> --start <record>; NMS_TRACE=1 names every import called.
+set -e
+here=$(cd "$(dirname "$0")" && pwd); out=$1
+ls "$PWD/$out"/obj/*.o > "$out/objects"
+[ "$out/table.o" -nt "$out/src/table.c" ] || clang -O1 -w -c "$out/src/table.c" -o "$out/table.o"
+for f in pc kernel runtime files cpplib more steam vulkan frame window offline; do
+    clang -O2 -g -Wall -Wno-unused-function -fno-strict-aliasing -I "$here/runtime" -I "$here/../../third_party/vulkan" -c "$here/runtime/$f.c" -o "$out/$f.o" &
+    jobs="$jobs $!"
+done
+for j in $jobs; do wait "$j"; done
+clang "$out/pc.o" "$out/kernel.o" "$out/runtime.o" "$out/files.o" "$out/cpplib.o" "$out/more.o" "$out/steam.o" "$out/vulkan.o" "$out/frame.o" "$out/window.o" "$out/offline.o" "$out/table.o" @"$out/objects" -lm -lpthread -ldl -o "$out/nms_pc"
