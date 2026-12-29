@@ -105,22 +105,19 @@ uniform members aside). Still there only: smoke and fog drawn small, whose shade
 the game's. SDL makes the device, without a patch: our library is what SDL takes for Vulkan's loader, and it puts the game's requests into SDL's. The game's calls get the same handles, and
 the one queue has one lock. The game's finished picture is an SDL texture, read where it was drawn. At the main menu our enlarged copy was the game's picture to 0.0007%, at 16.7 ms a frame.
 
-**Next**: where the engine hands on its visible objects (mesh, material, place, cameras); then that planet's terrain and objects in our own renderer beside the game's picture.
+**The visible objects** (build 27085133; read by `src/scene/items.cpp`): the engine draws a list per stage through a function of the kind of object, with the stage's name (`LIT_DEFER_ZE`, `SHADOW_FADE`, ...)
+and the camera. `14190EF50` draws meshes, `1419E2C60` the ground, `14196F4B0` particles (not read yet). The linker puts ours before the first two (`pc.sh`, `--wrap`), so nothing is lifted again for it.
+- A list: order at +0, chunks of 128 entries at +0x48, count at +0x50. An entry, 256 bytes: matrix, +0x60 material, +0xc0 geometry, +0xd0 index count. The ground's has its vertex buffer's number at +0x74.
+- A texture's image is at +0x268 of its resource. (+0x260 is something else that at times equals another image's handle.)
+- The ground is colored by the planet: hue, saturation and value moved from each tile's average to the palette, both in the constants given to its draws.
 
-## What is not like Alien: Isolation
+`NMS_SCENE=<n>:<file>` writes down one frame's lists with their meshes and textures; `scene_view` draws that file with our shaders and the shared upscaler, without the game. First picture, 2026-12-29:
+1,991 meshes and 337 pieces of ground at 1280x720 shown at 120%, 0.8 ms a frame on the RTX 3060 Ti; ship, suit, tower and hills stand where the game's picture has them. Against that picture it lacks:
+- the small plants (not in either function's lists; the frame has 88 indirect draws, which are probably they),
+- skinning (the figure stands with its arms out), transparent and glowing things, shadows, sky, clouds, particles,
+- the game's light: sun and sky colors, haze and tone are placeholders. Ground tiles have hard edges, without the game's mixing, normal maps or its choice for slopes (ours is a guess).
 
-1. **Windows, not Linux.** About 860 imports (Win32, MSVC's C++ library, PlayFab, Steam) need an answer on Android. A:I's
-   came mostly from glibc and SDL. Exceptions are Windows' own kind.
-2. **The world does not stand still.** A:I's TAA finds where a pixel was from its depth alone, as walls do not move, with a
-   small extra picture for what does. Here planets, ships, plants, water and creatures move, terrain changes its detail,
-   and the origin shifts. Its resolve, upscaler and dynamic resolution carry over; the movers' picture has to become a full
-   motion pass. SpaceWarp needs the same.
-3. **Depth from a hand to a planet.** A:I keeps depth in a half float's alpha. That has to be tried at this range early.
-4. **The world is made as it is played**, by the processor as far as seen (no compute job makes terrain). Its cost there, in lifted code on the headset, is the largest unknown.
-5. **Memory.** Not measured. The game's own heap, our renderer and Android share 8 GB.
-6. **VR support helps the game side only**: poses, hands, menus, cockpit and comfort come by answering its OpenVR calls. Its
-   VR renderer is the desktop one, so it saves nothing on drawing.
-7. **It is updated often.** Everything is tied to one build.
+**Next**: the plants; skinning; the game's sun, sky and fog values; then the lists live instead of from a file.
 
 ## Phases
 

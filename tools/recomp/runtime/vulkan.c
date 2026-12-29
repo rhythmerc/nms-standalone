@@ -10,6 +10,7 @@
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
 #include "../../../src/render/render.h"
+#include "scene.h"
 
 enum { WIDTH = 1280, HEIGHT = 720, IMAGES = 8 };
 typedef uint64_t Any(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -98,6 +99,23 @@ static void v_device(CPU* c) {
     fprintf(stderr, "vulkan: device %s, %d\n", about.deviceName, r);
     GIVE((uint32_t)r);
 }
+static void v_buffer(CPU* c) {
+    if (!scene_wanted()) { v_any(c); return; }
+    VkBufferCreateInfo i = *P(VkBufferCreateInfo, 1);
+    i.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    const VkResult r = HOST(vkCreateBuffer)(P(void, 0), &i, NULL, P(VkBuffer, 3));
+    if (!r) scene_buffer(*P(VkBuffer, 3), &i);
+    GIVE((uint32_t)r);
+}
+static void v_image(CPU* c) {
+    if (!scene_wanted()) { v_any(c); return; }
+    VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
+    i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
+    if (!r) scene_image(*P(VkImage, 3), &i);
+    GIVE((uint32_t)r);
+}
+static void v_gone(CPU* c) { if (scene_wanted() && A(1)) scene_gone(A(1)); v_any(c); }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
 static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)
@@ -245,6 +263,7 @@ static void v_present(CPU* c) {
         picture(P(void, 0), n, n->images[which], frame);
         if (render) HOST(vkQueueSubmit)(P(void, 0), 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &n->ours[which].to_us}, VK_NULL_HANDLE);
     }
+    if (!r && scene_wanted()) scene_shown(frame, device, P(void, 0), memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     pthread_mutex_unlock(&queues);
     if (!r && render) {
         char path[512];
@@ -273,7 +292,7 @@ static const Entry own[] = {{"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInst
     {"vkCreateWin32SurfaceKHR", v_surface}, {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", v_capabilities}, {"vkGetPhysicalDeviceWin32PresentationSupportKHR", v_one}, {"vkGetMemoryWin32HandleKHR", v_no},
     {"vkCreateDebugUtilsMessengerEXT", v_messenger}, {"vkCreateSwapchainKHR", v_swapchain}, {"vkGetSwapchainImagesKHR", v_chain_images}, {"vkDestroySwapchainKHR", v_chain_gone}, {"vkAcquireNextImageKHR", v_acquire}, {"vkDestroySurfaceKHR", v_nothing},
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
-    {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_locked}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
+    {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_locked}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }

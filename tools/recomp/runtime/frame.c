@@ -1,10 +1,12 @@
 // Writes down what the game draws in a frame, for tools/assets/frame.py: every pass, draw, copy and compute job, and what they use.
 //   NMS_FRAME=<n>:<file>    everything that is made up to frame n, then the commands submitted for it. Slow while it is on.
 //                           And before them ("used"), how often each pipeline drew or computed until then, how large its target was, and its first and last frame.
+//                           And after it ("frames:"), by which of the game's functions the frame's draws were made: names.sh.
 #define _GNU_SOURCE
 #include "windows.h"
 #define VK_NO_PROTOTYPES
 #include <stdarg.h>
+#include <execinfo.h>
 #include <vulkan/vulkan_core.h>
 
 typedef struct { uint64_t of; char* text; size_t size, room; uint64_t bound; uint32_t w, h; } Buffer;
@@ -44,6 +46,26 @@ static void use(char kind, uint64_t what, uint32_t w, uint32_t h) {
     if (!used[i].kind) used[i] = (Used){what, w, h, 0, now, now, kind};
     used[i].times++, used[i].last = now;
 }
+typedef struct { void* at[24]; int depth; uint32_t times; } Way;
+static Way ways[512];
+static void way(void) {
+    void* at[26];
+    const int n = backtrace(at, 26) - 2; // (without this and frame_note)
+    for (int i = 0; i < 512 && n > 0; i++) {
+        if (ways[i].times && (ways[i].depth != n || memcmp(ways[i].at, at + 2, (size_t)n * sizeof *at))) continue;
+        if (!ways[i].times) memcpy(ways[i].at, at + 2, (size_t)n * sizeof *at), ways[i].depth = n;
+        ways[i].times++;
+        return;
+    }
+}
+static void say_ways(void) {
+    extern const char __executable_start;
+    for (int i = 0; i < 512 && ways[i].times; i++) {
+        fprintf(stderr, "%u draws, frames:", ways[i].times);
+        for (int k = 0; k < ways[i].depth; k++) fprintf(stderr, " +%#lx", (uintptr_t)ways[i].at[k] - (uintptr_t)&__executable_start);
+        fprintf(stderr, "\n");
+    }
+}
 #define SAY(...) fprintf(out, __VA_ARGS__)
 #define T(type, n) ((const type*)A(n))
 #define MADE(n) rd64(A(n))
@@ -51,7 +73,7 @@ static void use(char kind, uint64_t what, uint32_t w, uint32_t h) {
 static void stages(const VkPipelineShaderStageCreateInfo* s, uint32_t n) { for (uint32_t i = 0; i < n; i++) SAY(" %x=%#lx", s[i].stage, (uint64_t)s[i].module); }
 void frame_shown(uint32_t frame) { // after the frame numbered so was handed over: the next one's commands follow
     pthread_mutex_lock(&lock);
-    if (state == 1) { now = frame + 1; if (now == wanted) { for (int i = 0; i < USED; i++) if (used[i].kind) SAY("used %c %#lx %u %u %u %u %u\n", used[i].kind, used[i].what, used[i].w, used[i].h, used[i].times, used[i].first, used[i].last); SAY("frame\n"); } if (now > wanted) SAY("end\n"), fclose(out), state = 2, fprintf(stderr, "vulkan: the frame is written\n"); }
+    if (state == 1) { now = frame + 1; if (now == wanted) { for (int i = 0; i < USED; i++) if (used[i].kind) SAY("used %c %#lx %u %u %u %u %u\n", used[i].kind, used[i].what, used[i].w, used[i].h, used[i].times, used[i].first, used[i].last); SAY("frame\n"); } if (now > wanted) SAY("end\n"), fclose(out), say_ways(), state = 2, fprintf(stderr, "vulkan: the frame is written\n"); }
     pthread_mutex_unlock(&lock);
 }
 void frame_note(CPU* c, const char* name) { // after the call; its arguments are still where they were
@@ -63,7 +85,7 @@ void frame_note(CPU* c, const char* name) { // after the call; its arguments are
         name += 5;
         if (!strcmp(name, "BeginRenderPass")) b->w = T(VkRenderPassBeginInfo, 1)->renderArea.extent.width, b->h = T(VkRenderPassBeginInfo, 1)->renderArea.extent.height;
         else if (!strcmp(name, "BindPipeline")) b->bound = A(2);
-        else if (!strncmp(name, "Draw", 4)) use('d', b->bound, b->w, b->h);
+        else if (!strncmp(name, "Draw", 4)) { use('d', b->bound, b->w, b->h); if (now == wanted) way(); }
         else if (!strncmp(name, "Dispatch", 8)) use('c', b->bound, 0, 0);
         else if (!strncmp(name, "Copy", 4)) use(!strcmp(name, "CopyImageToBuffer") ? 'r' : !strcmp(name, "CopyBufferToImage") ? 't' : !strcmp(name, "CopyBuffer") ? 'b' : 'i', 0, 0, 0);
         if (!strcmp(name, "BeginRenderPass")) {

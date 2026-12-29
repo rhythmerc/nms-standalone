@@ -1,0 +1,9 @@
+// scene.c's side for vulkan.c
+#pragma once
+#define VK_NO_PROTOTYPES
+#include <vulkan/vulkan_core.h>
+int scene_wanted(void);
+void scene_buffer(VkBuffer b, const VkBufferCreateInfo* i);
+void scene_image(VkImage m, const VkImageCreateInfo* i);
+void scene_gone(uint64_t handle);
+void scene_shown(uint32_t frame, VkDevice device, VkQueue queue, uint32_t kind, void* (*host)(const char*)); // kind: of memory, that the processor reads

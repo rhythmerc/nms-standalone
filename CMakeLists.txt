@@ -14,3 +14,9 @@ target_link_libraries(nms_render PRIVATE revisited::engine)
 target_compile_options(nms_render PRIVATE -Wall -Wextra)
 set_target_properties(nms_render PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_link_options(nms_render PRIVATE -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--no-undefined)
+
+# Draws a frame written down by the runtime, without the game (src/tools/scene_view.cpp).
+add_executable(scene_view src/tools/scene_view.cpp src/scene/items.cpp src/scene/capture.cpp src/render/scene_renderer.cpp)
+target_include_directories(scene_view PRIVATE src)
+target_link_libraries(scene_view PRIVATE revisited::engine)
+target_compile_options(scene_view PRIVATE -Wall -Wextra)

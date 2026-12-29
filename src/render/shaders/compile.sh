@@ -1,0 +1,9 @@
+#!/bin/sh
+# Compiles our shaders into compiled/*.h (SPIR-V, as arrays): needs glslangValidator and, for its optimizer, spirv-tools.
+cd "$(dirname "$0")"
+T=$(mktemp -d) && trap 'rm -r "$T"' EXIT
+for f in mesh.vert mesh.frag ground.vert ground.frag; do
+    n=$(echo $f | tr . _)
+    glslangValidator -V --target-env vulkan1.1 -Os $f -o "$T/$n.spv" >/dev/null || glslangValidator -V --target-env vulkan1.1 $f -o "$T/$n.spv" || exit 1
+    { echo "// Made by compile.sh from $f. Do not edit."; echo "#pragma once"; echo "alignas(4) inline constexpr unsigned char ${n}_spv[] = {"; od -An -v -tx1 "$T/$n.spv" | sed 's/ \([0-9a-f][0-9a-f]\)/0x\1,/g'; echo "};"; } > compiled/$n.h
+done
