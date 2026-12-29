@@ -1,9 +1,9 @@
 """What the game drew in a frame that runtime/frame.c wrote down (NMS_FRAME), by pass, with the shaders' names.
   python frame.py <frame.txt> <NMSARC.Shaders.pak> [--passes] [--used]"""
-import argparse, collections, ctypes, os, re, subprocess, sys
+import argparse, collections, ctypes, itertools, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pak import Pak
-ap = argparse.ArgumentParser(); ap.add_argument('frame'); ap.add_argument('shaders'); ap.add_argument('--passes', action='store_true'); ap.add_argument('--used', action='store_true', help='all pipelines used until then')
+ap = argparse.ArgumentParser(); ap.add_argument('frame'); ap.add_argument('shaders'); ap.add_argument('--passes', action='store_true'); ap.add_argument('--blends', action='store_true', help='with --passes: source:destination:operation, Vulkan\'s numbers, in the order drawn'); ap.add_argument('--used', action='store_true', help='all pipelines used until then')
 a = ap.parse_args()
 FORMATS = {9: 'R8', 16: 'RG8', 37: 'RGBA8', 43: 'RGBA8s', 44: 'BGRA8', 64: 'RGB10A2', 70: 'R16', 76: 'R16F', 77: 'RG16', 83: 'RG16F', 91: 'RGBA16', 97: 'RGBA16F', 98: 'R32U', 100: 'R32F', 103: 'RG32F', 109: 'RGBA32F', 122: 'R11G11B10F', 124: 'D16', 126: 'D32F', 129: 'D24S8', 130: 'D32FS8'}
 LOAD, STORE = {0: 'load', 1: 'clear', 2: '-'}, {0: 'store', 1: '-'}
@@ -48,7 +48,7 @@ def label(p, stages=('10', '20', '1')):
     return 'nothing' if p else 'unknown'
 
 passes, now, using = [], None, None
-def new(kind, size='', targets=''): return {'kind': kind, 'size': size, 'targets': targets, 'draws': 0, 'tris': 0, 'instances': 0, 'indirect': 0, 'jobs': 0, 'shaders': collections.Counter(), 'binds': 0}
+def new(kind, size='', targets=''): return {'kind': kind, 'size': size, 'targets': targets, 'draws': 0, 'tris': 0, 'instances': 0, 'indirect': 0, 'jobs': 0, 'shaders': collections.Counter(), 'binds': 0, 'blends': []}
 def run(list_):
     global now, using
     for w in list_:
@@ -68,7 +68,7 @@ def run(list_):
             if now is None: now = new('pass'); passes.append(now)
             if k == 'draw': now['draws'] += 1; now['instances'] += int(w[2]); now['tris'] += int(w[1]) // 3 * int(w[2])
             else: now['indirect'] += int(w[3])
-            now['shaders'][label(using)] += 1
+            now['shaders'][label(using)] += 1; now['blends'].append(pipe.get(using, {}).get('factors', '-'))
         elif k.startswith('dispatch'):
             job = new('compute'); job['jobs'] = 1; job['shaders'][label(using, ('20',))] += 1; passes.append(job)
 for c in order: run(commands[c])
@@ -85,7 +85,7 @@ if a.passes:
         some = passes[n:m]; c = collections.Counter()
         for q in some:
             for s, k in q['shaders'].items(): c[short(s)] += k
-        print('%3d%s %-8s %-10s draws %5d ind %3d tris %8d | %s | %s' % (n, 'x%d' % (m - n) if m - n > 1 else '', p['kind'], p['size'], sum(q['draws'] for q in some), sum(q['indirect'] for q in some), sum(q['tris'] for q in some), ', '.join('%s %d' % x for x in c.most_common(5)), p['targets'])); n = m
+        print('%3d%s %-8s %-10s draws %5d ind %3d tris %8d | %s | %s%s' % (n, 'x%d' % (m - n) if m - n > 1 else '', p['kind'], p['size'], sum(q['draws'] for q in some), sum(q['indirect'] for q in some), sum(q['tris'] for q in some), ', '.join('%s %d' % x for x in c.most_common(5)), p['targets'], '' if not a.blends else ' | ' + ', '.join('%s x%d' % (k, len(list(g))) for q in some for k, g in itertools.groupby(q['blends'])))); n = m
 if a.used:
     all_ = collections.defaultdict(lambda: [0, 1 << 30, 0])
     for kind, p, w, h, times, first, last in used:

@@ -10,10 +10,9 @@ layout(location = 3) in vec4 v_local;
 layout(location = 4) flat in vec3 v_origin;
 layout(set = 2, binding = 0) uniform sampler2DArray tiles;         // hue, saturation, value
 layout(set = 2, binding = 1) uniform sampler2DArray substances;    // and of the tiles from 16 on
-layout(set = 2, binding = 7) uniform sampler2DArray tile_shapes;   // normal, height, roughness
-layout(set = 2, binding = 8) uniform sampler2DArray substance_shapes;
+layout(set = 2, binding = 9) uniform sampler2DArray tile_shapes;   // normal, height, roughness
+layout(set = 2, binding = 10) uniform sampler2DArray substance_shapes;
 layout(set = 3, binding = 1) uniform Tiles { vec4 average[23]; vec4 palette[23]; vec4 whole; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color
-layout(location = 0) out vec4 o_color;
 
 struct Place { vec2 uv, dx, dy; };
 vec3 rgb(vec3 c) { return c.z * mix(vec3(1.0), clamp(abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), c.y); }
@@ -22,16 +21,16 @@ vec3 color_of(uint k, Place p) {
     const vec3 t = k < 16u ? textureGrad(tiles, vec3(p.uv, k), p.dx, p.dy).xyz : textureGrad(substances, vec3(p.uv, k & 15u), p.dx, p.dy).xyz;
     return rgb(vec3(fract(t.x - average[k].x + palette[k].x), clamp(min(palette[k].y, t.y), 0.0, 1.0), clamp(t.z - average[k].z + palette[k].z, 0.0, 1.0)));
 }
-vec3 shape_of(uint k, Place p) { // its normal's x and y, its height
-    const vec3 t = k < 16u ? textureGrad(tile_shapes, vec3(p.uv, k), p.dx, p.dy).xyz : textureGrad(substance_shapes, vec3(p.uv, k & 15u), p.dx, p.dy).xyz;
-    return vec3(t.x * 2.0 - 1.0, 1.0 - t.y * 2.0, clamp((t.z + palette[k].w - 0.5) * max(average[k].w + 1.0, 0.0) + 0.5, 0.0, 1.0));
+vec4 shape_of(uint k, Place p) { // its normal's x and y, its height, how rough it is
+    const vec4 t = k < 16u ? textureGrad(tile_shapes, vec3(p.uv, k), p.dx, p.dy) : textureGrad(substance_shapes, vec3(p.uv, k & 15u), p.dx, p.dy);
+    return vec4(t.x * 2.0 - 1.0, 1.0 - t.y * 2.0, clamp((t.z + palette[k].w - 0.5) * max(average[k].w + 1.0, 0.0) + 0.5, 0.0, 1.0), t.w);
 }
 float over(float low, float high, float share) { // how much of the second shows, where it has `share` of the ground
     return smoothstep(0.0, 1.0, (0.1 - low * (1.0 - share) + high * share) * 5.0);
 }
-struct Mixed { vec3 color; vec2 bent; float high; };
+struct Mixed { vec3 color; vec2 bent; float high, rough; };
 Mixed at_size(uvec4 k, Place p, float second, float level) {
-    vec3 s[4] = vec3[4](vec3(0.0, 0.0, 0.5), vec3(0.0, 0.0, 0.5), vec3(0.0, 0.0, 0.5), vec3(0.0, 0.0, 0.5));
+    vec4 s[4] = vec4[4](vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0));
     if (level < 0.95) {
         if (second < 0.95) s[0] = shape_of(k.x, p);
         if (second > 0.05) s[1] = k.y == k.x && second < 0.95 ? s[0] : shape_of(k.y, p);
@@ -43,10 +42,10 @@ Mixed at_size(uvec4 k, Place p, float second, float level) {
     const float a = over(s[0].z, s[1].z, second), b = over(s[2].z, s[3].z, second);
     const float steep = mix(s[0].z, s[1].z, second), flat_ = mix(s[2].z, s[3].z, second), c = over(steep, flat_, level);
     const float share[4] = float[4]((1.0 - a) * (1.0 - c), a * (1.0 - c), (1.0 - b) * c, b * c);
-    Mixed m = Mixed(vec3(0.0), vec2(0.0), mix(steep, flat_, level));
+    Mixed m = Mixed(vec3(0.0), vec2(0.0), mix(steep, flat_, level), 0.0);
     float all = 0.0;
-    for (int i = 0; i < 4; i++) if (share[i] > 0.05) m.color += color_of(k[i], p) * share[i], m.bent += s[i].xy * share[i], all += share[i];
-    m.color /= all, m.bent /= all;
+    for (int i = 0; i < 4; i++) if (share[i] > 0.05) m.color += color_of(k[i], p) * share[i], m.bent += s[i].xy * share[i], m.rough += s[i].w * share[i], all += share[i];
+    m.color /= all, m.bent /= all, m.rough /= all;
     return m;
 }
 // Slope, its second kind, flat, its second kind. Near by there are finer ones of the first sixteen.
@@ -65,7 +64,7 @@ Mixed both(bool near, Place p, float second, float flatness, float far) {
     if (v_tile.z > 0.05) {
         const Mixed o = at_size(pictures(b, near), p, second, leveled(b, flatness, far));
         const float share = over(m.high, o.high, v_tile.z);
-        m.color = mix(m.color, o.color, share), m.bent = mix(m.bent, o.bent, share);
+        m.color = mix(m.color, o.color, share), m.bent = mix(m.bent, o.bent, share), m.rough = mix(m.rough, o.rough, share);
     }
     return m;
 }
@@ -95,20 +94,20 @@ void main() {
     const vec3 lx = dFdx(v_world), ly = dFdy(v_world);
 #define TURNED(v) (side == 0 ? (v).yzx : side == 1 ? (v).zxy : (v).xyz)
     const vec3 local = TURNED(v_local.xyz), origin = TURNED(v_origin), tx = TURNED(lx), ty = TURNED(ly), tn = TURNED(n);
-    Mixed m = Mixed(vec3(0.0), vec2(0.0), 0.0);
+    Mixed m = Mixed(vec3(0.0), vec2(0.0), 0.0, 0.0);
     t = t <= 0.05 ? 0.0 : t > 0.95 ? 1.0 : t;
     if (t < 1.0) {
         const Mixed o = both(far < 64.0, Place(fract(local.xy * size) + fract(origin.xy * size), tx.xy * size, ty.xy * size), second, flatness, far);
-        m.color += o.color * (1.0 - t), m.bent += o.bent * (1.0 - t);
+        m.color += o.color * (1.0 - t), m.bent += o.bent * (1.0 - t), m.rough += o.rough * (1.0 - t);
     }
     if (t > 0.0) {
         const Mixed o = both(false, Place(fract(local.xy * next) + fract(origin.xy * next), tx.xy * next, ty.xy * next), second, flatness, far);
-        m.color += o.color * t, m.bent += o.bent * t;
+        m.color += o.color * t, m.bent += o.bent * t, m.rough += o.rough * t;
     }
     // The tile's normal, turned as the ground's own is from the side's.
     const vec3 base = vec3(tn.xy, abs(tn.z) + 1.0), bent = vec3(-m.bent, sqrt(max(1.0 - dot(m.bent, m.bent), 0.0)));
     vec3 r = base * dot(base, bent) / base.z - bent;
     r.z *= tn.z < 0.0 ? -1.0 : 1.0;
     r = side == 0 ? r.zxy : side == 1 ? r.yzx : r;
-    o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world), gl_FragCoord.z);
+    o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world, vec4(m.rough, 0.0, 0.365, 0.0)), gl_FragCoord.z);
 }

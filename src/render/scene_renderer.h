@@ -3,6 +3,7 @@
 // Draws what the engine found visible (scene/items.h) with our own shaders, into a color picture that render/temporal.h of the
 // shared engine blends: linear color, the depth (reversed) in alpha.
 
+#include "render/glow.h"
 #include "scene/sky.h"
 
 #include "render/math3d.h"
@@ -10,6 +11,7 @@
 #include <SDL3/SDL_gpu.h>
 
 #include <map>
+#include <memory>
 
 namespace gt3r::render { class GpuContext; class Temporal; struct EyeViews; }
 
@@ -38,6 +40,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
+    struct Work { int passes = 0, draws = 0, indirect = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
 
 private:
@@ -48,8 +51,8 @@ private:
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
-    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0); // shadow: 1 with holes, 2 without
-    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false);
+    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid); // shadow: 1 with holes, 2 without
+    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid);
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
@@ -62,7 +65,7 @@ private:
     Sunlight sun_is_;
     SkyPicture picture_;
     bool sky_new_ = false;
-    SDL_GPUTexture *sky_map_ = nullptr, *no_table_ = nullptr;
+    SDL_GPUTexture *sky_map_ = nullptr, *mirrored_ = nullptr, *no_table_ = nullptr;
     SDL_GPUTransferBuffer* sky_up_ = nullptr;
     SDL_GPUSampler *clamped_ = nullptr, *compared_ = nullptr, *wrapped_ = nullptr;
     SDL_GPUTexture *shadows_ = nullptr, *cloud_map_ = nullptr, *depth_ = nullptr, *none_ = nullptr;
@@ -73,6 +76,8 @@ private:
     std::uint32_t bones_room_ = 0; // bytes
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
+    std::unique_ptr<Glow> glow_;
+    gt3r::render::Mat4 last_view_{};
 };
 
 } // namespace nms

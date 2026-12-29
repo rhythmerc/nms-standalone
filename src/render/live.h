@@ -47,7 +47,10 @@ private:
     int w_ = 0, h_ = 0;
     std::uint32_t frame_ = 0, last_ = 0;
     bool failed_ = false;
-    std::atomic<std::uint64_t> reading_{0}, waited_{0}, drawing_time_{0}; // ns, since the last report
+    std::atomic<std::uint64_t> reading_{0}, waited_{0}, drawing_time_{0};
+    std::uint64_t card_ = 0; // with NMS_TIMES: what ours took on the card, ns, and for how many frames
+    unsigned card_count_ = 0;
+    // ns, since the last report
 };
 Live& live();
 

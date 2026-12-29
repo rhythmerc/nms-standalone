@@ -29,7 +29,7 @@ bool wanted(const List& l) {
     if (l.casts()) return true;
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
-                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
+                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD";
 }
 
 bool moved(const Item& i, const Scene& scene) {
@@ -131,6 +131,14 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     for (Item& i : part.meshes) i.bones += bones;
     f.bones.insert(f.bones.end(), part.bones.begin(), part.bones.end());
     f.materials.merge(part.materials);
+    if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD") {
+        for (Item& i : part.meshes) {
+            i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
+            if (i.way == Item::Light && std::any_of(f.over.begin(), f.over.end(), [&](const Item& o) { return o.way == Item::Light && o.mesh.places == i.mesh.places && o.material == i.material && o.world == i.world; })) continue; // (the engine draws them twice)
+            f.over.push_back(i);
+        }
+        return;
+    }
     std::vector<Item>*meshes = &f.meshes, *grounds = &f.grounds;
     std::vector<Many>* many = &f.many;
     if (list.casts()) {
@@ -158,7 +166,11 @@ Material material_of(const Memory& memory, Address at) {
     memory.read(at + 0xc, name, sizeof name - 1);
     m.name = name;
     m.variant = memory.get<std::uint64_t>(at + 0x1d0);
-    each_value(memory, at, [&](std::uint64_t which, std::string_view, const std::array<float, 4>& v) {
+    m.shines = memory.get<std::uint8_t>(at + 0x1cb) & 1;
+    each_value(memory, at, [&](std::uint64_t which, std::string_view n, const std::array<float, 4>& v) {
+        if (n == "gMaterialParamsVec4") m.how = v;
+        if (n == "gMaterialParams2Vec4") m.more = v;
+        if (n == "gUVScrollStepVec4" && m.variant >> 12 & 1 && !m.hashed()) m.scroll = v;
         if (which == kTint) m.tint = v;
         if (which == kTiles) m.tiles = v;
     });

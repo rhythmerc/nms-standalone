@@ -32,8 +32,12 @@ struct Material {
     bool vertex_colors() const;
     bool skinned() const { return variant >> 1 & 1 && !hashed(); }
     bool hashed() const;
+    bool unlit() const { return variant >> 6 & 1 && !hashed(); }
+    bool shines = false; // of the class that is drawn over everything as a light
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
+    std::array<float, 4> how{1, 0.5f, 0, 0}, more{};               // rough, how much it mirrors, metal, how much light goes through; how much it glows
+    std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
 
@@ -51,6 +55,7 @@ struct Item {
     std::uint32_t count = 0;      // indices; for the ground vertices, three a triangle
     bool wide = false;            // 32-bit indices
     Address material = 0;
+    enum Way : std::uint8_t { Solid, Added, Through, Light } way = Solid; // how it is put over what is behind it
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };
 
@@ -90,7 +95,8 @@ struct Cascade {
 struct Scene {
     std::vector<Cascade> cascades; // the smallest first
     View view{};
-    std::vector<Item> meshes, grounds;
+    float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
+    std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
     std::vector<Many> many;
     std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
     std::unordered_map<Address, Material> materials;

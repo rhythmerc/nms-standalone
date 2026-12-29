@@ -1,0 +1,42 @@
+#pragma once
+
+// The glow round bright things. The scene's shaders write what is bright into bright() beside their colors; make() blurs it, and the next frame's
+// shaders add picture() to their light, before the color tables: so it needs no pass over the whole picture of its own.
+
+#include <SDL3/SDL_gpu.h>
+
+#include <array>
+
+namespace gt3r::render { class GpuContext; }
+
+namespace nms {
+
+class Glow {
+public:
+    static constexpr int kPasses = 11; // of make()
+    static constexpr SDL_GPUTextureFormat kFormat = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
+    Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height); // throws std::runtime_error
+    ~Glow();
+    Glow(const Glow&) = delete;
+    Glow& operator=(const Glow&) = delete;
+    SDL_GPUTexture* bright() const { return bright_; }
+    SDL_GPUTexture* picture() const { return pictures_[0]; } // a quarter of its size a side; of the whole view, whatever part of bright() was drawn
+    void make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part);
+    bool made() const { return made_; }
+
+private:
+    static constexpr int kLevels = 5; // a fourth, an eighth, ... a 64th
+    struct Size { int w, h; };
+    void step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep);
+    SDL_GPUDevice* device_;
+    Size size_;
+    bool made_ = false;
+    SDL_GPUTexture *bright_ = nullptr, *strength_ = nullptr;
+    std::array<SDL_GPUTexture*, kLevels + 1> pictures_{}; // the finished one, then the levels
+    std::array<Size, kLevels> sizes_{};
+    SDL_GPUShader* fragment_ = nullptr;
+    SDL_GPUGraphicsPipeline *mixed_ = nullptr, *strong_ = nullptr;
+    SDL_GPUSampler* sampler_ = nullptr;
+};
+
+} // namespace nms

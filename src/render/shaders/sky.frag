@@ -4,7 +4,6 @@
 layout(location = 0) in vec3 v_to;
 layout(set = 3, binding = 1) uniform Space { vec4 to_sun; vec4 space[2]; vec4 cloud_axis[3]; }; // the clouds' frame; [0].w: how far from straight up their map goes, 0: none. // scene/sky.h, Sky::space
 layout(set = 2, binding = 0) uniform sampler2D clouds; // clouds.frag
-layout(location = 0) out vec4 o_color;
 void main() {
     const vec3 d = normalize(v_to);
     const vec4 air = sky(d);
@@ -15,8 +14,8 @@ void main() {
         const float off = acos(clamp(l.y, -1.0, 1.0)) / cloud_axis[0].w;
         if (off < 1.0) {
             const vec4 cloud = textureLod(clouds, l.xz / max(length(l.xz), 1e-5) * off * 0.5 + 0.5, 0.0);
-            c = c * (1.0 - cloud.a) + cloud.rgb;
+            c = c * (1.0 - cloud.a) + wide(cloud.rgb);
         }
     }
-    o_color = vec4(shown(c), 0.0);
+    o_color = vec4(seen(c, eye.xyz + d * 1e5, 0.0), 0.0);
 }

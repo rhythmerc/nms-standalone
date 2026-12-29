@@ -14,6 +14,7 @@ V operator-(V a, V b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
 V operator*(V a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
 V operator*(V a, V b) { return {a[0] * b[0], a[1] * b[1], a[2] * b[2]}; }
 float dot(V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V cross(V a, V b) { return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}; }
 V normal(V a) { const float l = dot(a, a); return l > 0 ? a * (1 / std::sqrt(l)) : a; }
 V xyz(const std::array<float, 4>& a) { return {a[0], a[1], a[2]}; }
 float clamp01(float x) { return std::clamp(x, 0.f, 1.f); }
@@ -198,9 +199,13 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
     std::array<V, N * N> seen;
     for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
         const float round = (float(x) + 0.5f) / float(N) * 2 - 1, v = (float(y) + 0.5f) / float(N) * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
-        const auto [c, cover] = color_towards(sky, shade, from, up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level);
+        const V d = up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level;
+        const Seen air = color_towards(sky, shade, from, d);
+        const V c = wide(air.color); // (the game's sky and haze are Rec. 709's until they are put into the picture)
+        const float cover = air.cover;
         p.half[std::size_t(y * N + x)] = {half(c[0]), half(c[1]), half(c[2]), half(cover)};
-        seen[std::size_t(y * N + x)] = c;
+        const float narrow = std::pow(std::max(dot(d, sky.sun), 0.f), std::max(sky.space[1][3], 1e-3f));
+        seen[std::size_t(y * N + x)] = c + wide(mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; })) * (0.9f * (1 - clamp01(cover)));
     }
     // All round: the sky above, and below the ground, lit by the same sky and sun.
     const auto look = [&](V d) {
@@ -212,10 +217,27 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
     const auto ray = [&](int i) { const float z = 1 - (float(i) + 0.5f) * 2 / float(kRays), r = std::sqrt(1 - z * z), a = float(i) * 2.3999632f; return V{r * std::cos(a), r * std::sin(a), z}; };
     V above{};
     for (int i = 0; i < kRays; i++) if (const V d = ray(i); dot(d, up) > 0) above = above + look(d) * (4 * dot(d, up) / float(kRays)); // over pi
-    const V below = ground * (above + light.color * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
+    const V below = ground * (above + wide(light.color) * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
     for (int i = 0; i < kRays; i++) {
         const V d = ray(i), c = dot(d, up) > 0 ? look(d) : below;
         for (std::size_t k = 0; k < 3; k++) for (std::size_t a = 0; a < 4; a++) p.ambient[k][a] += c[k] * (a < 3 ? 2 * d[a] : 1) / float(kRays);
+    }
+    for (int k = 0; k < SkyPicture::kRough; k++) for (int y = 0; y < SkyPicture::kHigh; y++) for (int x = 0; x < SkyPicture::kAround; x++) {
+        const float round = (float(x) + 0.5f) / SkyPicture::kAround * 2 - 1, v = (float(y) + 0.5f) / SkyPicture::kHigh * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
+        const V d = up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level;
+        const V a = normal(cross(std::abs(d[2]) < 0.9f ? V{0, 0, 1} : V{1, 0, 0}, d)), b = cross(d, a);
+        const float rough = float(k) / (SkyPicture::kRough - 1), a2 = rough * rough * rough * rough;
+        const int rays = k ? 24 : 1;
+        V sum{};
+        float all = 0;
+        for (int i = 0; i < rays; i++) { // (GGX's)
+            const float u = (float(i) + 0.5f) / float(rays), c = k ? std::sqrt((1 - u) / (1 + (a2 - 1) * u)) : 1, s = std::sqrt(std::max(1 - c * c, 0.f)), turn = float(i) * 2.3999632f;
+            const V h = d * c + a * (s * std::cos(turn)) + b * (s * std::sin(turn)), l = h * (2 * c) - d;
+            const float w = k ? dot(l, d) : 1;
+            if (w > 0) sum = sum + (dot(l, up) > 0 ? look(l) : below) * w, all += w;
+        }
+        sum = sum * (1 / std::max(all, 1e-4f));
+        p.mirrored[std::size_t((k * SkyPicture::kHigh + y) * SkyPicture::kAround + x)] = {half(sum[0]), half(sum[1]), half(sum[2]), 0};
     }
     return p;
 }

@@ -44,6 +44,8 @@ std::array<float, 3> wide(const std::array<float, 3>& rec709);
 struct SkyPicture {
     static constexpr int kSize = 64;
     std::array<std::array<std::uint16_t, 4>, kSize * kSize> half{};
+    static constexpr int kAround = 16, kHigh = 32, kRough = 5;
+    std::array<std::array<std::uint16_t, 4>, kAround * kHigh * kRough> mirrored{}; // the same with the ground below, as a surface mirrors it: one under the other from a mirror to a rough one
     std::array<std::array<float, 4>, 3> ambient{}; // what falls on a surface facing n from all round, over pi: dot(ambient[c], (n, 1))
     std::array<float, 3> forward{};                // level, towards the sun
 };

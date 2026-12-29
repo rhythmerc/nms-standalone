@@ -1,0 +1,28 @@
+#version 450
+// The glow round what is bright (render/glow.h): smaller and smaller pictures of it, then added up from the smallest.
+layout(location = 0) in vec2 v_at;
+layout(set = 2, binding = 0) uniform sampler2D from;
+layout(set = 2, binding = 1) uniform sampler2D other; // the last step: how strong
+layout(set = 3, binding = 0) uniform Step { vec4 part, within; vec4 how; }; // of `from`: the part used, where it begins and its size; its first and last whole texels. how.x: which step; how.y: times; how.zw: one texel
+layout(location = 0) out vec4 o_color;
+vec3 at(vec2 uv) { const vec3 c = textureLod(from, clamp(uv, within.xy, within.zw), 0.0).rgb; return any(isnan(c)) ? vec3(0.0) : min(c, 256.0); }
+void main() {
+    const vec2 uv = part.xy + (v_at * 0.5 + 0.5) * part.zw;
+    if (how.x == 2.0) { // how strong all of it is to be: the less, the more there is
+        vec3 sum = vec3(0.0);
+        for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) sum += sqrt(at(part.xy + (vec2(x, y) + 0.5) / 8.0 * part.zw)) * 3.0;
+        o_color = vec4(4.0 * mix(0.015, 0.485, clamp(8.0 / max(max(sum.r, max(sum.g, sum.b)), 1e-4), 0.0, 1.0)) * how.y);
+        return;
+    }
+    vec3 c = vec3(0.0);
+    if (how.x == 0.0) { // smaller
+        for (float y = -1.0; y < 2.0; y += 2.0) for (float x = -1.0; x < 2.0; x += 2.0) c += at(uv + vec2(x, y) * how.zw);
+        c *= 0.25;
+    } else { // larger: a tent
+        c = at(uv) * 4.0 + (at(uv + how.zw * vec2(1.0, 0.0)) + at(uv - how.zw * vec2(1.0, 0.0)) + at(uv + how.zw * vec2(0.0, 1.0)) + at(uv - how.zw * vec2(0.0, 1.0))) * 2.0
+          + at(uv + how.zw) + at(uv - how.zw) + at(uv + how.zw * vec2(1.0, -1.0)) + at(uv + how.zw * vec2(-1.0, 1.0));
+        c /= 16.0;
+        if (how.x == 3.0) c *= textureLod(other, vec2(0.5), 0.0).r;
+    }
+    o_color = vec4(c * how.y, 1.0);
+}

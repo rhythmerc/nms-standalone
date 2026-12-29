@@ -135,14 +135,31 @@ The game still draws its own frame as well, so its frame time (23 ms) says nothi
 
 `NMS_SCENE=<n>:<file>` writes one frame down; `scene_view` draws that file without the game. `NMS_CLOCK=<seconds since 1970>` sets the game's clock at its start, so that a planet is seen at the same hour each time.
 
+**Colors, gloss, glow.** The engine keeps its sky, haze and clouds in Rec. 709 and turns them to ACEScg as it puts them into the picture; so does ours. Surfaces mirror
+the sky and ground from a small picture made with the sky's (five roughnesses), and the sun by GGX. What is bright, or a light itself, is written beside the color, blurred
+(`render/glow.h`, 11 small passes) and added to the next frame's light before the color tables. Lamps, signs and screens (`LIT_FORWARD`: added, or solid lights; `MBOIT_LIT_FWD`:
+let through, sorted by distance) are drawn after what is solid. Grass glows at night in waves, by the engine's clock (`0x14724a004`).
+
+**What it costs** (`NMS_TIMES=1`; RTX 3060 Ti; one place on foot; both in the same run, so at the same clocks; the game 1280x720, ours 1280x720 made into 1536x864):
+
+| a frame | the game | ours |
+|---|---|---|
+| passes | 172 | 15, and the upscaler's |
+| draws; indirect | 6,497; 84 | 3,239; 124 |
+| triangles, without the indirect | 2.70 M | 1.69 M |
+| the card, day; night | 6.1 ms; 6.0 ms | 2.7 ms; 2.9 ms |
+| the processor | 63 ms on all threads, 15 on the one that presents (game and drawing) | 5.3 ms day, 6.1 ms night (reading the lists, and drawing) |
+
+The game's draws more than ours does (below). Nothing of this is measured on a Quest.
+
 Against the game's picture ours lacks:
-- the fog volumes (`FOG_FROXEL`, 128 m deep) and glow (bloom), which likely make the game's sky and hills paler and warmer than ours; the softening of colors outside the screen's range, where ours are cut off,
-- transparent and glowing things, lamps, stars, particles, gloss and reflections; plants far away (flat pictures),
+- light shafts; the softening of colors outside the screen's range, where ours are cut off (the fog volumes, `FOG_FROXEL`, are empty in the frame recorded),
+- lamps' light on what is round them, stars, particles, refraction; plants far away (flat pictures),
 - menus and the display's text.
 
-At night ours is also clearly darker than the game's; lamps, stars and glowing things are part of that, and whether the moon's light or the light from all round is too weak is not checked.
+At night ours is also clearly darker than the game's; lamps and stars are part of that, and whether the moon's light or the light from all round is too weak is not checked.
 
-**Next**: fog volumes and glow; gloss; glowing and transparent things.
+**Next**: lamps' light (spots and points) on surfaces; stars and nebulae; particles.
 
 ## Phases
 

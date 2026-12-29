@@ -7,7 +7,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(GT3R_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(engine/revisited-engine)
 
-add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/live.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/sky.cpp)
+add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/live.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/sky.cpp)
 target_include_directories(nms_render PRIVATE src)
 target_include_directories(nms_render SYSTEM PRIVATE third_party/vulkan)
 target_link_libraries(nms_render PRIVATE revisited::engine)
@@ -16,7 +16,7 @@ set_target_properties(nms_render PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBIL
 target_link_options(nms_render PRIVATE -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--no-undefined)
 
 # Draws a frame written down by the runtime, without the game (src/tools/scene_view.cpp).
-add_executable(scene_view src/tools/scene_view.cpp src/scene/items.cpp src/scene/sky.cpp src/scene/capture.cpp src/render/scene_renderer.cpp)
+add_executable(scene_view src/tools/scene_view.cpp src/scene/items.cpp src/scene/sky.cpp src/scene/capture.cpp src/render/glow.cpp src/render/scene_renderer.cpp)
 target_include_directories(scene_view PRIVATE src)
 target_link_libraries(scene_view PRIVATE revisited::engine)
 target_compile_options(scene_view PRIVATE -Wall -Wextra)

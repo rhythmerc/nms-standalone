@@ -154,6 +154,7 @@ void frame_note(CPU* c, const char* name) { // after the call; its arguments are
             if (i[k].pVertexInputState) for (uint32_t v = 0; v < i[k].pVertexInputState->vertexBindingDescriptionCount; v++) stride += i[k].pVertexInputState->pVertexBindingDescriptions[v].stride;
             const VkPipelineColorBlendStateCreateInfo* m = i[k].pColorBlendState;
             SAY("graphics %#lx topology=%d stride=%u blend=%d", rd64(A(5) + 8 * k), i[k].pInputAssemblyState ? i[k].pInputAssemblyState->topology : -1, stride, m && m->attachmentCount ? m->pAttachments[0].blendEnable : 0);
+            if (m && m->attachmentCount && m->pAttachments[0].blendEnable) SAY(" factors=%d:%d:%d", m->pAttachments[0].srcColorBlendFactor, m->pAttachments[0].dstColorBlendFactor, m->pAttachments[0].colorBlendOp);
             stages(i[k].pStages, i[k].stageCount);
             SAY("\n");
         }

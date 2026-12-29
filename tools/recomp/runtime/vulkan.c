@@ -194,6 +194,62 @@ static void v_acquire(CPU* c) { // (device, chain, how long, semaphore, fence, w
     GIVE((uint32_t)r);
 }
 static void v_queue(CPU* c) { fprintf(stderr, "vulkan: queue %u of family %u\n", U(2), U(1)); HOST(vkGetDeviceQueue)(P(void, 0), U(1), U(2), P(VkQueue, 3)); if (!first) first = *P(VkQueue, 3); }
+// ---- NMS_TIMES=1: what a frame of the game's costs. The card's time: of its submissions to the queue it presents on, from the first that begins to the last that
+// ends, without the gaps between them. The processor's: of all threads, and of the one that presents.
+enum { SLOTS = 4096, LATER = 10 };
+static struct { VkQueryPool pool; VkCommandBuffer begin[SLOTS], end[SLOTS]; uint32_t frame[SLOTS], next, read, passed; double card, unit; uint64_t last; uint32_t others, counted; } times;
+static int timing(void) { static int on = -1; if (on < 0) on = getenv("NMS_TIMES") != NULL; return on; }
+static int times_ready(void) {
+    if (times.pool) return 1;
+    VkCommandPool pool;
+    VkPhysicalDeviceProperties about;
+    HOST(vkGetPhysicalDeviceProperties)(card, &about), times.unit = (double)about.limits.timestampPeriod / 1e6;
+    if (HOST(vkCreateCommandPool)(device, &(VkCommandPoolCreateInfo){VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}, NULL, &pool)) return 0; // (family 0, as in picture())
+    const VkCommandBufferAllocateInfo a = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, SLOTS};
+    if (HOST(vkAllocateCommandBuffers)(device, &a, times.begin) || HOST(vkAllocateCommandBuffers)(device, &a, times.end)) return 0;
+    if (HOST(vkCreateQueryPool)(device, &(VkQueryPoolCreateInfo){VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * SLOTS}, NULL, &times.pool)) return 0;
+    for (uint32_t k = 0; k < SLOTS; k++) for (int end = 0; end < 2; end++) {
+        const VkCommandBuffer b = end ? times.end[k] : times.begin[k];
+        HOST(vkBeginCommandBuffer)(b, &(VkCommandBufferBeginInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO});
+        if (!end) HOST(vkCmdResetQueryPool)(b, times.pool, 2 * k, 2);
+        HOST(vkCmdWriteTimestamp)(b, end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, times.pool, 2 * k + (uint32_t)end);
+        HOST(vkEndCommandBuffer)(b);
+    }
+    return 1;
+}
+static void v_submit(CPU* c) {
+    pthread_mutex_lock(&queues);
+    const VkSubmitInfo* i = P(VkSubmitInfo, 2);
+    const uint32_t n = U(1);
+    if (!timing() || !device || !n || P(void, 0) != first || !frames || !times_ready()) { if (timing() && n && P(void, 0) != first) times.others++; v_any(c); pthread_mutex_unlock(&queues); return; }
+    VkSubmitInfo all[n];
+    memcpy(all, i, sizeof all);
+    const uint32_t a = i[0].commandBufferCount, z = i[n - 1].commandBufferCount, slot = times.next++ % SLOTS;
+    VkCommandBuffer head[a + 2], tail[z + 2];
+    head[0] = times.begin[slot], memcpy(head + 1, i[0].pCommandBuffers, a * sizeof *head);
+    all[0].pCommandBuffers = head, all[0].commandBufferCount = a + 1;
+    if (n > 1) memcpy(tail, i[n - 1].pCommandBuffers, z * sizeof *tail), tail[z] = times.end[slot], all[n - 1].pCommandBuffers = tail, all[n - 1].commandBufferCount = z + 1;
+    else head[a + 1] = times.end[slot], all[0].commandBufferCount = a + 2;
+    times.frame[slot] = frames;
+    const VkResult r = HOST(vkQueueSubmit)(P(void, 0), n, all, (VkFence)A(3));
+    pthread_mutex_unlock(&queues);
+    GIVE((uint32_t)r);
+}
+static double spent(clockid_t which) { struct timespec t; clock_gettime(which, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
+static void times_shown(uint32_t frame) { // (with `queues` held)
+    for (; times.read < times.next && times.frame[times.read % SLOTS] + LATER < frame; times.read++) {
+        uint64_t t[2];
+        if (HOST(vkGetQueryPoolResults)(device, times.pool, 2 * (times.read % SLOTS), 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { times.passed++; continue; }
+        if (t[0] < times.last) t[0] = times.last;
+        if (t[1] > t[0]) times.card += (double)(t[1] - t[0]) * times.unit, times.last = t[1];
+        times.counted++;
+    }
+    if (frame % 100) return;
+    static double all, one;
+    const double now = spent(CLOCK_PROCESS_CPUTIME_ID), here_ = spent(CLOCK_THREAD_CPUTIME_ID);
+    fprintf(stderr, "vulkan: times to frame %u, a frame: card %.2f ms (%.1f submissions; %.1f to other queues, %u without times), processor %.2f ms on all threads, %.2f on the one that presents\n", frame, times.card / 100, times.counted / 100.0, times.others / 100.0, times.passed, (now - all) / 100, (here_ - one) / 100);
+    times.card = 0, times.counted = times.others = times.passed = 0, all = now, one = here_;
+}
 static void v_locked(CPU* c) { pthread_mutex_lock(&queues); v_any(c); pthread_mutex_unlock(&queues); }
 static int wanted(uint32_t frame) {
     const char* s = getenv("NMS_SHOT");
@@ -266,6 +322,7 @@ static void v_present(CPU* c) {
         picture(P(void, 0), n, n->images[which], frame);
         if (render) HOST(vkQueueSubmit)(P(void, 0), 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &n->ours[which].to_us}, VK_NULL_HANDLE);
     }
+    if (timing()) times_shown(frame);
     if (!r && scene_wanted()) scene_shown(frame, device, P(void, 0), memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     pthread_mutex_unlock(&queues);
     if (!r && render) {
@@ -295,7 +352,7 @@ static const Entry own[] = {{"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInst
     {"vkCreateWin32SurfaceKHR", v_surface}, {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", v_capabilities}, {"vkGetPhysicalDeviceWin32PresentationSupportKHR", v_one}, {"vkGetMemoryWin32HandleKHR", v_no},
     {"vkCreateDebugUtilsMessengerEXT", v_messenger}, {"vkCreateSwapchainKHR", v_swapchain}, {"vkGetSwapchainImagesKHR", v_chain_images}, {"vkDestroySwapchainKHR", v_chain_gone}, {"vkAcquireNextImageKHR", v_acquire}, {"vkDestroySurfaceKHR", v_nothing},
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
-    {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_locked}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
+    {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }

@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <stdexcept>
 #include <sys/uio.h>
@@ -34,6 +35,7 @@ std::string name_at(Address material) {
     return material && !(material & 7) && careful(material + 0xc, name, sizeof name - 1) ? name : std::string{};
 }
 
+const bool times = std::getenv("NMS_TIMES") != nullptr;
 struct Timed {
     std::atomic<std::uint64_t>& to;
     std::uint64_t from = SDL_GetTicksNS();
@@ -124,9 +126,11 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
         std::swap(scene, next_), sun = sun_;
     }
     frame_++;
+    scene.time = own.get<float>(0x14724a004);
     if (failed_ || (scene.meshes.empty() && scene.grounds.empty())) return false;
     drawing_.lock();
     const Timed timed{drawing_time_};
+    if (times) SDL_TimeGPUCommandBuffer(cmd, frame_); // (from here to its end)
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_) {
             w_ = shown_w, h_ = shown_h;
@@ -162,6 +166,12 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
     if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
         SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1);
         SDL_ReleaseGPUFence(gpu()->device(), fence);
+        for (Uint64 tag, begin, end; times && SDL_GetGPUCommandBufferTime(gpu()->device(), &tag, &begin, &end);) card_ += end - begin, card_count_++;
+        if (times && frame_ % 100 == 0 && card_count_ && renderer_) {
+            const auto& w = renderer_->work;
+            std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
+            card_ = 0, card_count_ = 0;
+        }
     }
 }
 void Live::done() { drawing_.unlock(); }
