@@ -1,6 +1,7 @@
-// Our renderer's side of what the game shows. So far: the game's finished picture, read by SDL_GPU where the game drew it, enlarged to 120%.
+// Our renderer's side of what the game shows: our own picture of its frame (live.h), or where there is none, as in the menus, the game's, enlarged to 120%.
 
 #include "render/device.h"
+#include "render/live.h"
 #include "render/gpu_context.h"
 
 #include <SDL3/SDL.h>
@@ -31,7 +32,8 @@ VkCommandBuffer hand_over(VkImage image, VkImageLayout from, VkImageLayout to) {
     vkBeginCommandBuffer(b, &i);
     const VkImageMemoryBarrier m{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, from, to,
                                  VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
-    vkCmdPipelineBarrier(b, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &m);
+    const VkMemoryBarrier rest{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT}; // (what its compute jobs wrote, too)
+    vkCmdPipelineBarrier(b, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &rest, 0, nullptr, 1, &m);
     return vkEndCommandBuffer(b) ? nullptr : b;
 }
 
@@ -94,6 +96,12 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
     }
     SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(d);
     if (!cmd) return;
+    if (live().draw(cmd, ours, int(t->width), int(t->height), int(w), int(h))) {
+        if (file) write(cmd, ours, w, h, file);
+        else live().finish(cmd);
+        live().done();
+        return;
+    }
     SDL_GPUBlitInfo blit{};
     blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height};
     blit.destination = {ours, 0, 0, 0, 0, w, h};
@@ -107,6 +115,9 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
 } // namespace nms
 
 const NmsRender* nms_render(void) {
-    static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop, nms::shown};
+    static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
+        [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
+        [](int kind, const char* context) { return int(nms::live().wants(kind, context)); },
+        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, nms::shown};
     return &all;
 }

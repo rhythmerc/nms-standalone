@@ -6,7 +6,7 @@ layout(location = 1) in vec3 v_normal;
 layout(location = 2) flat in uint v_tile;
 layout(set = 2, binding = 0) uniform sampler2DArray tiles; // hue, saturation, value
 layout(set = 2, binding = 1) uniform sampler2DArray substances;
-layout(set = 3, binding = 1) uniform Planet { vec4 planet; vec4 average[23]; vec4 palette[23]; };
+layout(set = 3, binding = 1) uniform Tiles { vec4 middle; vec4 average[23]; vec4 palette[23]; };
 layout(location = 0) out vec4 o_color;
 vec3 rgb(vec3 c) { return c.z * mix(vec3(1.0), clamp(abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), c.y); }
 // A tile's color, its hue and brightness moved from the picture's own to this planet's.
@@ -15,7 +15,7 @@ vec3 tile(uint k, vec2 uv, vec2 dx, vec2 dy) {
     return rgb(vec3(fract(t.x - average[k].x + palette[k].x), clamp(min(palette[k].y, t.y), 0.0, 1.0), clamp(t.z - average[k].z + palette[k].z, 0.0, 1.0)));
 }
 void main() {
-    const vec3 n = normalize(v_normal), from = v_world - planet.xyz;
+    const vec3 n = normalize(v_normal), from = v_world - middle.xyz;
     const float far = distance(v_world, eye.xyz), flatness = dot(n, normalize(from));
     // The tile for slopes comes two after the one for flat ground (the game's order: flat, its other, slope, its other).
     const uint flat_tile = v_tile, steep_tile = v_tile < 16u ? (v_tile + 1u) & 15u : v_tile;

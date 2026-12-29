@@ -6,8 +6,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -25,6 +27,11 @@ public:
 
 struct Material {
     std::string name;
+    std::uint64_t variant = 0; // of the shader it is made for: its features' bits, or for some a hash
+    enum : std::uint64_t { kGroundTinted = 0x16c449429c694cdf }; // grass: the ground's colors, the texture for its light and dark
+    bool vertex_colors() const;
+    bool skinned() const { return variant >> 1 & 1 && !hashed(); }
+    bool hashed() const;
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
@@ -33,6 +40,8 @@ struct Material {
 struct Mesh {
     std::uint64_t vertices = 0, places = 0, indices = 0; // buffers; `places`: position and texture coordinates, four half floats each
     std::uint32_t stride = 0, frame_at = 0;              // of `vertices`, and where in one its packed normal is
+    std::uint32_t color_at = ~0u;                        // and its color, if it has one
+    std::uint32_t joints_at = ~0u, weights_at = ~0u;     // and what moves it: four bones' numbers, bytes, and their shares, half floats
 };
 
 struct Item {
@@ -41,6 +50,15 @@ struct Item {
     std::uint32_t count = 0;      // indices; for the ground vertices, three a triangle
     bool wide = false;            // 32-bit indices
     Address material = 0;
+    std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
+};
+
+// All of a kind of plant or rock near by, drawn at once: the engine's compute job wrote which of them are seen, and how many.
+struct Many {
+    Item item;                                            // `world`: within one of them; `count` is not used
+    std::uint64_t which = 0, numbers = 0, arguments = 0; // buffers: where each is (176 bytes), the numbers of those seen, the draws' arguments
+    std::uint32_t numbers_at = 0, arguments_at = 0;       // bytes
+    std::array<float, 3> moved{};                         // added to their places
 };
 
 struct Ground { // what all of a planet's ground shares
@@ -54,25 +72,32 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    bool ground = false;
+    enum Kind { Meshes, Ground, ManyOfOne } kind = Meshes;
     std::vector<Address> entries;
 };
 
 struct Scene {
     View view{};
-    std::array<float, 3> sun{}; // towards it
     std::vector<Item> meshes, grounds;
+    std::vector<Many> many;
+    std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
     std::unordered_map<Address, Material> materials;
-    Ground ground;
 };
 
 bool wanted(const List& list); // of the lists in a frame, those that show the scene once, solid
 Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh);
 Item ground_item(const Memory& memory, Address entry, std::uint64_t vertices);
+void add_bones(const Memory& memory, Address entry, Scene& scene, Item& item);
+Many many_item(const Memory& memory, Address entry, const Mesh& mesh, std::span<const std::byte> record); // `record`: the runtime's (scene.c, Many); item.count 0: not to be drawn
 bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh); // `stride` and `frame_at`
+// An entry of a list, whatever its kind, put into `scene` with its material and bones. `there`: how many vertices the ground's buffer has room for.
+struct Buffers { std::uint64_t vertices = 0, places = 0, indices = 0; std::span<const std::byte> many; };
+void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& buffers, std::uint32_t there, Scene& scene);
 View view_of(const Memory& memory, Address call);
 Material material_of(const Memory& memory, Address material);
-// The ground's constants among those its draws were given, by the place of a piece that was drawn.
-Ground ground_of(std::span<const std::byte> constants, const Item& piece);
+Ground ground_of(const Memory& memory, Address material); // from its atmosphere's
+// A material's numbers (its hash and name for each), and its pictures: Vulkan's numbers for the images, 0 for none.
+void each_value(const Memory& memory, Address material, const std::function<void(std::uint64_t, std::string_view, const std::array<float, 4>&)>& tell);
+void each_picture(const Memory& memory, Address material, const std::function<void(std::string_view, std::uint64_t)>& tell);
 
 } // namespace nms

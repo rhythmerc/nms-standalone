@@ -278,7 +278,13 @@ static void k_TlsSetValue(CPU* c) { if (U(0) >= SLOTS) GIVE(0); slots[U(0)] = A(
 
 // ---- Time
 static uint64_t ticks(clockid_t k) { struct timespec t; clock_gettime(k, &t); return (uint64_t)t.tv_sec * 10000000 + (uint64_t)t.tv_nsec / 100; } // of 100 ns, as Windows counts
-static void k_GetSystemTimeAsFileTime(CPU* c) { wr64(A(0), ticks(CLOCK_REALTIME) + 116444736000000000ull); }
+int64_t clock_moved(void) { // NMS_CLOCK=<seconds since 1970>: what the clock says when the game starts, to see a planet at the same hour each time
+    static int64_t by;
+    static int known;
+    if (!known) { const char* s = getenv("NMS_CLOCK"); by = s ? atoll(s) - time(NULL) : 0, known = 1; }
+    return by;
+}
+static void k_GetSystemTimeAsFileTime(CPU* c) { wr64(A(0), ticks(CLOCK_REALTIME) + (uint64_t)(clock_moved() * 10000000) + 116444736000000000ull); }
 static void k_QueryPerformanceCounter(CPU* c) { wr64(A(0), ticks(CLOCK_MONOTONIC)); GIVE(1); }
 static void k_QueryPerformanceFrequency(CPU* c) { wr64(A(0), 10000000); GIVE(1); }
 static void k_GetTickCount64(CPU* c) { GIVE(ticks(CLOCK_MONOTONIC) / 10000); }

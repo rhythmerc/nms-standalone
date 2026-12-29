@@ -106,18 +106,34 @@ the game's. SDL makes the device, without a patch: our library is what SDL takes
 the one queue has one lock. The game's finished picture is an SDL texture, read where it was drawn. At the main menu our enlarged copy was the game's picture to 0.0007%, at 16.7 ms a frame.
 
 **The visible objects** (build 27085133; read by `src/scene/items.cpp`): the engine draws a list per stage through a function of the kind of object, with the stage's name (`LIT_DEFER_ZE`, `SHADOW_FADE`, ...)
-and the camera. `14190EF50` draws meshes, `1419E2C60` the ground, `14196F4B0` particles (not read yet). The linker puts ours before the first two (`pc.sh`, `--wrap`), so nothing is lifted again for it.
+and the camera. `14190EF50` draws meshes, `1419E2C60` the ground, `141988F70` plants and rocks, `14196F4B0` particles (not read yet). The linker puts ours before the first three (`pc.sh`, `--wrap`), so nothing is lifted again for it.
+Several threads draw lists at once.
 - A list: order at +0, chunks of 128 entries at +0x48, count at +0x50. An entry, 256 bytes: matrix, +0x60 material, +0xc0 geometry, +0xd0 index count. The ground's has its vertex buffer's number at +0x74.
 - A texture's image is at +0x268 of its resource. (+0x260 is something else that at times equals another image's handle.)
+- What moves by bones has rows of matrices at +0xc8, their number at +0xdc, and the last frame's after them; joints and weights are in the vertices, by the layout at +0x488 of the geometry.
+- Plants and rocks: an entry is all of a kind near by. A compute job of the game writes which are seen and how many into buffers that the draw reads (`NmsMany` in `render.h`); each has a record of 176 bytes. So the culling still is the game's, on the card.
+- Grass is tinted by the ground's palette, mixed by a noise.
 - The ground is colored by the planet: hue, saturation and value moved from each tile's average to the palette, both in the constants given to its draws.
 
-`NMS_SCENE=<n>:<file>` writes down one frame's lists with their meshes and textures; `scene_view` draws that file with our shaders and the shared upscaler, without the game. First picture, 2026-12-29:
-1,991 meshes and 337 pieces of ground at 1280x720 shown at 120%, 0.8 ms a frame on the RTX 3060 Ti; ship, suit, tower and hills stand where the game's picture has them. Against that picture it lacks:
-- the small plants (not in either function's lists; the frame has 88 indirect draws, which are probably they),
-- skinning (the figure stands with its arms out), transparent and glowing things, shadows, sky, clouds, particles,
-- the game's light: sun and sky colors, haze and tone are placeholders. Ground tiles have hard edges, without the game's mixing, normal maps or its choice for slopes (ours is a guess).
+**The light** (`src/scene/sky.cpp`, `src/render/shaders/light.glsl`): the engine keeps a planet's sky, fog, sun and ground colors on a material per planet, `PLANET<n>ATMOS`, and the last pass's color tables on `POSTPROCESS`; both are found
+by name among its resources. The light that casts shadows, a moon's at night, is in the state of the `LIT_DEFER` draws. The colors are worked with in ACEScg, as the game does. The sky is worked out on the processor into a 64x64 picture (1.3 ms on this PC,
+every eighth frame), which also gives the light from all round and the haze's color.
 
-**Next**: the plants; skinning; the game's sun, sky and fog values; then the lists live instead of from a file.
+**Live** (`src/render/live.cpp`, `NMS_RENDER=1`): each list is read on the thread that draws it, and the frame is drawn when the game shows its own. The game's buffers and images are used where they are: SDL is given the game's
+handles for ones it makes (`borrow()` in `device.cpp`). This is for the PC; on the headset the stand-in has the data instead. 2026-12-29, standing on the planet, 1280x720 shown at 120%: 2,373 items, 1.2 ms a frame to read the lists, 2.0 ms to draw on the processor's side.
+The game still draws its own frame as well, so its frame time (23 ms) says nothing about ours. One start of four failed with a lost device before anything was drawn (the kernel's log: Xid 32); not explained.
+
+`NMS_SCENE=<n>:<file>` writes one frame down; `scene_view` draws that file without the game. `NMS_CLOCK=<seconds since 1970>` sets the game's clock at its start, so that a planet is seen at the same hour each time.
+
+Against the game's picture ours lacks:
+- transparent and glowing things, lamps, shadows, clouds, stars, particles, reflections; plants far away (flat pictures),
+- the ground's mixing of tiles, normal maps and choice for slopes (ours is a guess),
+- the movement of what is animated, for the upscaler: the figure is a little blurred,
+- menus and the display's text.
+
+At night ours is also clearly darker than the game's; lamps, stars and glowing things are part of that, and whether the moon's light or the light from all round is too weak is not checked.
+
+**Next**: that movement; the ground's mixing; shadows.
 
 ## Phases
 

@@ -29,21 +29,23 @@ Capture::Capture(const char* file) {
         if (t == "call") {
             Call c;
             c.list.context.assign(reinterpret_cast<const char*>(b.data()), strnlen(reinterpret_cast<const char*>(b.data()), 32));
-            c.list.ground = u64(48) == 0x1419e2c60, c.at = u64(56);
+            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 ? List::ManyOfOne : List::Meshes, c.at = u64(56);
             calls_.push_back(std::move(c));
         } else if (t == "state") { // (a call's memory is used again by the next: only the views are wanted)
             memory_[what] = b;
+            if (calls_.back().list.context == "LIT_DEFER") sunlight_ = sunlight_of(*this, what);
             calls_.back().at = calls_.size() - 1;
             views_[calls_.size() - 1] = view_of(*this, what);
             memory_.erase(what);
         } else if (t == "extra") {
             memory_.emplace(what + 0x1000000000000000ull, b); // (its piece, looked up below)
         } else if (t == "entry") calls_.back().list.entries.push_back(what), keep(what, b);
-        else if (t == "buffers") calls_.back().buffers.push_back({u64(0), u64(8), u64(16)});
-        else if (t == "bound") calls_.back().constants = b;
+        else if (t == "buffers") calls_.back().buffers.push_back({u64(0), u64(16), u64(8), {}});
+        else if (t == "many") calls_.back().buffers.back().many = b;
+        else if (t == "pass") passes_[reinterpret_cast<const char*>(b.data())] = what;
         else if (t == "memory" || t == "geometry") keep(what, b);
         else if (t == "buffer") buffers_[what] = b;
-        else if (t == "image") pictures_[what] = {u32(0), u32(4), u32(8), u32(12), u32(16), {}};
+        else if (t == "image") pictures_[what] = {u32(0), u32(4), u32(8), u32(12), u32(16), size > 28 ? std::max(u32(28), 1u) : 1u, {}};
         else if (t == "pixels") pictures_[what].bytes = b;
     }
 }
@@ -65,26 +67,13 @@ Scene Capture::scene() const {
     std::unordered_map<std::uint64_t, bool> there; // (the ground's lists have pieces in common)
     for (const Call& c : calls_) {
         const View v = views_.at(c.at);
-        if (c.list.context == "SHADOW_FADE") s.sun = {v.view[2], v.view[6], v.view[10]}; // (its camera looks along the light)
         if (!wanted(c.list)) continue;
         s.view = v;
         for (std::size_t k = 0; k < c.list.entries.size() && k < c.buffers.size(); k++) {
             const Address e = c.list.entries[k];
             const Buffers& b = c.buffers[k];
-            Item i;
-            if (c.list.ground) {
-                if (!there.emplace(b.vertices, true).second) continue;
-                i = ground_item(*this, e, b.vertices);
-                i.count = std::uint32_t(buffer(b.vertices).size() / 24);
-                if (const auto piece = get<Address>(e + 0x1000000000000000ull)) if (const auto n = get<std::uint32_t>(piece + 0x50)) i.count = std::min(i.count, n);
-                if (!s.ground.known) s.ground = ground_of(c.constants, i);
-            } else {
-                Mesh m{b.vertices, b.places, b.indices, 0, 0};
-                if (!b.vertices || !b.places || !b.indices || !mesh_layout(*this, e, m)) continue;
-                i = mesh_item(*this, e, m);
-            }
-            if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(*this, i.material);
-            (c.list.ground ? s.grounds : s.meshes).push_back(i);
+            if (c.list.kind == List::Ground && !there.emplace(b.vertices, true).second) continue;
+            add_entry(*this, c.list.kind, e, get<Address>(e + 0x1000000000000000ull), b, std::uint32_t(buffer(b.vertices).size() / 24), s);
         }
     }
     return s;

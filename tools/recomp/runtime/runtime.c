@@ -239,7 +239,8 @@ static void r_dclass(CPU* c) { GIVE(class_of(fpclassify(c->xmm[0].f64[0]))); }
 static void r_fdsign(CPU* c) { GIVE(c->xmm[0].u32[0] >> 31 << 15); }
 
 // ---- Time, chance, order
-static void r_time64(CPU* c) { const int64_t t = time(NULL); if (A(0)) wr64(A(0), (uint64_t)t); GIVE(t); }
+int64_t clock_moved(void);
+static void r_time64(CPU* c) { const int64_t t = time(NULL) + clock_moved(); if (A(0)) wr64(A(0), (uint64_t)t); GIVE(t); }
 static void r_clock(CPU* c) { GIVE((uint32_t)(clock() / (CLOCKS_PER_SEC / 1000))); }
 static __thread uint32_t chance = 1;
 static void r_rand(CPU* c) { chance = chance * 214013 + 2531011; GIVE(chance >> 16 & 32767); }

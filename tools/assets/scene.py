@@ -5,7 +5,7 @@ import collections, struct, sys
 class Scene:
     def __init__(self, path):
         d = memoryview(open(path, 'rb').read()); p = 0
-        self.calls, self.memory, self.buffer, self.image, self.pixels, self.geometry, self.state = [], {}, {}, {}, {}, {}, {}
+        self.calls, self.memory, self.buffer, self.image, self.pixels, self.geometry, self.state, self.passes = [], {}, {}, {}, {}, {}, {}, {}
         while p + 24 <= len(d):
             tag = bytes(d[p:p + 8]).rstrip(b'\0').decode(); at, n = struct.unpack('<QQ', d[p + 8:p + 24]); b = d[p + 24:p + 24 + n]; p += 24 + n
             if tag == 'call':
@@ -14,10 +14,12 @@ class Scene:
             elif tag == 'after': bound = next(c for c in reversed(self.calls) if c['call'] == at)['bound'] = {}
             elif tag == 'bound': bound[at] = b
             elif tag == 'layout': self.layout = b
+            elif tag == 'pass': self.passes[bytes(b).split(b'\0')[0].decode()] = at
             elif tag == 'state': self.calls[-1]['state'] = b
             elif tag == 'extra': extra = struct.unpack('<Q', b)[0]
             elif tag == 'entry': self.calls[-1]['entries'].append({'at': at, 'bytes': b, 'extra': extra})
             elif tag == 'buffers': self.calls[-1]['entries'][-1]['buffers'] = struct.unpack('<3Q3I', b[:36])
+            elif tag == 'many': self.calls[-1]['entries'][-1]['many'] = struct.unpack('<3Q2I3fI', b[:48])
             else: getattr(self, tag)[at] = b
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 // Vulkan for the lifted game on the PC: its calls go on to the system's own library. The structures are the same on Windows and here (every type has a fixed
 // size), so what changes is where arguments are passed, the window's surface, and what only Windows has. The surface and the swapchain are ours: images that
 // nobody is shown (drivers differ in whether they present without a window).
-//   NMS_RENDER=1: with our renderer (src/render, out/render/libnms_render.so or the file named): it makes the device, and the game's pictures are its own
+//   NMS_RENDER=1: with our renderer (src/render, out/render/libnms_render.so or the file named): it makes the device, the game's pictures are its own, and it draws the engine's lists each frame
 //   NMS_SHOT=<n,n,...> NMS_SHOTS=<folder>: those frames are written there as pictures (.ppm)
 #define _GNU_SOURCE
 #include "windows.h"
@@ -27,7 +27,7 @@ static void open_render(void) {
     if (!file || render) return;
     void* l = dlopen(strchr(file, '/') ? file : "out/render/libnms_render.so", RTLD_NOW | RTLD_LOCAL);
     const NmsRender* (*of)(void) = l ? (const NmsRender* (*)(void))dlsym(l, "nms_render") : NULL;
-    if (of) render = of(); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
+    if (of) render = of(), scene_render(render); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
 }
 
 static void* host(const char* name) {
@@ -100,22 +100,25 @@ static void v_device(CPU* c) {
     GIVE((uint32_t)r);
 }
 static void v_buffer(CPU* c) {
-    if (!scene_wanted()) { v_any(c); return; }
+    if (!scene_wanted() && !render) { v_any(c); return; }
     VkBufferCreateInfo i = *P(VkBufferCreateInfo, 1);
     i.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    if (render) i.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; // (as SDL takes any of its own to be)
     const VkResult r = HOST(vkCreateBuffer)(P(void, 0), &i, NULL, P(VkBuffer, 3));
-    if (!r) scene_buffer(*P(VkBuffer, 3), &i);
+    if (!r && scene_wanted()) scene_buffer(*P(VkBuffer, 3), &i);
+    if (!r && render) render->made(rd64(A(3)), &i, NULL);
     GIVE((uint32_t)r);
 }
 static void v_image(CPU* c) {
-    if (!scene_wanted()) { v_any(c); return; }
+    if (!scene_wanted() && !render) { v_any(c); return; }
     VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
     i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
-    if (!r) scene_image(*P(VkImage, 3), &i);
+    if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
+    if (!r && render) render->made(rd64(A(3)), NULL, &i);
     GIVE((uint32_t)r);
 }
-static void v_gone(CPU* c) { if (scene_wanted() && A(1)) scene_gone(A(1)); v_any(c); }
+static void v_gone(CPU* c) { if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
 static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)

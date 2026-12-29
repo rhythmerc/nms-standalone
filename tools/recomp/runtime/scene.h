@@ -2,6 +2,8 @@
 #pragma once
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
+#include "../../../src/render/render.h"
+void scene_render(const NmsRender* r); // from here on the lists go to it, each frame
 int scene_wanted(void);
 void scene_buffer(VkBuffer b, const VkBufferCreateInfo* i);
 void scene_image(VkImage m, const VkImageCreateInfo* i);

@@ -21,13 +21,28 @@ typedef struct NmsTarget {
     uint32_t width, height;
 } NmsTarget;
 
+// What the engine hands to a draw function, an entry of its list (tools/recomp/runtime/scene.c); src/scene/items.h reads the rest from its memory.
+enum { NMS_MESHES, NMS_GROUND, NMS_MANY_OF_ONE };
+typedef struct NmsMany { uint64_t which, numbers, arguments; uint32_t numbers_at, arguments_at; float moved[3]; uint32_t flags; } NmsMany; // flags: 1 a flat picture, 2 its matrix is not used
+typedef struct NmsEntry {
+    uint64_t entry, group;                // addresses; of the ground its piece
+    uint64_t vertices, places, indices;   // Vulkan's buffers
+    NmsMany many;                         // which 0: none
+} NmsEntry;
+
 typedef struct NmsRender {
     // The game's own calls of these names. `queue`: held for whatever is done with the shared queue, by both sides.
     VkResult (*instance)(const VkInstanceCreateInfo* asked, pthread_mutex_t* queue, VkInstance* made);
     VkResult (*device)(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, VkDevice* made);
     VkResult (*target)(uint32_t width, uint32_t height, VkFormat format, VkImageUsageFlags usage, NmsTarget* made);
     void (*drop)(NmsTarget* target);
-    // The game has shown `target` and `to_us` is submitted. `file`: also write what we make of it there (.ppm), or null.
+    // The game's buffers and images, from vkCreate* on and until before vkDestroy*; one of the first two is null.
+    void (*made)(uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
+    void (*gone)(uint64_t handle);
+    // From any thread, while the engine draws a list: whether it is one of those we draw; and then what is in it.
+    int (*wants)(int kind, const char* context);
+    void (*list)(int kind, const char* context, uint64_t call, const NmsEntry* entries, uint32_t count);
+    // The game has shown `target` and `to_us` is submitted. `file`: also write our picture there (.ppm), or null.
     void (*shown)(const NmsTarget* target, uint32_t frame, const char* file);
 } NmsRender;
 

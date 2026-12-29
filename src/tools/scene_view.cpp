@@ -1,6 +1,7 @@
 // Draws a frame the runtime wrote down (NMS_SCENE) with our renderer, without the game:
 //   scene_view <scene.bin> <picture.ppm> [width height] [frames]
 
+#include "render/formats.h"
 #include "render/gpu_context.h"
 #include "render/scene_renderer.h"
 #include "render/temporal.h"
@@ -20,23 +21,6 @@ using namespace gt3r::render;
 
 namespace {
 
-struct Format { SDL_GPUTextureFormat format; std::uint32_t block, bytes; bool linear; };
-Format format_of(std::uint32_t vk) {
-    switch (vk) {
-    case 37: return {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 4, false};
-    case 43: return {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, 1, 4, true};
-    case 131: case 133: return {SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM, 4, 8, false};
-    case 132: case 134: return {SDL_GPU_TEXTUREFORMAT_BC1_RGBA_UNORM_SRGB, 4, 8, true};
-    case 137: return {SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM, 4, 16, false};
-    case 138: return {SDL_GPU_TEXTUREFORMAT_BC3_RGBA_UNORM_SRGB, 4, 16, true};
-    case 139: return {SDL_GPU_TEXTUREFORMAT_BC4_R_UNORM, 4, 8, false};
-    case 141: return {SDL_GPU_TEXTUREFORMAT_BC5_RG_UNORM, 4, 16, false};
-    case 145: return {SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM, 4, 16, false};
-    case 146: return {SDL_GPU_TEXTUREFORMAT_BC7_RGBA_UNORM_SRGB, 4, 16, true};
-    default: return {SDL_GPU_TEXTUREFORMAT_INVALID, 1, 0, false};
-    }
-}
-
 class Loaded : public Resources {
 public:
     Loaded(SDL_GPUDevice* device, const Capture& capture) : device_(device), capture_(capture) {}
@@ -48,7 +32,7 @@ public:
         const auto [i, is_new] = buffers_.try_emplace(which);
         const auto bytes = capture_.buffer(which);
         if (!is_new || bytes.empty()) return i->second;
-        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX, Uint32(bytes.size()), 0};
+        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(bytes.size()), 0};
         i->second = SDL_CreateGPUBuffer(device_, &info);
         upload(bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
             const SDL_GPUTransferBufferLocation from{up, 0};
@@ -66,18 +50,18 @@ public:
             std::printf("  picture %llx is missing (format %u, %ux%u, %u layers)\n", static_cast<unsigned long long>(which), p.format, p.width, p.height, p.layers);
             return i->second;
         }
-        const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, p.width, p.height, p.layers, p.levels, SDL_GPU_SAMPLECOUNT_1, 0};
-        i->second = {SDL_CreateGPUTexture(device_, &info), f.linear};
+        const SDL_GPUTextureCreateInfo info{p.depth > 1 ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, p.width, p.height, p.depth > 1 ? p.depth : p.layers, p.levels, SDL_GPU_SAMPLECOUNT_1, 0};
+        i->second = {SDL_CreateGPUTexture(device_, &info)};
         upload(p.bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
             std::size_t at = 0;
             for (Uint32 level = 0; level < p.levels; level++) {
-                const Uint32 w = std::max(p.width >> level, 1u), h = std::max(p.height >> level, 1u);
-                const std::size_t size = std::size_t((w + f.block - 1) / f.block) * ((h + f.block - 1) / f.block) * f.bytes;
+                const Uint32 w = std::max(p.width >> level, 1u), h = std::max(p.height >> level, 1u), deep = std::max(p.depth >> level, 1u);
+                const std::size_t size = std::size_t((w + f.block - 1) / f.block) * ((h + f.block - 1) / f.block) * f.bytes * deep;
                 at = (at + 15) & ~std::size_t(15);
                 for (Uint32 layer = 0; layer < p.layers; layer++, at += size) {
                     if (at + size > p.bytes.size()) return;
                     const SDL_GPUTextureTransferInfo from{up, Uint32(at), 0, 0};
-                    const SDL_GPUTextureRegion to{i->second.texture, level, layer, 0, 0, 0, w, h, 1};
+                    const SDL_GPUTextureRegion to{i->second.texture, level, layer, 0, 0, 0, w, h, deep};
                     SDL_UploadToGPUTexture(copy, &from, &to, false);
                 }
             }
@@ -107,9 +91,12 @@ private:
 int run(int argc, char** argv) {
     const Capture capture(argv[1]);
     const Scene scene = capture.scene();
+    const Vec3 eye = SceneRenderer::views(scene).eye[0];
+    const Sky sky = capture.sky({eye.x, eye.y, eye.z});
+    const Sunlight& sun = capture.sunlight();
     const int width = argc > 4 ? std::atoi(argv[3]) : 1280, height = argc > 4 ? std::atoi(argv[4]) : 720, frames = argc > 5 ? std::atoi(argv[5]) : 32;
-    std::printf("%zu meshes, %zu pieces of ground, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f\n", scene.meshes.size(), scene.grounds.size(), scene.materials.size(),
-                scene.ground.known ? "found" : "not found", double(scene.ground.planet[0]), double(scene.ground.planet[1]), double(scene.ground.planet[2]), double(scene.sun[0]), double(scene.sun[1]), double(scene.sun[2]));
+    std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
+                sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
 
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
@@ -124,6 +111,9 @@ int run(int argc, char** argv) {
     temporal.set_part(width, height, shown_w, shown_h);
     SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h);
     Loaded resources(device, capture);
+    const Uint64 before = SDL_GetTicksNS();
+    renderer.light(sky, sun, scene);
+    std::printf("the sky's picture: %.2f ms\n", double(SDL_GetTicksNS() - before) / 1e6);
     const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(shown_w), Uint32(shown_h), 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     SDL_GPUTexture* const target = SDL_CreateGPUTexture(device, &ti);
     const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4), 0};

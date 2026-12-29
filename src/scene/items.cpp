@@ -1,6 +1,7 @@
 #include "scene/items.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 
 namespace nms {
@@ -8,6 +9,7 @@ namespace {
 
 // Names' hashes, as the engine keeps them.
 constexpr std::uint64_t kTint = 0xd1c56a9a05fd4721, kTiles = 0x3b612e0713f73aac;
+constexpr std::uint64_t kPlanet = 0xb3b0f3ea38e74c37, kAverage = 0xb65cf0a7a73b2241, kPalette = 0x476809c08866f07b;
 
 std::string text(const Memory& memory, Address at) { // a std::string of the engine's: short ones are in place
     char s[16]{};
@@ -20,8 +22,12 @@ std::string text(const Memory& memory, Address at) { // a std::string of the eng
 
 } // namespace
 
+bool Material::hashed() const { return std::popcount(variant) >= 16; } // (no shader has as many features)
+bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
+
 bool wanted(const List& l) {
-    return l.ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
+    if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
+    return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
                     : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
 }
 
@@ -35,6 +41,29 @@ Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh) {
     i.count = memory.get<std::uint32_t>(entry + 0xd0);
     i.wide = !(memory.get<std::uint8_t>(entry + 0xdf) & 0x40);
     return i;
+}
+
+void add_bones(const Memory& memory, Address entry, Scene& scene, Item& item) {
+    const auto rows = memory.get<Address>(entry + 0xc8);
+    const std::uint32_t count = memory.get<std::uint16_t>(entry + 0xdc);
+    if (!rows || !count || item.mesh.joints_at == ~0u || item.mesh.weights_at == ~0u) return;
+    const std::size_t at = scene.bones.size();
+    scene.bones.resize(at + 2 * count);
+    if (memory.read(rows, &scene.bones[at], 32 * count)) item.bones = std::uint32_t(at), item.bone_rows = count;
+    else scene.bones.resize(at);
+}
+
+Many many_item(const Memory& memory, Address entry, const Mesh& mesh, std::span<const std::byte> record) {
+    struct { std::uint64_t which, numbers, arguments; std::uint32_t numbers_at, arguments_at; float moved[3]; std::uint32_t flags; } r{};
+    std::memcpy(&r, record.data(), std::min(sizeof r, record.size()));
+    Many m;
+    m.item = mesh_item(memory, entry, mesh);
+    m.which = r.which, m.numbers = r.numbers, m.arguments = r.arguments, m.numbers_at = r.numbers_at, m.arguments_at = r.arguments_at;
+    std::copy_n(r.moved, 3, m.moved.begin());
+    if (r.flags & 2) m.item.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    else for (std::size_t k = 0; k < 3; k++) m.item.world[12 + k] -= r.moved[k];
+    if (r.flags & 1 || !r.which || !r.numbers || !r.arguments) m.item.count = 0; // (flat pictures of what is far: not yet)
+    return m;
 }
 
 Item ground_item(const Memory& memory, Address entry, std::uint64_t vertices) {
@@ -52,11 +81,39 @@ bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh) {
     const auto count = memory.get<std::uint32_t>(geometry + 0x488);
     if (!geometry || !count || count > 16) return false;
     mesh.stride = memory.get<std::uint32_t>(geometry + 0x48c);
+    bool found = false;
     for (std::uint32_t k = 0; k < count; k++) { // elements of 12 bytes: whether instanced, OpenGL's type, normalized, offset, meaning, size
         const Address e = geometry + 0x498 + 12 * k;
-        if (memory.get<std::uint8_t>(e + 10) == 11) { mesh.frame_at = memory.get<std::uint8_t>(e + 9); return true; }
+        const auto what = memory.get<std::uint8_t>(e + 10);
+        if (what == 11) mesh.frame_at = memory.get<std::uint8_t>(e + 9), found = true;
+        if (what == 4) mesh.color_at = memory.get<std::uint8_t>(e + 9);
+        if (what == 5) mesh.joints_at = memory.get<std::uint8_t>(e + 9);
+        if (what == 6) mesh.weights_at = memory.get<std::uint8_t>(e + 9);
     }
-    return false;
+    return found;
+}
+
+void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& b, std::uint32_t there, Scene& s) {
+    Item i;
+    if (kind == List::Ground) {
+        i = ground_item(memory, entry, b.vertices), i.count = there;
+        if (group) if (const auto n = memory.get<std::uint32_t>(group + 0x50)) i.count = std::min(i.count, n);
+    } else {
+        Mesh m{b.vertices, b.places, b.indices};
+        if (!b.vertices || !b.places || !b.indices || !mesh_layout(memory, entry, m)) return;
+        if (kind == List::ManyOfOne) {
+            if (b.many.empty()) return;
+            const Many m2 = many_item(memory, entry, m, b.many);
+            if (!m2.item.count) return;
+            if (!s.materials.contains(m2.item.material)) s.materials[m2.item.material] = material_of(memory, m2.item.material);
+            s.many.push_back(m2);
+            return;
+        }
+        i = mesh_item(memory, entry, m);
+    }
+    if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(memory, i.material);
+    if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
+    (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
 }
 
 View view_of(const Memory& memory, Address call) {
@@ -71,38 +128,50 @@ Material material_of(const Memory& memory, Address at) {
     char name[0x100]{};
     memory.read(at + 0xc, name, sizeof name - 1);
     m.name = name;
-    const auto constants = memory.get<Address>(at + 0x1f8), constants_end = memory.get<Address>(at + 0x200);
-    if (constants_end - constants < 0x40 * 64) for (Address c = constants; c < constants_end; c += 0x40) {
-        const auto which = memory.get<std::uint64_t>(c);
-        if (which == kTint) memory.read(c + 0x10, m.tint.data(), sizeof m.tint);
-        if (which == kTiles) memory.read(c + 0x10, m.tiles.data(), sizeof m.tiles);
-    }
-    const auto samplers = memory.get<Address>(at + 0x268), samplers_end = memory.get<Address>(at + 0x270);
-    if (samplers_end - samplers < 0x68 * 32) for (Address s = samplers; s < samplers_end; s += 0x68) {
-        const auto texture = memory.get<Address>(s + 0x48);
-        const auto image = texture ? memory.get<std::uint64_t>(texture + 0x268) : 0;
-        const std::string n = text(memory, s);
+    m.variant = memory.get<std::uint64_t>(at + 0x1d0);
+    each_value(memory, at, [&](std::uint64_t which, std::string_view, const std::array<float, 4>& v) {
+        if (which == kTint) m.tint = v;
+        if (which == kTiles) m.tiles = v;
+    });
+    each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
         if (n == "gDiffuseMap") m.color = image;
         else if (n == "gNormalMap") m.normal = image;
         else if (n == "gMasksMap") m.masks = image;
         else if (n == "gSubstanceDiffuseMap") m.substance = image;
-    }
+    });
     return m;
 }
 
-Ground ground_of(std::span<const std::byte> constants, const Item& piece) {
-    // The terrain shaders' block: the piece's matrix, the planet's place, the tiles' colors in the picture and on this planet.
-    enum { kPlace = 256 + 48, kPlanet = 400, kAverage = 1152, kPalette = 1520, kSize = 2112 };
+Ground ground_of(const Memory& memory, Address material) {
     Ground g;
-    for (std::size_t at = 0; at + kSize <= constants.size(); at += 16) {
-        if (std::memcmp(constants.data() + at + kPlace, piece.world.data() + 12, 12)) continue;
-        std::memcpy(g.planet.data(), constants.data() + at + kPlanet, sizeof g.planet);
-        std::memcpy(g.average.data(), constants.data() + at + kAverage, sizeof g.average);
-        std::memcpy(g.palette.data(), constants.data() + at + kPalette, sizeof g.palette);
-        g.known = std::any_of(g.palette.begin(), g.palette.end(), [](const auto& c) { return c[2] > 0; });
-        if (g.known) break;
+    std::array<float, 4> planet{};
+    for (Address c = memory.get<Address>(material + 0x1f8), end = memory.get<Address>(material + 0x200), n = 0; c < end && n < 64; c += 0x40, n++) {
+        const auto which = memory.get<std::uint64_t>(c);
+        const auto row = memory.get<Address>(c + 0x20);
+        if (which == kPlanet) memory.read(c + 0x10, planet.data(), sizeof planet);
+        if (which == kAverage) memory.read(row, g.average.data(), sizeof g.average);
+        if (which == kPalette) g.known = memory.read(row, g.palette.data(), sizeof g.palette);
     }
+    std::copy_n(planet.begin(), 3, g.planet.begin());
     return g;
+}
+
+void each_value(const Memory& memory, Address material, const std::function<void(std::uint64_t, std::string_view, const std::array<float, 4>&)>& tell) {
+    const auto from = memory.get<Address>(material + 0x1f8), end = memory.get<Address>(material + 0x200);
+    if (end - from < 0x40 * 64) for (Address c = from; c < end; c += 0x40) {
+        std::array<float, 4> v{};
+        char name[64]{};
+        memory.read(c + 0x10, v.data(), sizeof v), memory.read(memory.get<Address>(c + 0x30), name, sizeof name - 1);
+        tell(memory.get<std::uint64_t>(c), name, v);
+    }
+}
+
+void each_picture(const Memory& memory, Address material, const std::function<void(std::string_view, std::uint64_t)>& tell) {
+    const auto from = memory.get<Address>(material + 0x268), end = memory.get<Address>(material + 0x270);
+    if (end - from < 0x68 * 32) for (Address s = from; s < end; s += 0x68) {
+        const auto texture = memory.get<Address>(s + 0x48);
+        tell(text(memory, s), texture ? memory.get<std::uint64_t>(texture + 0x268) : 0);
+    }
 }
 
 } // namespace nms

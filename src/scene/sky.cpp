@@ -1,0 +1,195 @@
+#include "scene/sky.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numbers>
+
+namespace nms {
+namespace {
+
+using V = std::array<float, 3>;
+V operator+(V a, V b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+V operator-(V a, V b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+V operator*(V a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+V operator*(V a, V b) { return {a[0] * b[0], a[1] * b[1], a[2] * b[2]}; }
+float dot(V a, V b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+V normal(V a) { const float l = dot(a, a); return l > 0 ? a * (1 / std::sqrt(l)) : a; }
+V xyz(const std::array<float, 4>& a) { return {a[0], a[1], a[2]}; }
+float clamp01(float x) { return std::clamp(x, 0.f, 1.f); }
+float smooth(float a, float b, float x) { const float t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
+template <class F> V mix(V a, V b, F t) { V r; for (std::size_t c = 0; c < 3; c++) { const float w = clamp01(t(c)); r[c] = a[c] + (b[c] - a[c]) * w; } return r; }
+
+std::uint16_t half(float f) {
+    f = std::clamp(f, 0.f, 65504.f);
+    if (f < 6.1e-5f) return std::uint16_t(f * 16777216.f);
+    std::uint32_t b;
+    std::memcpy(&b, &f, 4);
+    return std::uint16_t((b - 0x38000000u + 0x1000u) >> 13);
+}
+
+// Places are in planets' radii here, and the air is 0.08 of one high; its density falls to 1/e in `height`.
+// How much air the sunlight came through, by how high it arrives and how steeply: in steps that grow, as it thins out quickly.
+struct Shade {
+    static constexpr int kHigh = 24, kSteep = 48;
+    std::array<float, kHigh * kSteep> passed{};
+    float height;
+    explicit Shade(float h) : height(h) {
+        for (int y = 0; y < kHigh; y++) for (int x = 0; x < kSteep; x++) {
+            const float r = 0.99f + 0.09f * float(y) / (kHigh - 1), steep = float(x) / (kSteep - 1) * 2 - 1;
+            float& sum = passed[std::size_t(y * kSteep + x)];
+            for (int k = 0; k < 10; k++) {
+                const auto to = [](int n) { const float t = float(n) / 10; return t * t * t; };
+                const float t = (to(k) + to(k + 1)) / 2;
+                sum += std::exp((1 - std::sqrt(r * r + t * t + 2 * r * t * steep)) / height) * (to(k + 1) - to(k));
+            }
+        }
+    }
+    float at(float r, float steep) const {
+        const float y = std::clamp((r - 0.99f) / 0.09f, 0.f, 1.f) * (kHigh - 1), x = std::clamp(steep * 0.5f + 0.5f, 0.f, 1.f) * (kSteep - 1);
+        const int j = std::min(int(y), kHigh - 2), i = std::min(int(x), kSteep - 2);
+        const float v = y - float(j), u = x - float(i);
+        const float* const p = &passed[std::size_t(j * kSteep + i)];
+        return (p[0] * (1 - u) + p[1] * u) * (1 - v) + (p[kSteep] * (1 - u) + p[kSteep + 1] * u) * v;
+    }
+};
+
+// Light scattered once towards `from` along `d`.
+float scattered(const Shade& shade, V from, V d, V sun, float density) {
+    const float along = dot(from, d), in = along * along + 1.08f * 1.08f - dot(from, from);
+    if (in < 0) return 0;
+    const float step = std::max(-along + std::sqrt(in), 0.f) / 8, weight = step * 0.5f;
+    float sum = 0, passed = 0;
+    for (int i = 0; i < 8; i++) {
+        const V p = from + d * (step * float(i));
+        const float r = std::sqrt(dot(p, p)), here = std::exp((1 - r) / shade.height);
+        passed += here;
+        sum += here * std::exp(-density * 4 * std::numbers::pi_v<float> * (shade.at(r, dot(p, sun) / r) + passed * weight));
+    }
+    return std::isfinite(sum) ? sum * weight : 0;
+}
+
+struct Seen { V color; float cover; }; // cover: of what is behind the air
+
+Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
+    const float light = scattered(shade, from, d, s.sun, s.scattering[3]), to_sun = dot(s.sun, d), round = 1 + to_sun * to_sun;
+    const float ray = s.strength * s.scattering[3] * 0.75f * round * light, g = s.upper[3];
+    const float glow = 1.5f * (1 - g * g) / (2 + g * g) * round / std::pow(std::max(1 + g * g - 2 * g * to_sun, 1e-4f), 1.5f);
+    const V fast = xyz(s.gradient), bright{s.color[3], s.color[3], s.color[3]}, horizon = xyz(s.horizon) * s.horizon[3];
+    V c = mix(xyz(s.upper) * bright, xyz(s.color) * bright, [&](std::size_t k) { return fast[k] * std::max(ray - s.upper_how[0], 0.f) * s.gradient[3]; });
+    c = mix(c, xyz(s.solar) * bright, [&](std::size_t k) { return s.sunlight[k] * s.solar[3] * glow * light * fast[k]; });
+    c = mix(c, horizon, [&](std::size_t k) {
+        const float e = fast[k] * std::min(s.scattering[0], 0.35f);
+        return smooth(std::min(0.1f + e, 0.45f), std::max(0.8f - e, 0.451f), ray * s.scattering[2]) * fast[k];
+    });
+    const float down = smooth(0, 0.2f, -dot(d, normal(from)));
+    c = mix(c, horizon, [&](std::size_t) { return down; });
+    return {{clamp01(c[0]), clamp01(c[1]), clamp01(c[2])}, std::lerp(s.color[3], s.horizon[3], smooth(0.1f, 0.55f, ray * s.scattering[2]))};
+}
+
+// The names' hashes, as the materials have them.
+enum : std::uint64_t {
+    kFog = 0x43acc22646365bbe, kFogColor = 0x43aaaf192f36acee, kLowFog = 0x6f9672242b913157, kLowFogColor = 0x6f945f1714918287, kScattering = 0x0d950eeab3dda1d6,
+    kSunlight = 0x74ee154f02474d88, kSun = 0x71e811f728eb7869, kHorizon = 0x7add33ced5d8f5bb, kColor = 0x6e26521ed3c17189, kGradient = 0x482d41ad40c19ed4,
+    kUpper = 0x6e1edfb8f8aa4d95, kUpperHow = 0x6e20f2c60fa9fc65, kSolar = 0x258f0d1275919cea, kPlanet = 0xb3b0f3ea38e74c37, kWater = 0x15718d919d12afdd,
+    kSpace = 0x0b644a0710c15fa6, kSpaceSun = 0x0b644a0710d37827,
+};
+
+} // namespace
+
+V wide(const V& c) {
+    return {0.613097f * c[0] + 0.339523f * c[1] + 0.047379f * c[2], 0.070194f * c[0] + 0.916354f * c[1] + 0.013452f * c[2], 0.020616f * c[0] + 0.109570f * c[1] + 0.869815f * c[2]};
+}
+
+Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass) {
+    Sky s;
+    std::array<float, 4> planet{}, sun{};
+    each_value(memory, atmosphere, [&](std::uint64_t which, std::string_view, const std::array<float, 4>& v) {
+        switch (which) {
+        case kFog: s.fog = v; break;
+        case kFogColor: s.fog_color = v; break;
+        case kLowFog: s.low_fog = v; break;
+        case kLowFogColor: s.low_fog_color = v; break;
+        case kScattering: s.scattering = v; break;
+        case kSunlight: s.sunlight = v; break;
+        case kSun: sun = v; break;
+        case kHorizon: s.horizon = v; break;
+        case kColor: s.color = v; break;
+        case kGradient: s.gradient = v; break;
+        case kUpper: s.upper = v; break;
+        case kUpperHow: s.upper_how = v; break;
+        case kSolar: s.solar = v; break;
+        case kPlanet: planet = v; break;
+        case kWater: s.water = v; break;
+        case kSpace: s.space[0] = v; break;
+        case kSpaceSun: s.space[1] = v; break;
+        }
+    });
+    s.sun = normal(xyz(sun)), s.strength = sun[3], s.planet = xyz(planet), s.radius = planet[3];
+    each_value(memory, last_pass, [&](std::uint64_t, std::string_view name, const std::array<float, 4>& v) {
+        if (name == "gColourLUTParamsVec4") s.table_how = v;
+        if (name == "gColourLUTStrengthsVec4") s.table_strength = v;
+    });
+    each_picture(memory, last_pass, [&](std::string_view name, std::uint64_t image) {
+        constexpr std::string_view names[] = {"gColourLUTBase", "gColourLUTFar", "gColourLUTStorm", "gColourLUTEffect"};
+        for (std::size_t k = 0; k < 4; k++) if (name == names[k]) s.tables[k] = image;
+    });
+    s.ground = ground_of(memory, atmosphere);
+    s.known = s.radius > 0 && s.color[3] > 0;
+    return s;
+}
+
+Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye) {
+    Sky nearest;
+    float least = 0;
+    const auto last = passes.find("MATERIALS/POSTPROCESS.MATERIAL.MBIN");
+    for (const auto& [name, at] : passes) {
+        if (!name.starts_with("PLANET")) continue;
+        const Sky s = sky_of(memory, at, last == passes.end() ? 0 : last->second);
+        const float high = std::hypot(eye[0] - s.planet[0], eye[1] - s.planet[1], eye[2] - s.planet[2]) - s.radius;
+        if (s.known && (!nearest.known || high < least)) nearest = s, least = high;
+    }
+    return nearest;
+}
+
+Sunlight sunlight_of(const Memory& memory, Address call) {
+    Sunlight l;
+    memory.read(call + 0x30, l.towards.data(), 12), memory.read(call + 0x50, l.color.data(), 12);
+    l.strength = memory.get<float>(call + 0x64);
+    return l;
+}
+
+SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground) {
+    SkyPicture p;
+    const V from = (eye - sky.planet) * (1 / sky.radius), up = normal(from);
+    p.forward = normal(sky.sun - up * dot(sky.sun, up));
+    if (dot(p.forward, p.forward) < 0.5f) p.forward = normal(std::abs(up[0]) < 0.7f ? V{1, 0, 0} - up * up[0] : V{0, 1, 0} - up * up[1]);
+    const V side{up[1] * p.forward[2] - up[2] * p.forward[1], up[2] * p.forward[0] - up[0] * p.forward[2], up[0] * p.forward[1] - up[1] * p.forward[0]};
+    const Shade shade(std::max(sky.scattering[1], 1e-3f) / 12.5f);
+    constexpr int N = SkyPicture::kSize;
+    std::array<V, N * N> seen;
+    for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
+        const float round = (float(x) + 0.5f) / float(N) * 2 - 1, v = (float(y) + 0.5f) / float(N) * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
+        const auto [c, cover] = color_towards(sky, shade, from, up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level);
+        p.half[std::size_t(y * N + x)] = {half(c[0]), half(c[1]), half(c[2]), half(cover)};
+        seen[std::size_t(y * N + x)] = c;
+    }
+    // All round: the sky above, and below the ground, lit by the same sky and sun.
+    const auto look = [&](V d) {
+        const float high = dot(d, up); const V flat = normal(d - up * high);
+        const int x = std::clamp(int((dot(flat, p.forward) * 0.5f + 0.5f) * float(N)), 0, N - 1), y = std::clamp(int((std::copysign(std::sqrt(std::abs(high)), high) * 0.5f + 0.5f) * float(N)), 0, N - 1);
+        return seen[std::size_t(y * N + x)];
+    };
+    constexpr int kRays = 512;
+    const auto ray = [&](int i) { const float z = 1 - (float(i) + 0.5f) * 2 / float(kRays), r = std::sqrt(1 - z * z), a = float(i) * 2.3999632f; return V{r * std::cos(a), r * std::sin(a), z}; };
+    V above{};
+    for (int i = 0; i < kRays; i++) if (const V d = ray(i); dot(d, up) > 0) above = above + look(d) * (4 * dot(d, up) / float(kRays)); // over pi
+    const V below = ground * (above + light.color * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
+    for (int i = 0; i < kRays; i++) {
+        const V d = ray(i), c = dot(d, up) > 0 ? look(d) : below;
+        for (std::size_t k = 0; k < 3; k++) for (std::size_t a = 0; a < 4; a++) p.ambient[k][a] += c[k] * (a < 3 ? 2 * d[a] : 1) / float(kRays);
+    }
+    return p;
+}
+
+} // namespace nms

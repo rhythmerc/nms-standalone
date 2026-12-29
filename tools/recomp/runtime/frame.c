@@ -46,22 +46,22 @@ static void use(char kind, uint64_t what, uint32_t w, uint32_t h) {
     if (!used[i].kind) used[i] = (Used){what, w, h, 0, now, now, kind};
     used[i].times++, used[i].last = now;
 }
-typedef struct { void* at[24]; int depth; uint32_t times; } Way;
+typedef struct { void* at[24]; int depth; uint32_t times, indirect; } Way;
 static Way ways[512];
-static void way(void) {
+static void way(uint32_t indirect) {
     void* at[26];
     const int n = backtrace(at, 26) - 2; // (without this and frame_note)
     for (int i = 0; i < 512 && n > 0; i++) {
         if (ways[i].times && (ways[i].depth != n || memcmp(ways[i].at, at + 2, (size_t)n * sizeof *at))) continue;
         if (!ways[i].times) memcpy(ways[i].at, at + 2, (size_t)n * sizeof *at), ways[i].depth = n;
-        ways[i].times++;
+        ways[i].times++, ways[i].indirect += indirect;
         return;
     }
 }
 static void say_ways(void) {
     extern const char __executable_start;
     for (int i = 0; i < 512 && ways[i].times; i++) {
-        fprintf(stderr, "%u draws, frames:", ways[i].times);
+        fprintf(stderr, "%u draws, %u of them indirect, frames:", ways[i].times, ways[i].indirect);
         for (int k = 0; k < ways[i].depth; k++) fprintf(stderr, " +%#lx", (uintptr_t)ways[i].at[k] - (uintptr_t)&__executable_start);
         fprintf(stderr, "\n");
     }
@@ -85,7 +85,7 @@ void frame_note(CPU* c, const char* name) { // after the call; its arguments are
         name += 5;
         if (!strcmp(name, "BeginRenderPass")) b->w = T(VkRenderPassBeginInfo, 1)->renderArea.extent.width, b->h = T(VkRenderPassBeginInfo, 1)->renderArea.extent.height;
         else if (!strcmp(name, "BindPipeline")) b->bound = A(2);
-        else if (!strncmp(name, "Draw", 4)) { use('d', b->bound, b->w, b->h); if (now == wanted) way(); }
+        else if (!strncmp(name, "Draw", 4)) { use('d', b->bound, b->w, b->h); if (now == wanted) way(strstr(name, "Indirect") != NULL); }
         else if (!strncmp(name, "Dispatch", 8)) use('c', b->bound, 0, 0);
         else if (!strncmp(name, "Copy", 4)) use(!strcmp(name, "CopyImageToBuffer") ? 'r' : !strcmp(name, "CopyBufferToImage") ? 't' : !strcmp(name, "CopyBuffer") ? 'b' : 'i', 0, 0, 0);
         if (!strcmp(name, "BeginRenderPass")) {

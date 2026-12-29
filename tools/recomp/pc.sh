@@ -9,4 +9,4 @@ for f in pc kernel runtime files cpplib more steam vulkan frame scene window off
     jobs="$jobs $!"
 done
 for j in $jobs; do wait "$j"; done
-clang "$out/pc.o" "$out/kernel.o" "$out/runtime.o" "$out/files.o" "$out/cpplib.o" "$out/more.o" "$out/steam.o" "$out/vulkan.o" "$out/frame.o" "$out/scene.o" "$out/window.o" "$out/offline.o" "$out/table.o" @"$out/objects" -lm -lpthread -ldl -Wl,--wrap=M_14190EF50,--wrap=M_1419E2C60 -o "$out/nms_pc"
+clang "$out/pc.o" "$out/kernel.o" "$out/runtime.o" "$out/files.o" "$out/cpplib.o" "$out/more.o" "$out/steam.o" "$out/vulkan.o" "$out/frame.o" "$out/scene.o" "$out/window.o" "$out/offline.o" "$out/table.o" @"$out/objects" -lm -lpthread -ldl -Wl,--wrap=M_14190EF50,--wrap=M_1419E2C60,--wrap=M_141988F70 -o "$out/nms_pc"

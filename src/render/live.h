@@ -1,0 +1,54 @@
+#pragma once
+
+// The engine's frame as it draws it: its lists read on its own threads, then drawn by our renderer from the game's own buffers and images.
+
+#include "render/render.h"
+#include "render/scene_renderer.h"
+
+#include <atomic>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+
+namespace gt3r::render { class Temporal; }
+
+namespace nms {
+
+class Live : Resources {
+public:
+    Live();
+    ~Live() override;
+    void made(std::uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
+    void gone(std::uint64_t handle); // waits while a frame of ours is drawn
+    bool wants(int kind, const char* context) const;
+    void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
+
+    // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
+    // submitted, and waited for, by finish() or otherwise, and done() called: until then nothing the game has is destroyed.
+    bool draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h);
+    void finish(SDL_GPUCommandBuffer* cmd);
+    void done();
+
+private:
+    struct Thing { std::uint32_t size = 0; VkImageCreateInfo image{}; bool is_image = false, tried = false; SDL_GPUBuffer* buffer = nullptr; SDL_GPUTexture* texture = nullptr; };
+    SDL_GPUBuffer* buffer(std::uint64_t which) override;
+    Texture texture(std::uint64_t which) override;
+    void find_passes();
+
+    std::mutex drawing_, things_lock_, next_lock_;
+    std::unordered_map<std::uint64_t, Thing> things_;
+    Scene next_;
+    Sunlight sun_;
+    std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
+    int looked_ = 0;                        // frames until they may be looked for again
+    std::unique_ptr<SceneRenderer> renderer_;
+    std::unique_ptr<gt3r::render::Temporal> temporal_;
+    int w_ = 0, h_ = 0;
+    std::uint32_t frame_ = 0, last_ = 0;
+    bool failed_ = false;
+    std::atomic<std::uint64_t> reading_{0}, waited_{0}, drawing_time_{0}; // ns, since the last report
+};
+Live& live();
+
+} // namespace nms

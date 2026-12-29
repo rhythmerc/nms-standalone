@@ -1,0 +1,177 @@
+#include "render/live.h"
+
+#include "render/device.h"
+#include "render/formats.h"
+#include "render/gpu_context.h"
+#include "render/temporal.h"
+
+#include <SDL3/SDL.h>
+
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+#include <sys/uio.h>
+#include <unistd.h>
+
+namespace nms {
+namespace {
+
+using namespace gt3r::render;
+
+struct Own : Memory { // the lifted game's addresses are our process's
+    bool read(Address at, void* to, std::size_t size) const override {
+        if (at < 0x10000 || at >> 47) return false;
+        std::memcpy(to, reinterpret_cast<const void*>(at), size);
+        return true;
+    }
+} const own;
+bool careful(Address at, void* to, std::size_t size) { // (says no where a plain read would fault)
+    const iovec t{to, size}, from{reinterpret_cast<void*>(at), size};
+    return process_vm_readv(getpid(), &t, 1, &from, 1, 0) == ssize_t(size);
+}
+std::string name_at(Address material) {
+    char name[64]{};
+    return material && !(material & 7) && careful(material + 0xc, name, sizeof name - 1) ? name : std::string{};
+}
+bool holds_sky(const std::string& name) { return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || (name.starts_with("PLANET") && name.find("ATMOS.") == 7); }
+
+struct Timed {
+    std::atomic<std::uint64_t>& to;
+    std::uint64_t from = SDL_GetTicksNS();
+    ~Timed() { to += SDL_GetTicksNS() - from; }
+};
+
+} // namespace
+
+Live::Live() = default;
+Live::~Live() = default;
+Live& live() { static Live* const l = new Live; return *l; } // (the game's threads run on while the program ends)
+
+void Live::made(std::uint64_t handle, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) {
+    Thing t;
+    if (b) t.size = std::uint32_t(std::min<VkDeviceSize>(b->size, ~0u));
+    if (i) t.image = *i, t.image.pNext = nullptr, t.is_image = true;
+    const std::lock_guard hold(things_lock_);
+    things_[handle] = t;
+}
+void Live::gone(std::uint64_t handle) {
+    const std::scoped_lock hold(drawing_, things_lock_);
+    things_.erase(handle);
+}
+
+SDL_GPUBuffer* Live::buffer(std::uint64_t which) {
+    const std::lock_guard hold(things_lock_);
+    const auto i = things_.find(which);
+    if (i == things_.end() || i->second.is_image) return nullptr;
+    Thing& t = i->second;
+    if (!t.tried) t.tried = true, t.buffer = borrow(reinterpret_cast<VkBuffer>(which), t.size);
+    return t.buffer;
+}
+Resources::Texture Live::texture(std::uint64_t which) {
+    const std::lock_guard hold(things_lock_);
+    const auto i = things_.find(which);
+    if (i == things_.end() || !i->second.is_image) return {};
+    Thing& t = i->second;
+    if (!t.tried) {
+        t.tried = true;
+        const VkImageCreateInfo& m = t.image;
+        const Format f = format_of(std::uint32_t(m.format));
+        if (f.bytes && m.usage & VK_IMAGE_USAGE_SAMPLED_BIT && m.samples == VK_SAMPLE_COUNT_1_BIT && m.imageType != VK_IMAGE_TYPE_1D) {
+            const bool deep = m.imageType == VK_IMAGE_TYPE_3D;
+            t.texture = borrow(reinterpret_cast<VkImage>(which), {deep ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, m.extent.width, m.extent.height,
+                                                                  deep ? m.extent.depth : m.arrayLayers, m.mipLevels, SDL_GPU_SAMPLECOUNT_1, 0});
+        }
+    }
+    return {t.texture};
+}
+
+bool Live::wants(int kind, const char* context) const { return !failed_ && wanted({context, List::Kind(kind), {}}); }
+
+void Live::list(int kind, const char* context, Address call, std::span<const NmsEntry> entries) {
+    const Timed timed{reading_};
+    Scene part;
+    for (const NmsEntry& e : entries) {
+        std::uint32_t there = 0;
+        if (kind == NMS_GROUND) {
+            const std::lock_guard hold(things_lock_);
+            if (const auto i = things_.find(e.vertices); i != things_.end()) there = i->second.size / 24;
+        }
+        add_entry(own, List::Kind(kind), e.entry, e.group, {e.vertices, e.places, e.indices, e.many.which ? std::as_bytes(std::span(&e.many, 1)) : std::span<const std::byte>{}}, there, part);
+    }
+    part.view = view_of(own, call);
+    const std::lock_guard hold(next_lock_);
+    if (!std::strcmp(context, "LIT_DEFER")) sun_ = sunlight_of(own, call);
+    const auto bones = std::uint32_t(next_.bones.size());
+    for (Item& i : part.meshes) i.bones += bones;
+    next_.view = part.view;
+    next_.meshes.insert(next_.meshes.end(), part.meshes.begin(), part.meshes.end());
+    next_.many.insert(next_.many.end(), part.many.begin(), part.many.end());
+    next_.bones.insert(next_.bones.end(), part.bones.begin(), part.bones.end());
+    next_.materials.merge(part.materials);
+    for (const Item& i : part.grounds) // (its lists have pieces in common)
+        if (std::none_of(next_.grounds.begin(), next_.grounds.end(), [&](const Item& o) { return o.mesh.vertices == i.mesh.vertices; })) next_.grounds.push_back(i);
+}
+
+void Live::find_passes() { // among the engine's resources; they stay where they are until another system is loaded
+    bool same = !passes_.empty();
+    for (const auto& [name, at] : passes_) same = same && name_at(at) == name;
+    if (same || looked_-- > 0) return;
+    passes_.clear(), looked_ = 120;
+    Address all = 0, table = 0;
+    std::uint32_t count = 0;
+    careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
+    std::vector<Address> resources(count < 1u << 20 ? count : 0);
+    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); holds_sky(n)) passes_[n] = r;
+    std::fprintf(stderr, "render: %zu materials of skies\n", passes_.size());
+}
+
+bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
+    Scene scene;
+    Sunlight sun;
+    {
+        const std::lock_guard hold(next_lock_);
+        std::swap(scene, next_), sun = sun_;
+    }
+    frame_++;
+    if (failed_ || (scene.meshes.empty() && scene.grounds.empty())) return false;
+    drawing_.lock();
+    const Timed timed{drawing_time_};
+    try {
+        if (!renderer_ || shown_w != w_ || shown_h != h_) {
+            w_ = shown_w, h_ = shown_h;
+            temporal_ = std::make_unique<Temporal>(*gpu(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 1, w_, h_);
+            renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_);
+        }
+        temporal_->set_part(width, height, shown_w, shown_h);
+        const bool first = last_ + 1 != frame_;
+        last_ = frame_;
+        if (first) temporal_->restart();
+        const EyeViews views = SceneRenderer::views(scene);
+        if (first || frame_ % 8 == 0) { // (it changes slowly)
+            find_passes();
+            renderer_->light(nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), sun, scene);
+        }
+        const TemporalOptions how;
+        renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
+        temporal_->resolve(cmd, views, target, how);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "render: %s; no more of ours\n", e.what());
+        failed_ = true;
+    }
+    if (frame_ % 100 == 0) {
+        std::fprintf(stderr, "render: frame %u, %d drawn, %d left out; a frame: %.2f ms reading lists, %.2f to draw, %.2f waiting for the card\n", frame_, renderer_ ? renderer_->drawn : 0, renderer_ ? renderer_->left_out : 0,
+                     double(reading_.exchange(0)) / 1e8, double(drawing_time_.exchange(0)) / 1e8, double(waited_.exchange(0)) / 1e8);
+    }
+    return true;
+}
+
+void Live::finish(SDL_GPUCommandBuffer* cmd) {
+    const Timed timed{waited_};
+    if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+        SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1);
+        SDL_ReleaseGPUFence(gpu()->device(), fence);
+    }
+}
+void Live::done() { drawing_.unlock(); }
+
+} // namespace nms

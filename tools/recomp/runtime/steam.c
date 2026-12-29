@@ -13,7 +13,8 @@ static void s_nothing(CPU* c) { (void)c; }
 static void s_app(CPU* c) { GIVE(275850); }
 uint32_t steam_has[64], steam_count;
 static void s_has(CPU* c) { uint32_t i = 0; while (i < steam_count && steam_has[i] != U(1)) i++; GIVE(i < steam_count); }
-static void s_time(CPU* c) { GIVE((uint32_t)time(NULL)); }
+int64_t clock_moved(void);
+static void s_time(CPU* c) { GIVE((uint32_t)(time(NULL) + clock_moved())); }
 static void s_build(CPU* c) { GIVE(27085133); }
 static void s_id(CPU* c) { wr64(A(1), 0x0110000100000001ull); GIVE(A(1)); } // an account that is nobody's; objects with constructors come back through an address
 static void s_language(CPU* c) { static char t[] = "english"; GIVE(PTR(t)); }

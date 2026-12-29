@@ -38,6 +38,7 @@ VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 std::unique_ptr<gt3r::render::GpuContext> context;
 thread_local VkImageUsageFlags more_usage;
 thread_local VkImage last_image;
+thread_local std::uint64_t borrowed; // the game's, that SDL is to take for one it makes
 
 template <class F> F instance_function(const char* name) { return reinterpret_cast<F>(loader(the_instance, name)); }
 template <class F> F of_device(const char* name) { return reinterpret_cast<F>(device_loader(the_device, name)); }
@@ -132,7 +133,47 @@ VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, c
     return r;
 }
 
+// (SDL wants memory for what is borrowed: it gets a little, of a kind it has nothing else in, so that it never moves these to close gaps.)
+void little(VkMemoryRequirements* need) {
+    static const std::uint32_t unused = [] {
+        VkPhysicalDeviceMemoryProperties kinds;
+        instance_function<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(game_card, &kinds);
+        std::uint32_t bits = 0;
+        for (std::uint32_t k = 0; k < kinds.memoryTypeCount; k++) if (!kinds.memoryTypes[k].propertyFlags) bits |= 1u << k;
+        return bits;
+    }();
+    need->size = 256, need->alignment = 256;
+    if (need->memoryTypeBits & unused) need->memoryTypeBits &= unused;
+}
+void image_needs(VkDevice d, VkImage i, VkMemoryRequirements* need) {
+    static const auto real = of_device<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements");
+    real(d, i, need);
+    if (borrowed) little(need);
+}
+void buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements* need) {
+    static const auto real = of_device<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements");
+    real(d, b, need);
+    if (borrowed) little(need);
+}
+VkResult bind_image(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize at) {
+    static const auto real = of_device<PFN_vkBindImageMemory>("vkBindImageMemory");
+    return borrowed ? VK_SUCCESS : real(d, i, m, at);
+}
+VkResult bind_buffer(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
+    static const auto real = of_device<PFN_vkBindBufferMemory>("vkBindBufferMemory");
+    return borrowed ? VK_SUCCESS : real(d, b, m, at);
+}
+void barrier(VkCommandBuffer c, VkPipelineStageFlags from, VkPipelineStageFlags to, VkDependencyFlags f, uint32_t n, const VkMemoryBarrier* m, uint32_t bn, const VkBufferMemoryBarrier* b, uint32_t in, const VkImageMemoryBarrier* i) {
+    static const auto real = of_device<PFN_vkCmdPipelineBarrier>("vkCmdPipelineBarrier");
+    if (!borrowed) real(c, from, to, f, n, m, bn, b, in, i); // (else SDL's first, from no layout: what is in the image would be lost)
+}
+VkResult create_buffer(VkDevice to, const VkBufferCreateInfo* asked, const VkAllocationCallbacks* a, VkBuffer* made) {
+    static const auto real = of_device<PFN_vkCreateBuffer>("vkCreateBuffer");
+    if (borrowed) return *made = reinterpret_cast<VkBuffer>(borrowed), VK_SUCCESS;
+    return real(to, asked, a, made);
+}
 VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAllocationCallbacks* a, VkImage* made) {
+    if (borrowed) return *made = reinterpret_cast<VkImage>(borrowed), VK_SUCCESS;
     static const auto real = of_device<PFN_vkCreateImage>("vkCreateImage");
     VkImageCreateInfo info = *asked;
     info.usage |= more_usage;
@@ -172,7 +213,8 @@ PFN_vkVoidFunction own(const char* name) {
 #define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
     OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
     OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkDestroyDevice, destroy_device)
-    OWN(vkCreateImage, create_image)
+    OWN(vkCreateImage, create_image) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
+    OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
 #undef OWN
     return nullptr;
@@ -245,6 +287,20 @@ SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageF
     more_usage = usage, last_image = VK_NULL_HANDLE;
     SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
     more_usage = 0, *image = last_image;
+    return t;
+}
+
+SDL_GPUBuffer* borrow(VkBuffer buffer, Uint32 size) {
+    const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, size, 0};
+    borrowed = reinterpret_cast<std::uint64_t>(buffer);
+    SDL_GPUBuffer* const b = SDL_CreateGPUBuffer(context->device(), &info);
+    borrowed = 0;
+    return b;
+}
+SDL_GPUTexture* borrow(VkImage image, const SDL_GPUTextureCreateInfo& info) {
+    borrowed = reinterpret_cast<std::uint64_t>(image);
+    SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
+    borrowed = 0;
     return t;
 }
 

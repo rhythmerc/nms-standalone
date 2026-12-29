@@ -13,6 +13,9 @@ static FILE* out;
 static int state = -1; // -1 not looked, 0 off, 1 before the frame, 2 in it, 3 done
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 
+static const NmsRender* render;
+void scene_render(const NmsRender* r) { render = r; }
+
 int scene_wanted(void) {
     if (state < 0) {
         pthread_mutex_lock(&lock);
@@ -77,9 +80,92 @@ static uint64_t buffer_of(uint32_t n) { // the engine's own number for one: from
 }
 typedef struct { uint64_t vertices, indices, second; uint32_t stride, second_stride, found, pad; } Geometry;
 
-static void take(CPU* c, uint64_t function, int ground) { // (list, context, order, order, order, stereo, frustum, call)
+// Plants and rocks: one entry for all of a kind near by. The card chooses which are seen: how many it writes into arguments of draws, which into a list
+// of numbers, both read by the draw; where they are is a third buffer's. Each is one of three, by the frame, unless a byte says it is not.
+typedef NmsMany Many;
+static uint64_t of_frame(uint32_t table, uint32_t each) { const uint64_t all = 0x146febee0; return buffer_of(rd32(all + table + (rd8(all + each) ? 4 * (rd64(0x14724a010) % 3) : 0))); }
+static Many many_of(uint64_t e, uint64_t group, uint64_t call) {
+    const uint32_t view = rd32(call + 0x228) + 1, n = rd32(0x146febee0);
+    Many m = {of_frame(0x1f0, 0x218), of_frame(0x1a8, 0x1d0), of_frame(0x270, 0x298), 4 * (rd32(e + 0xf4) + 5 * view * n), 32 * (rd32(e + 0xf0) + (view << 13)), {0}, 0};
+    memcpy(m.moved, (void*)(rd64(call + 0x110) + 0x100), sizeof m.moved);
+    uint64_t node = rd64(group + 0x48);
+    while (rd64(node + 0x390)) node = rd64(node + 0x390);
+    m.flags = (rd8(group + 0xcc) == 0xff) | (rd8(node + 0x42b) != 0) << 1;
+    return m;
+}
+
+static void write_material(uint64_t material) { // all of its own, however it was reached before
+    if (!material || !first_time(material + 1)) return;
+    const uint64_t lists[][2] = {{material, material + 0x400}, {rd64(material + 0x1f8), rd64(material + 0x200)}, {rd64(material + 0x268), rd64(material + 0x270)}};
+    uint8_t whole[4096];
+    for (int k = 0; k < 3; k++) if (lists[k][1] > lists[k][0] && lists[k][1] - lists[k][0] <= sizeof whole && here(lists[k][0], whole, (uint32_t)(lists[k][1] - lists[k][0])) > 0) put("memory\0", lists[k][0], whole, lists[k][1] - lists[k][0]);
+    if (lists[1][1] - lists[1][0] <= sizeof whole) for (uint64_t u = lists[1][0]; u < lists[1][1]; u += 0x40) { // (a row of values is elsewhere)
+        if (here(rd64(u + 0x30), whole, 64) == 64) put("memory\0", rd64(u + 0x30), whole, 64); // (its name)
+        const uint64_t more = rd64(u + 0x20), size = 16ull * rd32(u + 0x28);
+        if (more && size && size <= sizeof whole && here(more, whole, (uint32_t)size) > 0) put("memory\0", more, whole, size);
+    }
+    for (uint64_t t = lists[2][0]; t < lists[2][1]; t += 0x68) {
+        const uint64_t texture = rd64(t + 0x48);
+        if (rd64(t + 0x10) > 15 && here(rd64(t), whole, 64) == 64) put("memory\0", rd64(t), whole, 64); // (a long name)
+        if (!texture || here(texture, whole, 0x300) != 0x300) continue;
+        put("memory\0", texture, whole, 0x300);
+        Made* m = find(rd64(texture + 0x268), 0);
+        if (m && m->used >= 0) m->used = 1;
+    }
+}
+static void write_passes(void) { // the materials that hold the sky's colors and the last pass's color tables: among the engine's resources, by name
+    const uint64_t all = rd64(0x1459fce10), table = rd64(all + 0x60);
+    for (uint32_t i = 0, n = rd32(all + 0x5c); i < n; i++) {
+        const uint64_t r = rd64(table + 8ull * i);
+        char name[64] = "";
+        if (!r || r & 7 || here(r + 0xc, name, 63) != 63) continue;
+        if (strcmp(name, "MATERIALS/POSTPROCESS.MATERIAL.MBIN") && (strncmp(name, "PLANET", 6) || strncmp(name + 7, "ATMOS.", 6))) continue;
+        put("pass\0\0\0", r, name, sizeof name);
+        write_material(r);
+    }
+}
+
+enum { MESHES = NMS_MESHES, GROUND = NMS_GROUND, MANY_OF_ONE = NMS_MANY_OF_ONE };
+static int has_many(uint64_t e) { return rd8(e + 0xf8) && rd32(e + 0xf0) < 0x2000 && rd32(e + 0xf4) != ~0u; }
+static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_t piece) { // (geometry 0: the ground)
+    Geometry g = {0};
+    if (!geometry) { g.vertices = buffer_of(rd32(e + 0x74)), g.indices = buffer_of(rd32(piece + 0x5c)), g.stride = rd32(0x14519c654), g.found = g.vertices != 0; return g; }
+    // The game's own way to a mesh's buffers for this level of detail, which puts them into a call's state: into one of ours.
+    uint8_t ours[0xc00] = {0};
+    CPU t = *c;
+    t.rsp = (t.rsp - 0x400) & ~15ull;
+    g.found = call_guest(&t, 0x14190d090, rd32(e + 0x6c), e + 0x70, geometry, PTR(ours)) & 0xff;
+    const uint64_t v = rd64(PTR(ours) + 0x840), w = rd64(PTR(ours) + 0x860);
+    g.vertices = v ? rd64(v + 8) : 0, g.second = w ? rd64(w + 8) : 0, g.indices = rd64(PTR(ours) + 0x828);
+    g.stride = rd32(PTR(ours) + 0x84c), g.second_stride = rd32(PTR(ours) + 0x86c);
+    return g;
+}
+static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that draws the list
+    static __thread NmsEntry* entries;
+    static __thread uint32_t room;
+    char context[33] = "";
+    memcpy(context, P(void, 1), 32);
+    if (!render->wants(kind, context)) return;
+    const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
+    const uint32_t count = rd32(list + 0x50);
+    if (count > room) { room = count + count / 2, entries = realloc(entries, room * sizeof *entries); if (!entries) stop(c, "no memory for a list", count); }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint32_t k = order ? rd32(order + 4 * i) : i;
+        const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = kind == GROUND ? 0 : rd64(e + 0xc0);
+        if (kind != GROUND && !geometry) continue;
+        const Geometry g = geometry_of(c, e, geometry, more);
+        entries[n] = (NmsEntry){e, more, g.vertices, g.second, g.indices, {0}};
+        if (kind == MANY_OF_ONE) { if (!has_many(e)) continue; entries[n].many = many_of(e, more, call); }
+        n++;
+    }
+    render->list(kind, context, call, entries, n);
+}
+static void take(CPU* c, uint64_t function, int kind) {
+    const int ground = kind == GROUND; // (list, context, order, order, order, stereo, frustum, call)
     pthread_mutex_lock(&lock);
     if (state != 2) { pthread_mutex_unlock(&lock); return; }
+    if (first_time(8)) write_passes();
     const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
     Call about = {.order = U(2), .more = U(3), .stereo = U(5) & 0xff, .count = rd32(list + 0x50), .function = function, .call = call};
     memcpy(about.context, P(void, 1), 32);
@@ -95,22 +181,26 @@ static void take(CPU* c, uint64_t function, int ground) { // (list, context, ord
         put("entry\0\0", e, (void*)e, ENTRY);
         follow(rd64(e + 0x60), 1280, 3);
         const uint64_t material = rd64(e + 0x60);
-        if (material) for (uint64_t t = rd64(material + 0x268); t < rd64(material + 0x270); t += 0x68) follow(rd64(t + 0x48), 1280, 1); // its textures
+        write_material(material);
+        if (!ground && rd64(e + 0xc8) && rd16(e + 0xdc)) { // its bones, three rows each; and the last frame's
+            uint8_t bones[0x8000];
+            const int got = here(rd64(e + 0xc8), bones, rd16(e + 0xdc) > 0x400 ? sizeof bones : 32u * rd16(e + 0xdc));
+            if (got > 0) put("memory\0", rd64(e + 0xc8), bones, (uint64_t)got);
+        }
         Geometry g = {0};
         if (geometry && here(geometry, bytes, sizeof bytes) == sizeof bytes) {
             put("geometry", geometry, bytes, sizeof bytes);
-            // The game's own way to a mesh's buffers for this level of detail, which puts them into a call's state: into one of ours.
-            uint8_t ours[0xc00] = {0};
-            CPU t = *c;
-            t.rsp = (t.rsp - 0x400) & ~15ull;
-            g.found = call_guest(&t, 0x14190d090, rd32(e + 0x6c), e + 0x70, geometry, PTR(ours)) & 0xff;
-            const uint64_t v = rd64(PTR(ours) + 0x840), w = rd64(PTR(ours) + 0x860);
-            g.vertices = v ? rd64(v + 8) : 0, g.second = w ? rd64(w + 8) : 0, g.indices = rd64(PTR(ours) + 0x828);
-            g.stride = rd32(PTR(ours) + 0x84c), g.second_stride = rd32(PTR(ours) + 0x86c);
+            g = geometry_of(c, e, geometry, more);
         }
-        if (ground) g.vertices = buffer_of(rd32(e + 0x74)), g.indices = buffer_of(rd32(more + 0x5c)), g.stride = rd32(0x14519c654), g.found = g.vertices != 0;
+        if (ground) g = geometry_of(c, e, 0, more);
         for (int k = 0; k < 3; k++) { Made* m = find(k == 0 ? g.vertices : k == 1 ? g.second : g.indices, 0); if (m && !m->is_image && m->used >= 0) m->used = 1; }
         put("buffers", e, &g, sizeof g);
+        if (kind == MANY_OF_ONE && has_many(e)) {
+            const Many m = many_of(e, more, call);
+            const uint64_t all[] = {m.which, m.numbers, m.arguments};
+            for (int k = 0; k < 3; k++) { Made* b = find(all[k], 0); if (b && !b->is_image && b->used >= 0) b->used = 1; }
+            put("many\0\0\0", e, &m, sizeof m);
+        }
     }
     pthread_mutex_unlock(&lock);
 }
@@ -127,9 +217,10 @@ static void after(uint64_t call) { // the constants its last draw was given: wha
     pthread_mutex_unlock(&lock);
 }
 #define WRAP(at, ground) void __real_M_##at(CPU*); void __wrap_M_##at(CPU* c) { \
-    const uint64_t call = state == 2 ? A(7) : 0; if (call) take(c, 0x##at, ground); __real_M_##at(c); if (call) after(call); }
-WRAP(14190EF50, 0) // cEgMeshNode::RenderAsync
-WRAP(1419E2C60, 1) // the terrain
+    const uint64_t call = state == 2 ? A(7) : 0; if (call) take(c, 0x##at, ground); if (render) hand_over(c, ground); __real_M_##at(c); if (call) after(call); }
+WRAP(14190EF50, MESHES) // cEgMeshNode::RenderAsync
+WRAP(1419E2C60, GROUND)
+WRAP(141988F70, MANY_OF_ONE)
 
 // ---- The meshes and textures themselves, read back once the frame is submitted; everything is waited for
 static uint32_t block(VkFormat f, uint32_t* side) { // bytes of one, and how wide
@@ -171,11 +262,11 @@ void scene_shown(uint32_t frame, VkDevice device, VkQueue queue, uint32_t kind, 
         const VkImageCreateInfo* i = &m->image;
         if (m->is_image) {
             const uint32_t each = block(i->format, &side);
-            if (!each || i->imageType != VK_IMAGE_TYPE_2D || i->samples != VK_SAMPLE_COUNT_1_BIT || !(i->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || i->usage & VK_IMAGE_USAGE_STORAGE_BIT || i->extent.width == 1280) { left++; continue; }
+            if (!each || i->imageType == VK_IMAGE_TYPE_1D || i->samples != VK_SAMPLE_COUNT_1_BIT || !(i->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || (i->usage & VK_IMAGE_USAGE_STORAGE_BIT && i->extent.depth == 1) || i->extent.width == 1280) { left++; continue; }
             for (size = 0; n < i->mipLevels && n < 16; n++) {
                 const uint32_t w = i->extent.width >> n ? i->extent.width >> n : 1, h = i->extent.height >> n ? i->extent.height >> n : 1;
-                parts[n] = (VkBufferImageCopy){.bufferOffset = size, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, n, 0, i->arrayLayers}, .imageExtent = {w, h, 1}};
-                size += (uint64_t)((w + side - 1) / side) * ((h + side - 1) / side) * each * i->arrayLayers;
+                parts[n] = (VkBufferImageCopy){.bufferOffset = size, .imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, n, 0, i->arrayLayers}, .imageExtent = {w, h, i->extent.depth >> n ? i->extent.depth >> n : 1}};
+                size += (uint64_t)((w + side - 1) / side) * ((h + side - 1) / side) * each * i->arrayLayers * parts[n].imageExtent.depth;
                 size = (size + 15) & ~15ull;
             }
         }
@@ -192,7 +283,7 @@ void scene_shown(uint32_t frame, VkDevice device, VkQueue queue, uint32_t kind, 
         }
         vkEndCommandBuffer(b);
         if (vkQueueSubmit(queue, 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &b}, VK_NULL_HANDLE) || vkQueueWaitIdle(queue)) { fprintf(stderr, "scene: the card gave up at %s %#lx, format %d, %ux%u, use %#x, flags %#x\n", images ? "image" : "buffer", m->of, i->format, i->extent.width, i->extent.height, i->usage, i->flags); images = 2; break; }
-        if (m->is_image) { const uint32_t about[8] = {(uint32_t)i->format, i->extent.width, i->extent.height, i->mipLevels, i->arrayLayers, i->usage, i->flags}; put("image\0\0", m->of, about, sizeof about); }
+        if (m->is_image) { const uint32_t about[8] = {(uint32_t)i->format, i->extent.width, i->extent.height, i->mipLevels, i->arrayLayers, i->usage, i->flags, i->extent.depth}; put("image\0\0", m->of, about, sizeof about); }
         put(m->is_image ? "pixels\0" : "buffer\0", m->of, at, size);
         count[m->is_image]++, total += size;
     }

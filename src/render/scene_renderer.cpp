@@ -5,8 +5,14 @@
 #include "render/shaders/compiled/ground_vert.h"
 #include "render/shaders/compiled/mesh_frag.h"
 #include "render/shaders/compiled/mesh_vert.h"
+#include "render/shaders/compiled/mesh_vert_many.h"
+#include "render/shaders/compiled/mesh_vert_skinned.h"
+#include "render/shaders/compiled/sky_frag.h"
+#include "render/shaders/compiled/sky_vert.h"
 #include "render/temporal.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -19,23 +25,33 @@ using gt3r::render::Vec3;
 constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 
 struct FrameBlock { Mat4 view_proj; float eye[4]; };
-struct LightBlock { float sun[4], sun_color[4], sky_color[4], bounce_color[4], up[4], eye[4], haze[4]; };
-struct SurfaceBlock { float tint[4], has[4]; };
+struct LightBlock { float sun[4], sun_color[4], up[4], eye[4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> fog, fog_color, low, low_color; float planet[4], tables[4]; };
+struct SpaceBlock { float to_sun[4]; std::array<std::array<float, 4>, 2> space; };
+struct CornersBlock { float middle[4], right[4], top[4]; };
+struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
+struct SurfaceBlock { float tint[4], has[4], ground[2][4]; };
 struct PlanetBlock { float planet[4], average[23][4], palette[23][4]; };
 
-template <size_t N> SDL_GPUShader* shader(gt3r::render::GpuContext& gpu, const unsigned char (&spv)[N], bool vertex) {
-    SDL_GPUShader* const s = gpu.create_shader({spv, N, nullptr, nullptr, nullptr, nullptr}, vertex, vertex ? 0 : 2, 2);
+template <size_t N> SDL_GPUShader* shader(gt3r::render::GpuContext& gpu, const unsigned char (&spv)[N], bool vertex, Uint32 buffers = 0) {
+    SDL_GPUShader* const s = gpu.create_shader({spv, N, nullptr, nullptr, nullptr, nullptr}, vertex, vertex ? 0 : 5, 2, buffers);
     if (!s) throw std::runtime_error(std::string("shader: ") + SDL_GetError());
     return s;
 }
 
+void rgb(const std::array<float, 4>& hsv, float (&to)[4]) {
+    for (int c = 0; c < 3; c++) {
+        const float h = hsv[0] + (c == 0 ? 1.f : c == 1 ? 2.f / 3 : 1.f / 3), t = std::clamp(std::abs((h - std::floor(h)) * 6 - 3) - 1, 0.f, 1.f);
+        to[c] = hsv[2] * (1 + (t - 1) * hsv[1]);
+    }
+}
 void set(float (&to)[4], const Vec3& v, float w) { to[0] = v.x, to[1] = v.y, to[2] = v.z, to[3] = w; }
 
 } // namespace
 
 SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height) : gpu_(gpu), device_(gpu.device()), format_(color) {
-    mesh_vert_ = shader(gpu, mesh_vert_spv, true), mesh_frag_ = shader(gpu, mesh_frag_spv, false);
+    mesh_vert_ = shader(gpu, mesh_vert_spv, true), many_vert_ = shader(gpu, mesh_vert_many_spv, true, 2), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, true, 1), mesh_frag_ = shader(gpu, mesh_frag_spv, false);
     ground_vert_ = shader(gpu, ground_vert_spv, true), ground_frag_ = shader(gpu, ground_frag_spv, false);
+    sky_vert_ = shader(gpu, sky_vert_spv, true), sky_frag_ = shader(gpu, sky_frag_spv, false), sky_ = make(sky_vert_, sky_frag_, {});
     const SDL_GPUVertexBufferDescription buffer{0, 24, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
     const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 16}};
     ground_ = make(ground_vert_, ground_frag_, {&buffer, 1, attributes, 3});
@@ -44,15 +60,27 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     depth_ = SDL_CreateGPUTexture(device_, &t);
     t = {SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1, 1, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     none_ = SDL_CreateGPUTexture(device_, &t);
-    if (!depth_ || !none_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
+    t = {SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER, SkyPicture::kSize, SkyPicture::kSize, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    sky_map_ = SDL_CreateGPUTexture(device_, &t);
+    t = {SDL_GPU_TEXTURETYPE_3D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1, 1, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    no_table_ = SDL_CreateGPUTexture(device_, &t);
+    const SDL_GPUTransferBufferCreateInfo u{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, sizeof SkyPicture::half, 0};
+    sky_up_ = SDL_CreateGPUTransferBuffer(device_, &u);
+    SDL_GPUSamplerCreateInfo s{};
+    s.min_filter = s.mag_filter = SDL_GPU_FILTER_LINEAR;
+    s.address_mode_u = s.address_mode_v = s.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    clamped_ = SDL_CreateGPUSampler(device_, &s);
+    if (!depth_ || !none_ || !sky_map_ || !no_table_ || !sky_up_ || !clamped_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
 }
 
 SceneRenderer::~SceneRenderer() {
     for (const auto& [key, p] : meshes_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_);
-    for (SDL_GPUShader* s : {mesh_vert_, mesh_frag_, ground_vert_, ground_frag_}) SDL_ReleaseGPUShader(device_, s);
-    for (SDL_GPUTexture* t : {depth_, none_}) SDL_ReleaseGPUTexture(device_, t);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_);
+    for (SDL_GPUShader* s : {mesh_vert_, many_vert_, skinned_vert_, mesh_frag_, ground_vert_, ground_frag_, sky_vert_, sky_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUTexture* t : {depth_, none_, sky_map_, no_table_}) SDL_ReleaseGPUTexture(device_, t);
+    SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
+    if (bones_) SDL_ReleaseGPUBuffer(device_, bones_), SDL_ReleaseGPUTransferBuffer(device_, bones_up_);
 }
 
 SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input) {
@@ -73,12 +101,14 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     return p;
 }
 
-SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(std::uint32_t stride, std::uint32_t frame_at) {
-    SDL_GPUGraphicsPipeline*& p = meshes_[{stride, frame_at}];
+SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind) {
+    SDL_GPUGraphicsPipeline*& p = meshes_[{mesh.stride, mesh.frame_at, mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind)}];
     if (p) return p;
-    const SDL_GPUVertexBufferDescription buffers[] = {{0, 16, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
-    const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT, frame_at}};
-    return p = make(mesh_vert_, mesh_frag_, {buffers, 2, attributes, 3});
+    const SDL_GPUVertexBufferDescription buffers[] = {{0, 16, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, mesh.stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
+    const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT, mesh.frame_at},
+        {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, mesh.color_at == ~0u ? 0 : mesh.color_at}, // (none: not looked at)
+        {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, mesh.joints_at}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, mesh.weights_at}};
+    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : mesh_vert_, mesh_frag_, {buffers, 2, attributes, kind == Kind::Skinned ? 6u : 4u});
 }
 
 EyeViews SceneRenderer::views(const Scene& scene) {
@@ -91,6 +121,37 @@ EyeViews SceneRenderer::views(const Scene& scene) {
     return v;
 }
 
+void SceneRenderer::upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene) {
+    const auto size = std::uint32_t(scene.bones.size() * sizeof scene.bones[0]);
+    if (!size) return;
+    if (size > bones_room_) {
+        if (bones_) SDL_ReleaseGPUBuffer(device_, bones_), SDL_ReleaseGPUTransferBuffer(device_, bones_up_);
+        bones_room_ = std::max(size + size / 2, 1u << 16);
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, bones_room_, 0};
+        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, bones_room_, 0};
+        bones_ = SDL_CreateGPUBuffer(device_, &b), bones_up_ = SDL_CreateGPUTransferBuffer(device_, &t);
+        if (!bones_ || !bones_up_) throw std::runtime_error(std::string("bones: ") + SDL_GetError());
+    }
+    std::memcpy(SDL_MapGPUTransferBuffer(device_, bones_up_, true), scene.bones.data(), size);
+    SDL_UnmapGPUTransferBuffer(device_, bones_up_);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTransferBufferLocation from{bones_up_, 0};
+    const SDL_GPUBufferRegion to{bones_, 0, size};
+    SDL_UploadToGPUBuffer(copy, &from, &to, true);
+    SDL_EndGPUCopyPass(copy);
+}
+
+void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scene) {
+    const Vec3 eye = views(scene).eye[0];
+    std::array<float, 3> ground{0.1f, 0.1f, 0.1f};
+    if (sky.ground.known) { // about what it is on the whole: the first tile's
+        float c[4];
+        rgb(sky.ground.palette[0], c);
+        ground = wide({c[0] * c[0], c[1] * c[1], c[2] * c[2]});
+    }
+    sky_is_ = sky, sun_is_ = sun, picture_ = sky_picture(sky, sun, {eye.x, eye.y, eye.z}, ground), sky_new_ = true;
+}
+
 void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias) {
     if (!sampler_ || bias != bias_) {
         if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
@@ -101,17 +162,36 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
     }
     drawn = left_out = 0;
     const Vec3 eye = views.eye[0];
-    const Vec3 up = scene.ground.known ? gt3r::render::normalize(eye - Vec3{scene.ground.planet[0], scene.ground.planet[1], scene.ground.planet[2]}) : Vec3{0, 1, 0};
+    const Vec3 planet{sky_is_.planet[0], sky_is_.planet[1], sky_is_.planet[2]};
     FrameBlock frame{views.view_proj[0], {}};
     set(frame.eye, eye, 1);
-    // (The sky's and the sun's colors are ours for now.)
     LightBlock light{};
-    set(light.sun, gt3r::render::normalize({scene.sun[0], scene.sun[1], scene.sun[2]}), 0);
-    set(light.sun_color, {2.6f, 2.4f, 2.1f}, 0), set(light.sky_color, {0.55f, 0.68f, 0.85f}, 0), set(light.bounce_color, {0.30f, 0.27f, 0.22f}, 0);
-    set(light.up, up, 0), set(light.eye, eye, 1), set(light.haze, {0.62f, 0.78f, 0.92f}, 0.0006f);
+    const float over = 1 / 3.14159265f * sun_is_.strength;
+    const auto sunlight = wide(sun_is_.color);
+    set(light.sun, {sun_is_.towards[0], sun_is_.towards[1], sun_is_.towards[2]}, 0), set(light.sun_color, {sunlight[0] * over, sunlight[1] * over, sunlight[2] * over}, 0);
+    set(light.up, gt3r::render::normalize(eye - planet), 0), set(light.eye, eye, 1), set(light.forward, {picture_.forward[0], picture_.forward[1], picture_.forward[2]}, 0);
+    light.ambient = picture_.ambient, light.fog = sky_is_.fog, light.fog_color = sky_is_.fog_color, light.low = sky_is_.low_fog, light.low_color = sky_is_.low_fog_color;
+    for (std::size_t c = 0; c < 3; c++) light.low_color[c] *= sun_is_.color[c];
+    set(light.planet, planet, sky_is_.radius + std::max(sky_is_.water[0], 0.f));
+    // (Of the tables after the first the one that counts most: more than one only while the weather changes.)
+    std::size_t most = 1;
+    for (std::size_t k = 2; k < 4; k++) if (sky_is_.table_strength[k - 1] > sky_is_.table_strength[most - 1]) most = k;
+    SDL_GPUTexture *const table = resources.texture(sky_is_.tables[0]).texture, *const table_over = resources.texture(sky_is_.tables[most]).texture;
+    light.tables[0] = table_over ? sky_is_.table_strength[most - 1] : 0, light.tables[1] = table ? 1.f : 0.f;
 
+    if (sky_new_) {
+        std::memcpy(SDL_MapGPUTransferBuffer(device_, sky_up_, true), picture_.half.data(), sizeof picture_.half);
+        SDL_UnmapGPUTransferBuffer(device_, sky_up_);
+        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+        const SDL_GPUTextureTransferInfo from{sky_up_, 0, 0, 0};
+        const SDL_GPUTextureRegion to{sky_map_, 0, 0, 0, 0, 0, SkyPicture::kSize, SkyPicture::kSize, 1};
+        SDL_UploadToGPUTexture(copy, &from, &to, true);
+        SDL_EndGPUCopyPass(copy);
+        sky_new_ = false;
+    }
+    upload_bones(cmd, scene);
     SDL_GPUColorTargetInfo ct{};
-    ct.texture = color, ct.load_op = SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE, ct.clear_color = {0.55f, 0.72f, 0.88f, 0};
+    ct.texture = color, ct.load_op = SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE, ct.clear_color = {0, 0, 0, 0};
     SDL_GPUDepthStencilTargetInfo dt{};
     dt.texture = depth_, dt.clear_depth = 0, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = SDL_GPU_STOREOP_DONT_CARE;
     dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
@@ -123,32 +203,48 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
     SDL_PushGPUFragmentUniformData(cmd, 0, &light, sizeof light);
 
     const auto bind = [&](const Resources::Texture& a, const Resources::Texture& b) {
-        const SDL_GPUTextureSamplerBinding t[] = {{a.texture ? a.texture : none_, sampler_}, {b.texture ? b.texture : none_, sampler_}};
-        SDL_BindGPUFragmentSamplers(pass, 0, t, 2);
+        const SDL_GPUTextureSamplerBinding t[] = {{a.texture ? a.texture : none_, sampler_}, {b.texture ? b.texture : none_, sampler_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}};
+        SDL_BindGPUFragmentSamplers(pass, 0, t, 5);
     };
     SDL_GPUGraphicsPipeline* bound = nullptr;
-    for (const Item& i : scene.meshes) {
+    const auto mesh = [&](const Item& i, const Many* many) {
         SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = resources.buffer(i.mesh.indices);
-        if (!vertices || !places || !indices || !i.count) { left_out++; continue; }
-        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh.stride, i.mesh.frame_at); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
+        SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, many ? resources.buffer(many->numbers) : nullptr};
+        SDL_GPUBuffer* const arguments = many ? resources.buffer(many->arguments) : nullptr;
+        if (!vertices || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) { left_out++; return; }
+        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
         const Material& m = scene.materials.at(i.material);
         const auto base = resources.texture(m.color), normal = resources.texture(m.normal);
         bind(base, normal);
         SurfaceBlock surface{};
         std::memcpy(surface.tint, m.tint.data(), sizeof surface.tint);
-        surface.has[0] = base.texture ? base.linear ? 1.f : 2.f : 0.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = 1;
+        surface.has[0] = base.texture ? 1.f : 0.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = 1;
+        const bool grass = many && m.variant == Material::kGroundTinted && sky_is_.ground.known;
+        surface.has[3] = grass ? 2.f : i.mesh.color_at != ~0u && m.vertex_colors() ? 1.f : 0.f;
+        if (grass) for (int k = 0; k < 2; k++) rgb(sky_is_.ground.palette[std::size_t(1 + 2 * k)], surface.ground[k]);
         SDL_PushGPUFragmentUniformData(cmd, 1, &surface, sizeof surface);
-        SDL_PushGPUVertexUniformData(cmd, 1, i.world.data(), sizeof i.world);
         const SDL_GPUBufferBinding v[] = {{places, 0}, {vertices, 0}}, x{indices, 0};
         SDL_BindGPUVertexBuffers(pass, 0, v, 2);
         SDL_BindGPUIndexBuffer(pass, &x, i.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
-        SDL_DrawGPUIndexedPrimitives(pass, i.count, 1, 0, 0, 0);
+        if (many) {
+            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], 0}, {many->numbers_at / 4, 0, 0, 0}, grass ? std::array<float, 4>{0.001f, 0.01f, 0.6f, 0.19f} : std::array<float, 4>{}}; // (the ground materials' numbers)
+            SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
+            SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
+            SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1);
+        } else {
+            const ObjectBlock block{i.world, {}, {i.bones, 0, 0, 0}, {}};
+            SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
+            if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);
+            SDL_DrawGPUIndexedPrimitives(pass, i.count, 1, 0, 0, 0);
+        }
         drawn++;
-    }
-    if (scene.ground.known) {
+    };
+    for (const Item& i : scene.meshes) mesh(i, nullptr);
+    for (const Many& i : scene.many) mesh(i.item, &i);
+    if (sky_is_.ground.known) {
         PlanetBlock planet{};
-        std::memcpy(planet.planet, scene.ground.planet.data(), 12);
-        std::memcpy(planet.average, scene.ground.average.data(), sizeof planet.average), std::memcpy(planet.palette, scene.ground.palette.data(), sizeof planet.palette);
+        std::memcpy(planet.planet, sky_is_.ground.planet.data(), 12);
+        std::memcpy(planet.average, sky_is_.ground.average.data(), sizeof planet.average), std::memcpy(planet.palette, sky_is_.ground.palette.data(), sizeof planet.palette);
         SDL_PushGPUFragmentUniformData(cmd, 1, &planet, sizeof planet);
         SDL_BindGPUGraphicsPipeline(pass, ground_);
         Address last = 0;
@@ -166,6 +262,21 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
             drawn++;
         }
     } else left_out += int(scene.grounds.size());
+    if (sky_is_.known) { // last: only where nothing stands before it
+        const View& v = scene.view;
+        const auto row = [&](std::size_t r) { return Vec3{v.view[r], v.view[4 + r], v.view[8 + r]}; };
+        const Vec3 right = row(0), top = row(1), back = row(2);
+        CornersBlock corners{};
+        set(corners.middle, right * (v.projection[8] / v.projection[0]) + top * (v.projection[9] / v.projection[5]) - back, 0);
+        set(corners.right, right * (1 / v.projection[0]), 0), set(corners.top, top * (1 / v.projection[5]), 0);
+        SDL_BindGPUGraphicsPipeline(pass, sky_);
+        bind({}, {});
+        SpaceBlock space{{}, sky_is_.space};
+        set(space.to_sun, {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}, 0);
+        SDL_PushGPUFragmentUniformData(cmd, 1, &space, sizeof space);
+        SDL_PushGPUVertexUniformData(cmd, 1, &corners, sizeof corners);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    }
     SDL_EndGPURenderPass(pass);
 }
 
