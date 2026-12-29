@@ -1,6 +1,7 @@
 // Vulkan for the lifted game on the PC: its calls go on to the system's own library. The structures are the same on Windows and here (every type has a fixed
 // size), so what changes is where arguments are passed, the window's surface, and what only Windows has. The surface and the swapchain are ours: images that
 // nobody is shown (drivers differ in whether they present without a window).
+//   NMS_RENDER=1: with our renderer (src/render, out/render/libnms_render.so or the file named): it makes the device, and the game's pictures are its own
 //   NMS_SHOT=<n,n,...> NMS_SHOTS=<folder>: those frames are written there as pictures (.ppm)
 #define _GNU_SOURCE
 #include "windows.h"
@@ -8,6 +9,7 @@
 #include <time.h>
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
+#include "../../../src/render/render.h"
 
 enum { WIDTH = 1280, HEIGHT = 720, IMAGES = 8 };
 typedef uint64_t Any(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -17,6 +19,15 @@ static VkInstance instance;
 static VkDevice device;
 static VkPhysicalDevice card;
 static uint32_t frames;
+static const NmsRender* render;
+static pthread_mutex_t queues = PTHREAD_MUTEX_INITIALIZER; // (we submit too, so the game's own care for its queues is not enough)
+static void open_render(void) {
+    const char* file = getenv("NMS_RENDER");
+    if (!file || render) return;
+    void* l = dlopen(strchr(file, '/') ? file : "out/render/libnms_render.so", RTLD_NOW | RTLD_LOCAL);
+    const NmsRender* (*of)(void) = l ? (const NmsRender* (*)(void))dlsym(l, "nms_render") : NULL;
+    if (of) render = of(); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
+}
 
 static void* host(const char* name) {
     if (!library) {
@@ -69,15 +80,18 @@ static void v_instance(CPU* c) {
     }
     i.ppEnabledExtensionNames = names, i.enabledExtensionCount = n;
     for (const VkBaseInStructure* s = i.pNext; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT) { i.pNext = NULL; break; } // (it would call back into the game)
-    const VkResult r = HOST(vkCreateInstance)(&i, NULL, P(VkInstance, 2));
+    open_render();
+    const VkResult r = render ? render->instance(&i, &queues, P(VkInstance, 2)) : HOST(vkCreateInstance)(&i, NULL, P(VkInstance, 2));
     if (!r) instance = *P(VkInstance, 2);
-    fprintf(stderr, "vulkan: instance, %d\n", r);
+    fprintf(stderr, "vulkan: instance %#x, %d\n", i.pApplicationInfo ? i.pApplicationInfo->apiVersion : 0, r);
     GIVE((uint32_t)r);
 }
 static void v_device(CPU* c) {
     const VkDeviceCreateInfo* i = P(VkDeviceCreateInfo, 1);
     for (uint32_t k = 0; k < i->enabledExtensionCount; k++) fprintf(stderr, "vulkan: device extension %s\n", i->ppEnabledExtensionNames[k]);
-    const VkResult r = HOST(vkCreateDevice)(P(void, 0), i, NULL, P(VkDevice, 3));
+    for (const VkBaseInStructure* k = i->pNext; k; k = k->pNext) fprintf(stderr, "vulkan: device structure %d\n", k->sType);
+    for (uint32_t k = 0; k < i->queueCreateInfoCount; k++) fprintf(stderr, "vulkan: %u queues of family %u\n", i->pQueueCreateInfos[k].queueCount, i->pQueueCreateInfos[k].queueFamilyIndex);
+    const VkResult r = render ? render->device(P(void, 0), i, P(VkDevice, 3)) : HOST(vkCreateDevice)(P(void, 0), i, NULL, P(VkDevice, 3));
     if (!r) device = *P(VkDevice, 3), card = P(void, 0);
     VkPhysicalDeviceProperties about;
     HOST(vkGetPhysicalDeviceProperties)(P(void, 0), &about);
@@ -86,6 +100,7 @@ static void v_device(CPU* c) {
 }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
+static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)
 static void v_supported(CPU* c) { wr32(A(3), 1); GIVE(0); }
 static void v_capabilities(CPU* c) {
     *P(VkSurfaceCapabilitiesKHR, 2) = (VkSurfaceCapabilitiesKHR){2, IMAGES, {WIDTH, HEIGHT}, {1, 1}, {16384, 16384}, 1, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR, VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
@@ -112,9 +127,8 @@ static void v_no(CPU* c) { GIVE((uint32_t)VK_ERROR_EXTENSION_NOT_PRESENT); }
 static void v_messenger(CPU* c) { wr64(A(3), 1); GIVE(0); } // (its messages would call back into the game)
 
 // ---- The swapchain, and pictures of what is shown
-typedef struct { VkFormat format; VkExtent2D size; uint32_t count, next; VkImage images[IMAGES]; VkDeviceMemory memory[IMAGES]; } Chain;
+typedef struct { VkFormat format; VkExtent2D size; uint32_t count, next; VkImage images[IMAGES]; VkDeviceMemory memory[IMAGES]; NmsTarget ours[IMAGES]; } Chain; // (ours: with our renderer)
 static VkQueue first; // for what is ours to submit before anything was presented
-static pthread_mutex_t queues = PTHREAD_MUTEX_INITIALIZER; // (we submit too, so the game's own care for its queues is not enough)
 static uint32_t memory_kind(uint32_t bits, uint32_t flags) {
     VkPhysicalDeviceMemoryProperties kinds;
     HOST(vkGetPhysicalDeviceMemoryProperties)(card, &kinds);
@@ -127,6 +141,7 @@ static void v_swapchain(CPU* c) {
     n->format = i->imageFormat, n->size = i->imageExtent, n->count = i->minImageCount < IMAGES ? i->minImageCount : IMAGES;
     VkResult r = VK_SUCCESS;
     for (uint32_t k = 0; k < n->count && !r; k++) {
+        if (render) { r = render->target(n->size.width, n->size.height, n->format, i->imageUsage, &n->ours[k]), n->images[k] = n->ours[k].image; continue; }
         const VkImageCreateInfo m = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, i->flags & VK_SWAPCHAIN_CREATE_MUTABLE_FORMAT_BIT_KHR ? VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT : 0, VK_IMAGE_TYPE_2D, i->imageFormat,
             {i->imageExtent.width, i->imageExtent.height, 1}, 1, i->imageArrayLayers, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL, i->imageUsage | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, i->imageSharingMode,
             i->queueFamilyIndexCount, i->pQueueFamilyIndices, VK_IMAGE_LAYOUT_UNDEFINED};
@@ -136,7 +151,7 @@ static void v_swapchain(CPU* c) {
         const VkMemoryAllocateInfo a = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, need.size, memory_kind(need.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)};
         if (!(r = HOST(vkAllocateMemory)(P(void, 0), &a, NULL, &n->memory[k]))) r = HOST(vkBindImageMemory)(P(void, 0), n->images[k], n->memory[k], 0);
     }
-    fprintf(stderr, "vulkan: swapchain %ux%u, format %d, %u images, %d\n", n->size.width, n->size.height, n->format, n->count, r);
+    fprintf(stderr, "vulkan: swapchain %ux%u, format %d, %u images, use 0x%x, flags 0x%x, sharing %d, %d\n", n->size.width, n->size.height, n->format, n->count, i->imageUsage, i->flags, i->imageSharingMode, r);
     wr64(A(3), PTR(n));
     GIVE((uint32_t)r);
 }
@@ -144,20 +159,20 @@ static void v_chain_images(CPU* c) { const Chain* n = P(Chain, 1); GIVE((uint32_
 static void v_chain_gone(CPU* c) {
     Chain* n = P(Chain, 1);
     if (!n) return;
-    for (uint32_t k = 0; k < n->count; k++) HOST(vkDestroyImage)(P(void, 0), n->images[k], NULL), HOST(vkFreeMemory)(P(void, 0), n->memory[k], NULL);
+    for (uint32_t k = 0; k < n->count; k++) if (render) render->drop(&n->ours[k]); else HOST(vkDestroyImage)(P(void, 0), n->images[k], NULL), HOST(vkFreeMemory)(P(void, 0), n->memory[k], NULL);
     free(n);
 }
 static void v_acquire(CPU* c) { // (device, chain, how long, semaphore, fence, which): the next in turn, after all that was submitted before
     Chain* n = P(Chain, 1);
     const VkSemaphore s = (VkSemaphore)A(3);
-    const VkSubmitInfo i = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = s != VK_NULL_HANDLE, .pSignalSemaphores = &s};
+    const VkSubmitInfo i = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .signalSemaphoreCount = s != VK_NULL_HANDLE, .pSignalSemaphores = &s, .commandBufferCount = render != NULL, .pCommandBuffers = &n->ours[n->next].to_game};
     pthread_mutex_lock(&queues);
     *P(uint32_t, 5) = n->next, n->next = (n->next + 1) % n->count;
     const VkResult r = HOST(vkQueueSubmit)(first, 1, &i, (VkFence)A(4));
     pthread_mutex_unlock(&queues);
     GIVE((uint32_t)r);
 }
-static void v_queue(CPU* c) { HOST(vkGetDeviceQueue)(P(void, 0), U(1), U(2), P(VkQueue, 3)); if (!first) first = *P(VkQueue, 3); }
+static void v_queue(CPU* c) { fprintf(stderr, "vulkan: queue %u of family %u\n", U(2), U(1)); HOST(vkGetDeviceQueue)(P(void, 0), U(1), U(2), P(VkQueue, 3)); if (!first) first = *P(VkQueue, 3); }
 static void v_locked(CPU* c) { pthread_mutex_lock(&queues); v_any(c); pthread_mutex_unlock(&queues); }
 static int wanted(uint32_t frame) {
     const char* s = getenv("NMS_SHOT");
@@ -219,12 +234,24 @@ static void v_present(CPU* c) {
     }
     VkPipelineStageFlags at[16];
     for (int k = 0; k < 16; k++) at[k] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    const VkSubmitInfo i = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = p->waitSemaphoreCount < 16 ? p->waitSemaphoreCount : 16, .pWaitSemaphores = p->pWaitSemaphores, .pWaitDstStageMask = at};
+    const Chain* n = (const Chain*)p->pSwapchains[0];
+    const uint32_t which = p->pImageIndices[0];
+    const int shot = wanted(frame);
+    const VkSubmitInfo i = {VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = render != NULL && !shot, .pCommandBuffers = &n->ours[which].to_us, .waitSemaphoreCount = p->waitSemaphoreCount < 16 ? p->waitSemaphoreCount : 16, .pWaitSemaphores = p->pWaitSemaphores, .pWaitDstStageMask = at};
     pthread_mutex_lock(&queues);
     first = P(void, 0);
     const VkResult r = HOST(vkQueueSubmit)(P(void, 0), 1, &i, VK_NULL_HANDLE);
-    if (!r && wanted(frame)) { const Chain* n = (const Chain*)p->pSwapchains[0]; picture(P(void, 0), n, n->images[p->pImageIndices[0]], frame); }
+    if (!r && shot) {
+        picture(P(void, 0), n, n->images[which], frame);
+        if (render) HOST(vkQueueSubmit)(P(void, 0), 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &n->ours[which].to_us}, VK_NULL_HANDLE);
+    }
     pthread_mutex_unlock(&queues);
+    if (!r && render) {
+        char path[512];
+        const char* folder = getenv("NMS_SHOTS");
+        snprintf(path, sizeof path, "%s/ours%06u.ppm", folder ? folder : ".", frame);
+        render->shown(&n->ours[which], frame, shot ? path : NULL);
+    }
     if (p->pResults) for (uint32_t k = 0; k < p->swapchainCount; k++) p->pResults[k] = r;
     GIVE((uint32_t)r);
 }
@@ -248,7 +275,7 @@ static const Entry own[] = {{"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInst
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
     {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_locked}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkCmdSetLineWidth", v_line},
-    {"vkCmdSetDepthBounds", v_bounds}, {0}};
+    {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {
     const char* name = import_name(import_now());

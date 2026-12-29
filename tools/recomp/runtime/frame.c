@@ -1,12 +1,16 @@
 // Writes down what the game draws in a frame, for tools/assets/frame.py: every pass, draw, copy and compute job, and what they use.
 //   NMS_FRAME=<n>:<file>    everything that is made up to frame n, then the commands submitted for it. Slow while it is on.
+//                           And before them ("used"), how often each pipeline drew or computed until then, how large its target was, and its first and last frame.
 #define _GNU_SOURCE
 #include "windows.h"
 #define VK_NO_PROTOTYPES
 #include <stdarg.h>
 #include <vulkan/vulkan_core.h>
 
-typedef struct { uint64_t of; char* text; size_t size, room; } Buffer;
+typedef struct { uint64_t of; char* text; size_t size, room; uint64_t bound; uint32_t w, h; } Buffer;
+typedef struct { uint64_t what; uint32_t w, h, times, first, last; char kind; } Used;
+enum { USED = 65536 };
+static Used used[USED];
 enum { BUFFERS = 8192 };
 static Buffer buffers[BUFFERS]; // by command buffer
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -34,6 +38,12 @@ static void add(Buffer* b, const char* form, ...) {
     va_end(v);
     if (n > 0) b->size += (size_t)n < b->room - b->size ? (size_t)n : b->room - b->size - 1;
 }
+static void use(char kind, uint64_t what, uint32_t w, uint32_t h) {
+    uint32_t i = (uint32_t)(((what >> 4) ^ w * 31u ^ h * 7919u ^ (uint32_t)kind) * 2654435761u) % USED;
+    while (used[i].kind && (used[i].what != what || used[i].w != w || used[i].h != h || used[i].kind != kind)) i = (i + 1) % USED;
+    if (!used[i].kind) used[i] = (Used){what, w, h, 0, now, now, kind};
+    used[i].times++, used[i].last = now;
+}
 #define SAY(...) fprintf(out, __VA_ARGS__)
 #define T(type, n) ((const type*)A(n))
 #define MADE(n) rd64(A(n))
@@ -41,7 +51,7 @@ static void add(Buffer* b, const char* form, ...) {
 static void stages(const VkPipelineShaderStageCreateInfo* s, uint32_t n) { for (uint32_t i = 0; i < n; i++) SAY(" %x=%#lx", s[i].stage, (uint64_t)s[i].module); }
 void frame_shown(uint32_t frame) { // after the frame numbered so was handed over: the next one's commands follow
     pthread_mutex_lock(&lock);
-    if (state == 1) { now = frame + 1; if (now == wanted) SAY("frame\n"); if (now > wanted) SAY("end\n"), fclose(out), state = 2, fprintf(stderr, "vulkan: the frame is written\n"); }
+    if (state == 1) { now = frame + 1; if (now == wanted) { for (int i = 0; i < USED; i++) if (used[i].kind) SAY("used %c %#lx %u %u %u %u %u\n", used[i].kind, used[i].what, used[i].w, used[i].h, used[i].times, used[i].first, used[i].last); SAY("frame\n"); } if (now > wanted) SAY("end\n"), fclose(out), state = 2, fprintf(stderr, "vulkan: the frame is written\n"); }
     pthread_mutex_unlock(&lock);
 }
 void frame_note(CPU* c, const char* name) { // after the call; its arguments are still where they were
@@ -51,6 +61,11 @@ void frame_note(CPU* c, const char* name) { // after the call; its arguments are
     if (!strncmp(name, "vkCmd", 5)) {
         Buffer* b = of(A(0));
         name += 5;
+        if (!strcmp(name, "BeginRenderPass")) b->w = T(VkRenderPassBeginInfo, 1)->renderArea.extent.width, b->h = T(VkRenderPassBeginInfo, 1)->renderArea.extent.height;
+        else if (!strcmp(name, "BindPipeline")) b->bound = A(2);
+        else if (!strncmp(name, "Draw", 4)) use('d', b->bound, b->w, b->h);
+        else if (!strncmp(name, "Dispatch", 8)) use('c', b->bound, 0, 0);
+        else if (!strncmp(name, "Copy", 4)) use(!strcmp(name, "CopyImageToBuffer") ? 'r' : !strcmp(name, "CopyBufferToImage") ? 't' : !strcmp(name, "CopyBuffer") ? 'b' : 'i', 0, 0, 0);
         if (!strcmp(name, "BeginRenderPass")) {
             const VkRenderPassBeginInfo* i = T(VkRenderPassBeginInfo, 1);
             add(b, "pass %#lx %#lx %u %u\n", (uint64_t)i->renderPass, (uint64_t)i->framebuffer, i->renderArea.extent.width, i->renderArea.extent.height);

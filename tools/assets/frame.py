@@ -1,9 +1,9 @@
 """What the game drew in a frame that runtime/frame.c wrote down (NMS_FRAME), by pass, with the shaders' names.
-  python frame.py <frame.txt> <NMSARC.Shaders.pak> [--passes]"""
+  python frame.py <frame.txt> <NMSARC.Shaders.pak> [--passes] [--used]"""
 import argparse, collections, ctypes, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pak import Pak
-ap = argparse.ArgumentParser(); ap.add_argument('frame'); ap.add_argument('shaders'); ap.add_argument('--passes', action='store_true')
+ap = argparse.ArgumentParser(); ap.add_argument('frame'); ap.add_argument('shaders'); ap.add_argument('--passes', action='store_true'); ap.add_argument('--used', action='store_true', help='all pipelines used until then')
 a = ap.parse_args()
 FORMATS = {9: 'R8', 16: 'RG8', 37: 'RGBA8', 43: 'RGBA8s', 44: 'BGRA8', 64: 'RGB10A2', 70: 'R16', 76: 'R16F', 77: 'RG16', 83: 'RG16F', 91: 'RGBA16', 97: 'RGBA16F', 98: 'R32U', 100: 'R32F', 103: 'RG32F', 109: 'RGBA32F', 122: 'R11G11B10F', 124: 'D16', 126: 'D32F', 129: 'D24S8', 130: 'D32FS8'}
 LOAD, STORE = {0: 'load', 1: 'clear', 2: '-'}, {0: 'store', 1: '-'}
@@ -22,7 +22,7 @@ def names(want):
             raw = pak.read(i); got.setdefault((fnv(raw, len(raw) // 4), len(raw)), os.path.basename(name)[:-4])
     return got
 
-image, view, renderpass, buffer, shader, pipe = {}, {}, {}, {}, {}, {}
+image, view, renderpass, buffer, shader, pipe, used = {}, {}, {}, {}, {}, {}, []
 commands, order, at, inside = {}, [], None, False
 for line in open(a.frame):
     w = line.split()
@@ -31,6 +31,7 @@ for line in open(a.frame):
     elif inside:
         if w[0] == 'commands': at = commands.setdefault(w[1], []); del at[:]; (order.append(w[1]) if len(w) == 2 else None)
         elif w[0] not in ('submit', 'end') and at is not None: at.append(line.rstrip('\n').split(' ', 1) if w[0] == 'label' else w)
+    elif w[0] == 'used': used.append((w[1], w[2], *map(int, w[3:])))
     elif w[0] == 'image': image[w[1]] = w[2:]
     elif w[0] == 'view': view[w[1]] = w[2:]
     elif w[0] == 'renderpass': renderpass[w[1]] = w[3:]
@@ -85,3 +86,9 @@ if a.passes:
         for q in some:
             for s, k in q['shaders'].items(): c[short(s)] += k
         print('%3d%s %-8s %-10s draws %5d ind %3d tris %8d | %s | %s' % (n, 'x%d' % (m - n) if m - n > 1 else '', p['kind'], p['size'], sum(q['draws'] for q in some), sum(q['indirect'] for q in some), sum(q['tris'] for q in some), ', '.join('%s %d' % x for x in c.most_common(5)), p['targets'])); n = m
+if a.used:
+    all_ = collections.defaultdict(lambda: [0, 1 << 30, 0])
+    for kind, p, w, h, times, first, last in used:
+        what = {'r': 'image to memory', 't': 'memory to image', 'b': 'buffer to buffer', 'i': 'image to image'}.get(kind) or short(label(p, ('20',) if kind == 'c' else ('10', '1')))
+        e = all_[{'d': 'draws', 'c': 'computes'}.get(kind, 'copies'), what, '%dx%d' % (w, h) if kind == 'd' else '']; e[0] += times; e[1] = min(e[1], first); e[2] = max(e[2], last)
+    for (kind, what, size), (times, first, last) in sorted(all_.items(), key=lambda x: (x[0][0], -x[1][0])): print('%-9s %-42s %-10s %8d  frames %d to %d' % (kind, what, size, times, first, last))

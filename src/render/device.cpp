@@ -1,0 +1,254 @@
+// One Vulkan instance and device for the game and for SDL_GPU, without a change to SDL: this library is what SDL (and an OpenXR
+// runtime, which SDL gives the same function) takes for Vulkan's loader. SDL makes its device on a thread of its own, begun when the game
+// makes its instance; what the game asked for is added there, and the game's two calls get the same handles as answers.
+
+#include "render/device.h"
+
+#include "render/gpu_context.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace nms {
+namespace {
+
+PFN_vkGetInstanceProcAddr loader; // the system's
+PFN_vkGetDeviceProcAddr device_loader;
+
+std::mutex lock;
+std::condition_variable changed;
+pthread_mutex_t* queue_lock;
+const VkInstanceCreateInfo* game_instance;
+const VkDeviceCreateInfo* game_device;
+VkPhysicalDevice game_card;
+VkInstance the_instance;
+VkDevice the_device;
+uint32_t the_family;
+bool tried, ended; // the device was asked for; SDL's thread is through
+VkResult result = VK_ERROR_INITIALIZATION_FAILED;
+std::unique_ptr<gt3r::render::GpuContext> context;
+thread_local VkImageUsageFlags more_usage;
+thread_local VkImage last_image;
+
+template <class F> F instance_function(const char* name) { return reinterpret_cast<F>(loader(the_instance, name)); }
+template <class F> F of_device(const char* name) { return reinterpret_cast<F>(device_loader(the_device, name)); }
+
+void add(std::vector<const char*>& all, const char* const* names, uint32_t count) {
+    for (uint32_t k = 0; k < count; k++)
+        if (std::none_of(all.begin(), all.end(), [&](const char* have) { return !std::strcmp(have, names[k]); })) all.push_back(names[k]);
+}
+void add_features(VkPhysicalDeviceFeatures& to, const VkPhysicalDeviceFeatures& from) {
+    auto* const a = reinterpret_cast<VkBool32*>(&to);
+    const auto* const b = reinterpret_cast<const VkBool32*>(&from);
+    for (size_t k = 0; k < sizeof to / sizeof *a; k++) a[k] |= b[k];
+}
+
+// ---- What SDL gets in place of the driver's own
+
+VkResult create_instance(const VkInstanceCreateInfo* asked, const VkAllocationCallbacks*, VkInstance* made) {
+    std::lock_guard hold(lock);
+    if (!the_instance) { // (SDL makes one to see whether it can, and then another)
+        VkApplicationInfo app = asked->pApplicationInfo ? *asked->pApplicationInfo : VkApplicationInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO, nullptr, nullptr, 0, nullptr, 0, VK_API_VERSION_1_0};
+        if (game_instance->pApplicationInfo) app.apiVersion = std::max(app.apiVersion, game_instance->pApplicationInfo->apiVersion);
+        std::vector<const char*> extensions, layers;
+        for (const VkInstanceCreateInfo* i : {asked, game_instance}) add(extensions, i->ppEnabledExtensionNames, i->enabledExtensionCount), add(layers, i->ppEnabledLayerNames, i->enabledLayerCount);
+        VkInstanceCreateInfo info = *asked;
+        info.pApplicationInfo = &app;
+        info.enabledExtensionCount = uint32_t(extensions.size()), info.ppEnabledExtensionNames = extensions.data();
+        info.enabledLayerCount = uint32_t(layers.size()), info.ppEnabledLayerNames = layers.data();
+        const VkResult r = reinterpret_cast<PFN_vkCreateInstance>(loader(nullptr, "vkCreateInstance"))(&info, nullptr, &the_instance);
+        if (r != VK_SUCCESS) return the_instance = nullptr, r;
+        device_loader = instance_function<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+        changed.notify_all();
+    }
+    *made = the_instance;
+    return VK_SUCCESS;
+}
+void destroy_instance(VkInstance, const VkAllocationCallbacks*) {} // (it is the game's, too)
+void destroy_device(VkDevice, const VkAllocationCallbacks*) {}
+
+VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, const VkAllocationCallbacks*, VkDevice* made) {
+    std::unique_lock hold(lock);
+    if (tried) return VK_ERROR_INITIALIZATION_FAILED;
+    changed.wait(hold, [] { return game_device; });
+    tried = true;
+    if (card != game_card) return std::fprintf(stderr, "render: the game chose another graphics card than SDL\n"), VK_ERROR_INITIALIZATION_FAILED;
+
+    // The game's structures, with what SDL and the headset's runtime want put into them, or after them.
+    VkPhysicalDeviceFeatures features{};
+    VkPhysicalDeviceVulkan11Features* v11 = nullptr;
+    std::vector<VkStructureType> there;
+    VkBaseOutStructure* last = nullptr;
+    for (auto* s = static_cast<VkBaseOutStructure*>(const_cast<void*>(game_device->pNext)); s; s = s->pNext) {
+        there.push_back(s->sType), last = s;
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) v11 = reinterpret_cast<VkPhysicalDeviceVulkan11Features*>(s);
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) return std::fprintf(stderr, "render: the game asks for features in a way not seen before\n"), VK_ERROR_INITIALIZATION_FAILED;
+    }
+    if (game_device->pEnabledFeatures) add_features(features, *game_device->pEnabledFeatures);
+    if (asked->pEnabledFeatures) add_features(features, *asked->pEnabledFeatures);
+    VkDeviceCreateInfo info = *game_device;
+    VkPhysicalDeviceVulkan11Features had{};
+    if (v11) had = *v11;
+    VkBaseOutStructure* const end = last;
+    for (auto *s = static_cast<VkBaseOutStructure*>(const_cast<void*>(asked->pNext)), *next = s; s; s = next) {
+        next = s->pNext;
+        if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) { add_features(features, reinterpret_cast<VkPhysicalDeviceFeatures2*>(s)->features); continue; }
+        if (v11) { // (these may not be there beside it)
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES) { v11->multiview |= reinterpret_cast<VkPhysicalDeviceMultiviewFeatures*>(s)->multiview; continue; }
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES) { v11->samplerYcbcrConversion |= reinterpret_cast<VkPhysicalDeviceSamplerYcbcrConversionFeatures*>(s)->samplerYcbcrConversion; continue; }
+            if (s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES || s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROTECTED_MEMORY_FEATURES || s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES ||
+                s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VARIABLE_POINTERS_FEATURES) continue; // (SDL lists them, and wants none of what is in them)
+        }
+        if (std::find(there.begin(), there.end(), s->sType) != there.end()) { std::fprintf(stderr, "render: both ask for structure %d; the game's is taken\n", s->sType); continue; }
+        s->pNext = nullptr;
+        if (last) last->pNext = s; else info.pNext = s;
+        last = s;
+    }
+    std::vector<const char*> extensions;
+    for (const VkDeviceCreateInfo* i : {game_device, asked}) add(extensions, i->ppEnabledExtensionNames, i->enabledExtensionCount);
+    info.enabledExtensionCount = uint32_t(extensions.size()), info.ppEnabledExtensionNames = extensions.data();
+    info.pEnabledFeatures = &features;
+    // The queues: the first of its family is SDL's, and the game's.
+    std::vector<VkDeviceQueueCreateInfo> queues(game_device->pQueueCreateInfos, game_device->pQueueCreateInfos + game_device->queueCreateInfoCount);
+    the_family = asked->pQueueCreateInfos[0].queueFamilyIndex;
+    if (std::none_of(queues.begin(), queues.end(), [](const VkDeviceQueueCreateInfo& q) { return q.queueFamilyIndex == the_family; })) queues.push_back(asked->pQueueCreateInfos[0]);
+    info.queueCreateInfoCount = uint32_t(queues.size()), info.pQueueCreateInfos = queues.data();
+
+    const VkResult r = instance_function<PFN_vkCreateDevice>("vkCreateDevice")(card, &info, nullptr, &the_device);
+    if (end) end->pNext = nullptr; // (the game's memory as it was)
+    if (v11) { VkBaseOutStructure* const after = static_cast<VkBaseOutStructure*>(v11->pNext); *v11 = had, v11->pNext = after; }
+    std::fprintf(stderr, "render: one device for the game and SDL, %zu extensions, %d\n", extensions.size(), r);
+    if (r != VK_SUCCESS) return the_device = nullptr, r;
+    *made = the_device;
+    return r;
+}
+
+VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAllocationCallbacks* a, VkImage* made) {
+    static const auto real = of_device<PFN_vkCreateImage>("vkCreateImage");
+    VkImageCreateInfo info = *asked;
+    info.usage |= more_usage;
+    const VkResult r = real(to, &info, a, made);
+    if (r == VK_SUCCESS) last_image = *made;
+    return r;
+}
+
+struct Held {
+    Held() { pthread_mutex_lock(queue_lock); }
+    ~Held() { pthread_mutex_unlock(queue_lock); }
+};
+VkResult queue_submit(VkQueue q, uint32_t n, const VkSubmitInfo* i, VkFence f) {
+    static const auto real = of_device<PFN_vkQueueSubmit>("vkQueueSubmit");
+    const Held held;
+    return real(q, n, i, f);
+}
+VkResult queue_wait(VkQueue q) {
+    static const auto real = of_device<PFN_vkQueueWaitIdle>("vkQueueWaitIdle");
+    const Held held;
+    return real(q);
+}
+VkResult device_wait(VkDevice d) {
+    static const auto real = of_device<PFN_vkDeviceWaitIdle>("vkDeviceWaitIdle");
+    const Held held;
+    return real(d);
+}
+VkResult queue_present(VkQueue q, const VkPresentInfoKHR* i) {
+    static const auto real = of_device<PFN_vkQueuePresentKHR>("vkQueuePresentKHR");
+    const Held held;
+    return real(q, i);
+}
+
+PFN_vkVoidFunction for_instance(VkInstance from, const char* name);
+PFN_vkVoidFunction for_device(VkDevice from, const char* name);
+PFN_vkVoidFunction own(const char* name) {
+#define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
+    OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
+    OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkDestroyDevice, destroy_device)
+    OWN(vkCreateImage, create_image)
+    OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
+#undef OWN
+    return nullptr;
+}
+PFN_vkVoidFunction for_instance(VkInstance from, const char* name) {
+    if (const PFN_vkVoidFunction f = own(name)) return f;
+    // (Another way to the queue would go around the lock: an OpenXR runtime may use it.)
+    if (!std::strncmp(name, "vkQueue", 7)) std::fprintf(stderr, "render: %s is handed out without the queue's lock\n", name);
+    return loader(from, name);
+}
+PFN_vkVoidFunction for_device(VkDevice from, const char* name) {
+    if (const PFN_vkVoidFunction f = own(name)) return f;
+    if (!std::strncmp(name, "vkQueue", 7)) std::fprintf(stderr, "render: %s is handed out without the queue's lock\n", name);
+    return device_loader(from, name);
+}
+
+void open() {
+    Dl_info about{};
+    dladdr(reinterpret_cast<void*>(&open), &about);
+    SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, about.dli_fname);
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen"); // (no window yet, on the PC)
+    std::unique_ptr<gt3r::render::GpuContext> made;
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+        gt3r::render::GpuOptions options;
+        options.msaa = 1, options.vsync = false, options.multiview = true;
+        options.debug = SDL_getenv("NMS_VALIDATE") != nullptr;
+        made = gt3r::render::GpuContext::create(nullptr, options);
+    }
+    if (!made) std::fprintf(stderr, "render: no device: %s\n", SDL_GetError());
+    const std::lock_guard hold(lock);
+    context = std::move(made), ended = true;
+    if (context && the_device) result = VK_SUCCESS;
+    changed.notify_all();
+}
+
+} // namespace
+
+VkResult make_instance(const VkInstanceCreateInfo* asked, pthread_mutex_t* queue, VkInstance* made) {
+    std::unique_lock hold(lock);
+    if (the_instance) return *made = the_instance, VK_SUCCESS;
+    void* const library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+    loader = library ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr")) : nullptr;
+    if (!loader) return VK_ERROR_INITIALIZATION_FAILED;
+    game_instance = asked, queue_lock = queue;
+    std::thread(open).detach();
+    changed.wait(hold, [] { return the_instance || ended; });
+    // (Only create_instance() above reads what `asked` points to, and it is through.)
+    if (!the_instance) return VK_ERROR_INITIALIZATION_FAILED;
+    *made = the_instance;
+    return VK_SUCCESS;
+}
+
+VkResult make_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, VkDevice* made) {
+    std::unique_lock hold(lock);
+    if (game_device) return VK_ERROR_INITIALIZATION_FAILED; // (the game makes one)
+    game_card = card, game_device = asked;
+    changed.notify_all();
+    changed.wait(hold, [] { return ended; });
+    if (result == VK_SUCCESS) *made = the_device;
+    return result;
+}
+
+gt3r::render::GpuContext* gpu() { return context.get(); }
+VkDevice device() { return the_device; }
+uint32_t queue_family() { return the_family; }
+PFN_vkVoidFunction device_function(const char* name) { return device_loader(the_device, name); }
+
+SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image) {
+    more_usage = usage, last_image = VK_NULL_HANDLE;
+    SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
+    more_usage = 0, *image = last_image;
+    return t;
+}
+
+} // namespace nms
+
+// What SDL looks for in Vulkan's library.
+extern "C" __attribute__((visibility("default"))) PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance from, const char* name) { return nms::for_instance(from, name); }

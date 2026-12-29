@@ -83,23 +83,29 @@ Next: keyboard and longer play, saving, C++ exceptions, sound, OpenVR.
 The main pass writes 7 color pictures and the depth (4,233 draws, 1.86 M triangles); shadows are 8640x2880 in 3 cascades (about 520,000 triangles); about 100 passes
 cover the screen. On a tiled GPU nearly each of them is a load and a store of memory. That is what must go, more than the triangles.
 
-**The way in.** The engine reads each frame's description from XML (`PIPELINES/*.BIN`: targets, stages, which materials' draws go where, by class and context). It accepts
-ours in place of its own (`tools/assets/pipeline.py`). A first try with 17 effect stages emptied loads the same save and draws the planet with 127 passes instead of 172;
-it is not yet the same picture: the ship's lights in the mist are gone (meant), and grass and stars are brighter (not explained: one of the stages does more than its name says).
+**The cut** (the user, 2026-12-29): above Vulkan, as with Alien: Isolation. The engine keeps the scene, culling, animation, terrain and materials' data; our renderer takes the visible
+objects from it and draws them itself. On the headset the game's Vulkan is a stand-in that keeps what is uploaded and drops the draws, so recording some 6,500 of them a frame in
+lifted code is saved too, and the headset's driver never sees what the game asks for.
 
-**The cut.** The engine keeps the scene, culling, animation, terrain and materials' data. Ours: the frame's description (forward, both eyes in one pass, few passes), lighting,
-temporal upscaling, and the output to the headset.
+What that needs of the graphics card, counted from the start through one planet's load (`NMS_FRAME`, `frame.py --used`; on foot only, not space, flight or building):
+- 7 compute jobs a frame, all for drawing (culling, light bins, one post effect). No terrain is made there, so it seems to be made by the processor. No picture is copied back to memory.
+- Uploads: 43,553 to images, 47,911 between buffers.
+- Pictures it makes for later use: procedural textures (`TEXTURE_FRAG_COMBINE_*`, about 8,600 draws), their smaller sizes and compression (`GENMIPMAP_*`). Our renderer has to do these.
+- The menus are NanoVG's draws, to be taken above Vulkan as well. A 256x256 depth picture of the terrain from above is drawn all the time; what reads it is not known.
+
+**The frame's description** (kept for reference): the engine reads each frame from XML (`PIPELINES/*.BIN`: targets, stages, which materials' draws go where, by class and context) and accepts
+ours in its place (`tools/assets/pipeline.py`). With 17 effect stages emptied, the same planet took 127 passes instead of 172; grass and stars came out brighter, not explained.
 
 **Shared code** (the user, 2026-12-29): revisited-engine is to own what open-ac, standalone-isolation and this have in common: shaders, temporal upscaling, dynamic resolution, space
 warp, XR. The base for the upscaler is standalone-isolation's. Those two repositories are left alone for now. Here: `engine/revisited-engine`, branch `shared-rendering`.
 `render/temporal.*` and `render/lenses.*` are there, without the ties to that game's level renderer. Its shaders compile to the same bytes as standalone-isolation's (two unused
 uniform members aside). Still there only: smoke and fog drawn small, whose shaders have that game's grading curve in them.
 
-**One device** (to be built): the renderer is on SDL_GPU, the game calls Vulkan itself. `vulkan.c` already stands between, so SDL is to make the device (on the Quest through OpenXR), with the
-extensions and features the game asks for (`SDL_GPUVulkanOptions`), and the game's `vkCreateInstance` and `vkCreateDevice` are answered with that one's handles. It needs a patch to
-SDL that gives out the handles, shares the queue's lock, and takes a `VkImage` as an SDL texture. Not known: whether the Quest's driver has all that the game asks for (extensions are printed by `vulkan.c`).
+**One device, on the PC** (`src/render/device.cpp`, `NMS_RENDER=1`): a tool for development, so that our renderer can read the game's own meshes and textures and show its picture beside
+the game's. SDL makes the device, without a patch: our library is what SDL takes for Vulkan's loader, and it puts the game's requests into SDL's. The game's calls get the same handles, and
+the one queue has one lock. The game's finished picture is an SDL texture, read where it was drawn. At the main menu our enlarged copy was the game's picture to 0.0007%, at 16.7 ms a frame.
 
-**Next**: that device; then the game's own picture and depth through the shared upscaler on the PC, for which its jitter, cameras and motion are needed; then the forward pipeline.
+**Next**: where the engine hands on its visible objects (mesh, material, place, cameras); then that planet's terrain and objects in our own renderer beside the game's picture.
 
 ## What is not like Alien: Isolation
 
@@ -110,8 +116,7 @@ SDL that gives out the handles, shares the queue's lock, and takes a `VkImage` a
    and the origin shifts. Its resolve, upscaler and dynamic resolution carry over; the movers' picture has to become a full
    motion pass. SpaceWarp needs the same.
 3. **Depth from a hand to a planet.** A:I keeps depth in a half float's alpha. That has to be tried at this range early.
-4. **The world is made as it is played.** Terrain is generated by the game's compute shaders, on a GPU we already mean to fill.
-   Its cost, and whether results are read back by the CPU for collision, are the largest unknowns.
+4. **The world is made as it is played**, by the processor as far as seen (no compute job makes terrain). Its cost there, in lifted code on the headset, is the largest unknown.
 5. **Memory.** Not measured. The game's own heap, our renderer and Android share 8 GB.
 6. **VR support helps the game side only**: poses, hands, menus, cockpit and comfort come by answering its OpenVR calls. Its
    VR renderer is the desktop one, so it saves nothing on drawing.
