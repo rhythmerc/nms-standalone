@@ -98,6 +98,7 @@ int run(int argc, char** argv) {
     std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
                 sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
 
+    for (const Cascade& c : scene.cascades) std::printf("shadows of %.0f m: %zu meshes, %zu kinds of plants, %zu pieces of ground\n", double(1 / c.view.projection[0]), c.meshes.size(), c.many.size(), c.grounds.size());
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     GpuOptions options;

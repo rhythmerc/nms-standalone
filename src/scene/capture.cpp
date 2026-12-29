@@ -64,17 +64,15 @@ Picture Capture::picture(std::uint64_t which) const { const auto i = pictures_.f
 
 Scene Capture::scene() const {
     Scene s;
-    std::unordered_map<std::uint64_t, bool> there; // (the ground's lists have pieces in common)
     for (const Call& c : calls_) {
-        const View v = views_.at(c.at);
         if (!wanted(c.list)) continue;
-        s.view = v;
+        Scene part;
         for (std::size_t k = 0; k < c.list.entries.size() && k < c.buffers.size(); k++) {
             const Address e = c.list.entries[k];
             const Buffers& b = c.buffers[k];
-            if (c.list.kind == List::Ground && !there.emplace(b.vertices, true).second) continue;
-            add_entry(*this, c.list.kind, e, get<Address>(e + 0x1000000000000000ull), b, std::uint32_t(buffer(b.vertices).size() / 24), s);
+            add_entry(*this, c.list.kind, e, get<Address>(e + 0x1000000000000000ull), b, std::uint32_t(buffer(b.vertices).size() / 24), part);
         }
+        join(s, std::move(part), c.list, views_.at(c.at));
     }
     return s;
 }

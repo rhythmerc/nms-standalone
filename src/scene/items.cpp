@@ -9,7 +9,7 @@ namespace {
 
 // Names' hashes, as the engine keeps them.
 constexpr std::uint64_t kTint = 0xd1c56a9a05fd4721, kTiles = 0x3b612e0713f73aac;
-constexpr std::uint64_t kPlanet = 0xb3b0f3ea38e74c37, kAverage = 0xb65cf0a7a73b2241, kPalette = 0x476809c08866f07b;
+constexpr std::uint64_t kPlanet = 0xb3b0f3ea38e74c37, kAverage = 0xb65cf0a7a73b2241, kScales = 0x3b612e0713f73aac, kDistances = 0x172581fe7e44b3d1, kPalette = 0x476809c08866f07b;
 
 std::string text(const Memory& memory, Address at) { // a std::string of the engine's: short ones are in place
     char s[16]{};
@@ -26,9 +26,16 @@ bool Material::hashed() const { return std::popcount(variant) >= 16; } // (no sh
 bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
 
 bool wanted(const List& l) {
+    if (l.casts()) return true;
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
                     : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
+}
+
+bool moved(const Item& i, const Scene& scene) {
+    if (i.world != i.was) return true;
+    const auto now = scene.bones.begin() + i.bones;
+    return i.bone_rows && !std::equal(now, now + i.bone_rows, now + i.bone_rows);
 }
 
 Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh) {
@@ -36,6 +43,9 @@ Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh) {
     memory.read(entry, i.world.data(), sizeof i.world);
     for (const int w : {3, 7, 11}) i.world[std::size_t(w)] = 0; // (where the engine keeps something else)
     i.world[15] = 1;
+    memory.read(entry + 0x70, i.was.data(), sizeof i.was);
+    for (const int w : {3, 7, 11}) i.was[std::size_t(w)] = 0;
+    i.was[15] = 1;
     i.mesh = mesh;
     i.material = memory.get<Address>(entry + 0x60);
     i.count = memory.get<std::uint32_t>(entry + 0xd0);
@@ -116,6 +126,25 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
 }
 
+void join(Scene& f, Scene&& part, const List& list, const View& view) {
+    const auto bones = std::uint32_t(f.bones.size());
+    for (Item& i : part.meshes) i.bones += bones;
+    f.bones.insert(f.bones.end(), part.bones.begin(), part.bones.end());
+    f.materials.merge(part.materials);
+    std::vector<Item>*meshes = &f.meshes, *grounds = &f.grounds;
+    std::vector<Many>* many = &f.many;
+    if (list.casts()) {
+        if (part.meshes.empty() && part.grounds.empty() && part.many.empty()) return;
+        auto c = std::find_if(f.cascades.begin(), f.cascades.end(), [&](const Cascade& o) { return o.view.projection[0] <= view.projection[0]; });
+        if (c == f.cascades.end() || c->view.projection[0] != view.projection[0]) c = f.cascades.insert(c, Cascade{view, {}, {}, {}});
+        meshes = &c->meshes, grounds = &c->grounds, many = &c->many;
+    } else f.view = view;
+    meshes->insert(meshes->end(), part.meshes.begin(), part.meshes.end());
+    many->insert(many->end(), part.many.begin(), part.many.end());
+    for (const Item& i : part.grounds) // (its lists have pieces in common)
+        if (std::none_of(grounds->begin(), grounds->end(), [&](const Item& o) { return o.mesh.vertices == i.mesh.vertices; })) grounds->push_back(i);
+}
+
 View view_of(const Memory& memory, Address call) {
     View v{};
     memory.read(call + 0x250 + 0x8a0, v.view.data(), sizeof v.view);
@@ -138,6 +167,7 @@ Material material_of(const Memory& memory, Address at) {
         else if (n == "gNormalMap") m.normal = image;
         else if (n == "gMasksMap") m.masks = image;
         else if (n == "gSubstanceDiffuseMap") m.substance = image;
+        else if (n == "gSubstanceNormalMap") m.substance_normal = image;
     });
     return m;
 }
@@ -149,6 +179,8 @@ Ground ground_of(const Memory& memory, Address material) {
         const auto which = memory.get<std::uint64_t>(c);
         const auto row = memory.get<Address>(c + 0x20);
         if (which == kPlanet) memory.read(c + 0x10, planet.data(), sizeof planet);
+        if (which == kScales) memory.read(c + 0x10, g.scales.data(), sizeof g.scales);
+        if (which == kDistances) g.distance = memory.get<float>(c + 0x10);
         if (which == kAverage) memory.read(row, g.average.data(), sizeof g.average);
         if (which == kPalette) g.known = memory.read(row, g.palette.data(), sizeof g.palette);
     }

@@ -11,7 +11,7 @@
 
 #include <map>
 
-namespace gt3r::render { class GpuContext; struct EyeViews; }
+namespace gt3r::render { class GpuContext; class Temporal; struct EyeViews; }
 
 namespace nms {
 
@@ -35,29 +35,39 @@ public:
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
     // `part`: of `color`. `views`: what is drawn from, with jitter.
     void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias);
+    // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
+    void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
+    int moving = 0;                // of the last movers()
 
 private:
+    static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
+    static constexpr int kShadows = 2048; // a side of each of the three
     enum class Kind : std::uint32_t { One, Many, Skinned };
+    SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
+    void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
+    void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
-    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind);
-    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input);
+    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0); // shadow: 1 with holes, 2 without
+    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false);
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *mesh_frag_ = nullptr, *ground_vert_ = nullptr, *ground_frag_ = nullptr;
-    std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_;
-    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr;
-    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr;
+    SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_frag_ = nullptr;
+    std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
+    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr;
+    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr;
     Sky sky_is_;
     Sunlight sun_is_;
     SkyPicture picture_;
     bool sky_new_ = false;
     SDL_GPUTexture *sky_map_ = nullptr, *no_table_ = nullptr;
     SDL_GPUTransferBuffer* sky_up_ = nullptr;
-    SDL_GPUSampler* clamped_ = nullptr;
-    SDL_GPUTexture *depth_ = nullptr, *none_ = nullptr;
+    SDL_GPUSampler *clamped_ = nullptr, *compared_ = nullptr, *wrapped_ = nullptr;
+    SDL_GPUTexture *shadows_ = nullptr, *cloud_map_ = nullptr, *depth_ = nullptr, *none_ = nullptr;
+    bool shadowed_ = false, clouded_ = false;
+    std::uint32_t cloud_frame_ = 0; // since the map was begun
     SDL_GPUBuffer* bones_ = nullptr;
     SDL_GPUTransferBuffer* bones_up_ = nullptr;
     std::uint32_t bones_room_ = 0; // bytes

@@ -32,7 +32,7 @@ struct Material {
     bool vertex_colors() const;
     bool skinned() const { return variant >> 1 & 1 && !hashed(); }
     bool hashed() const;
-    std::uint64_t color = 0, normal = 0, masks = 0, substance = 0; // the images (Vulkan's numbers for them); 0: none
+    std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
@@ -46,6 +46,7 @@ struct Mesh {
 
 struct Item {
     std::array<float, 16> world;  // column-major
+    std::array<float, 16> was;    // in the last frame
     Mesh mesh;
     std::uint32_t count = 0;      // indices; for the ground vertices, three a triangle
     bool wide = false;            // 32-bit indices
@@ -64,6 +65,8 @@ struct Many {
 struct Ground { // what all of a planet's ground shares
     std::array<std::array<float, 4>, 23> average{}, palette{}; // by tile: hue, saturation, value
     std::array<float, 3> planet{};
+    std::array<float, 4> scales{};                             // of the noise that mixes its tiles
+    float distance = 0;                                        // from the eye, about: far off it is one color
     bool known = false;
 };
 
@@ -74,9 +77,18 @@ struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
     enum Kind { Meshes, Ground, ManyOfOne } kind = Meshes;
     std::vector<Address> entries;
+    bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
+};
+
+// What casts shadows on a square around the player, as the sun sees it: `view`'s projection has neither perspective nor a reversed depth, but OpenGL's.
+struct Cascade {
+    View view{};
+    std::vector<Item> meshes, grounds;
+    std::vector<Many> many;
 };
 
 struct Scene {
+    std::vector<Cascade> cascades; // the smallest first
     View view{};
     std::vector<Item> meshes, grounds;
     std::vector<Many> many;
@@ -84,7 +96,8 @@ struct Scene {
     std::unordered_map<Address, Material> materials;
 };
 
-bool wanted(const List& list); // of the lists in a frame, those that show the scene once, solid
+bool moved(const Item& item, const Scene& scene); // by itself, since the last frame
+bool wanted(const List& list); // of the lists in a frame, those that show the scene once, solid; and the shadows'
 Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh);
 Item ground_item(const Memory& memory, Address entry, std::uint64_t vertices);
 void add_bones(const Memory& memory, Address entry, Scene& scene, Item& item);
@@ -93,6 +106,8 @@ bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh); // `stride` a
 // An entry of a list, whatever its kind, put into `scene` with its material and bones. `there`: how many vertices the ground's buffer has room for.
 struct Buffers { std::uint64_t vertices = 0, places = 0, indices = 0; std::span<const std::byte> many; };
 void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& buffers, std::uint32_t there, Scene& scene);
+// A list's own scene into the frame's. `view`: the list's.
+void join(Scene& frame, Scene&& part, const List& list, const View& view);
 View view_of(const Memory& memory, Address call);
 Material material_of(const Memory& memory, Address material);
 Ground ground_of(const Memory& memory, Address material); // from its atmosphere's

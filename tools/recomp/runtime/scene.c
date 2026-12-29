@@ -119,7 +119,15 @@ static void write_passes(void) { // the materials that hold the sky's colors and
         const uint64_t r = rd64(table + 8ull * i);
         char name[64] = "";
         if (!r || r & 7 || here(r + 0xc, name, 63) != 63) continue;
-        if (strcmp(name, "MATERIALS/POSTPROCESS.MATERIAL.MBIN") && (strncmp(name, "PLANET", 6) || strncmp(name + 7, "ATMOS.", 6))) continue;
+        static const char* const pictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS"};
+        for (int k = 0; k < 6; k++) if (!strcmp(name, pictures[k])) { // the clouds'
+            uint8_t whole[0x300];
+            if (here(r, whole, sizeof whole) != sizeof whole) continue;
+            put("pass\0\0\0", r, name, sizeof name), put("memory\0", r, whole, sizeof whole);
+            Made* m = find(rd64(r + 0x268), 0);
+            if (m && m->used >= 0) m->used = 1;
+        }
+        if (strcmp(name, "MATERIALS/POSTPROCESS.MATERIAL.MBIN") && strcmp(name, "MATERIALS/NEWCLOUD.MATERIAL.MBIN") && (strncmp(name, "PLANET", 6) || strncmp(name + 7, "ATMOS.", 6))) continue;
         put("pass\0\0\0", r, name, sizeof name);
         write_material(r);
     }

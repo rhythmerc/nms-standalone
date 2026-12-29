@@ -5,11 +5,22 @@
 #include "scene/items.h"
 
 #include <map>
+#include <string_view>
 
 namespace nms {
 
 // Colors here and in the shaders that light are in ACEScg's primaries, as the game's are when they are lit; one of a material is Rec. 709's.
+struct Clouds {
+    bool known = false;
+    std::array<std::array<float, 4>, 3> axis{};                // of the frame they are in: level, up from the planet's middle, level
+    std::array<float, 4> light{}, sun_color{}, base_color{};   // light: where it goes
+    std::array<float, 4> heights{};                            // [1] bottom, [2] top, [3] the high ones; meters above the sea
+    std::array<float, 4> shape{}, detail{}, how{}, scattering{}, lighting{};
+    std::array<float, 4> begins{}, wind{}, eye{};              // where their pictures begin and how far the wind took them; eye's [1]: from the planet's middle
+    std::array<std::uint64_t, 6> pictures{};                   // clouds.frag's, in its order
+};
 struct Sky {
+    Clouds clouds;
     bool known = false;
     Ground ground;
     std::array<float, 3> sun{}, planet{};                                          // towards the sun (which may be below the ground); the planet's middle
@@ -25,6 +36,7 @@ struct Sunlight { std::array<float, 3> towards{}, color{}; float strength = 0; }
 
 Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass);
 Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye); // of the planet; `passes`: materials by name (scene.c, write_passes)
+bool is_of_sky(std::string_view name);                                             // among the engine's resources: which `passes` are
 Sunlight sunlight_of(const Memory& memory, Address call);                          // `call`: a draw's (scene.c, A(7))
 std::array<float, 3> wide(const std::array<float, 3>& rec709);
 

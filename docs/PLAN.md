@@ -119,6 +119,16 @@ Several threads draw lists at once.
 by name among its resources. The light that casts shadows, a moon's at night, is in the state of the `LIT_DEFER` draws. The colors are worked with in ACEScg, as the game does. The sky is worked out on the processor into a 64x64 picture (1.3 ms on this PC,
 every eighth frame), which also gives the light from all round and the haze's color.
 
+**The ground** (`ground.frag`): a triangle has two tiles and a share of the second at each corner. A tile is four pictures: slope, slope's second kind, flat, flat's second kind (numbers +0, +2, +1, +3), the kinds spread by noise with the planet's scales;
+within 64 m there are finer ones (+8). Where any two meet, the higher shows, by the heights in the normal maps. Two sizes by distance are mixed. That can be up to 32 lookups where two tiles meet, so the Quest may need less.
+
+**Shadows**: the engine makes lists of casters for three squares around the player (17, 55 and 254 m to each side) with the sun's or moon's camera, contexts `SHADOW_FADE` and `SHADOW_INSTANCE_FADE`. We draw them into one 6144x2048 depth picture in a pass.
+
+**Clouds** (`clouds.frag`): their numbers are on `MATERIALS/NEWCLOUD.MATERIAL.MBIN`, their pictures among the engine's textures by name. We march through them into a round map of the sky (1024x1024), one of 16 strips a frame, so both eyes share it and the sky costs one lookup.
+The game's own draws them for each picture. Their shadow on what is lit is one lookup in the cover picture where the way to the sun meets the middle of their layer; at its darkest it leaves 45% of the sun, as in the game. The map is only for the sky: clouds do not pass before mountains, and from above them there are none yet.
+
+**What moved by itself**: an entry has its last matrix at +0x70 and its last bones after the present ones. Those that changed are drawn again for the upscaler (`Temporal::movers`).
+
 **Live** (`src/render/live.cpp`, `NMS_RENDER=1`): each list is read on the thread that draws it, and the frame is drawn when the game shows its own. The game's buffers and images are used where they are: SDL is given the game's
 handles for ones it makes (`borrow()` in `device.cpp`). This is for the PC; on the headset the stand-in has the data instead. 2026-12-29, standing on the planet, 1280x720 shown at 120%: 2,373 items, 1.2 ms a frame to read the lists, 2.0 ms to draw on the processor's side.
 The game still draws its own frame as well, so its frame time (23 ms) says nothing about ours. One start of four failed with a lost device before anything was drawn (the kernel's log: Xid 32); not explained.
@@ -126,14 +136,13 @@ The game still draws its own frame as well, so its frame time (23 ms) says nothi
 `NMS_SCENE=<n>:<file>` writes one frame down; `scene_view` draws that file without the game. `NMS_CLOCK=<seconds since 1970>` sets the game's clock at its start, so that a planet is seen at the same hour each time.
 
 Against the game's picture ours lacks:
-- transparent and glowing things, lamps, shadows, clouds, stars, particles, reflections; plants far away (flat pictures),
-- the ground's mixing of tiles, normal maps and choice for slopes (ours is a guess),
-- the movement of what is animated, for the upscaler: the figure is a little blurred,
+- the fog volumes (`FOG_FROXEL`, 128 m deep) and glow (bloom), which likely make the game's sky and hills paler and warmer than ours; the softening of colors outside the screen's range, where ours are cut off,
+- transparent and glowing things, lamps, stars, particles, gloss and reflections; plants far away (flat pictures),
 - menus and the display's text.
 
 At night ours is also clearly darker than the game's; lamps, stars and glowing things are part of that, and whether the moon's light or the light from all round is too weak is not checked.
 
-**Next**: that movement; the ground's mixing; shadows.
+**Next**: fog volumes and glow; gloss; glowing and transparent things.
 
 ## Phases
 

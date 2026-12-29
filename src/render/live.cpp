@@ -33,7 +33,6 @@ std::string name_at(Address material) {
     char name[64]{};
     return material && !(material & 7) && careful(material + 0xc, name, sizeof name - 1) ? name : std::string{};
 }
-bool holds_sky(const std::string& name) { return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || (name.starts_with("PLANET") && name.find("ATMOS.") == 7); }
 
 struct Timed {
     std::atomic<std::uint64_t>& to;
@@ -98,18 +97,10 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
         }
         add_entry(own, List::Kind(kind), e.entry, e.group, {e.vertices, e.places, e.indices, e.many.which ? std::as_bytes(std::span(&e.many, 1)) : std::span<const std::byte>{}}, there, part);
     }
-    part.view = view_of(own, call);
+    const View view = view_of(own, call);
     const std::lock_guard hold(next_lock_);
     if (!std::strcmp(context, "LIT_DEFER")) sun_ = sunlight_of(own, call);
-    const auto bones = std::uint32_t(next_.bones.size());
-    for (Item& i : part.meshes) i.bones += bones;
-    next_.view = part.view;
-    next_.meshes.insert(next_.meshes.end(), part.meshes.begin(), part.meshes.end());
-    next_.many.insert(next_.many.end(), part.many.begin(), part.many.end());
-    next_.bones.insert(next_.bones.end(), part.bones.begin(), part.bones.end());
-    next_.materials.merge(part.materials);
-    for (const Item& i : part.grounds) // (its lists have pieces in common)
-        if (std::none_of(next_.grounds.begin(), next_.grounds.end(), [&](const Item& o) { return o.mesh.vertices == i.mesh.vertices; })) next_.grounds.push_back(i);
+    join(next_, std::move(part), {context, List::Kind(kind), {}}, view);
 }
 
 void Live::find_passes() { // among the engine's resources; they stay where they are until another system is loaded
@@ -121,8 +112,8 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     std::uint32_t count = 0;
     careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
     std::vector<Address> resources(count < 1u << 20 ? count : 0);
-    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); holds_sky(n)) passes_[n] = r;
-    std::fprintf(stderr, "render: %zu materials of skies\n", passes_.size());
+    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n)) passes_[n] = r;
+    std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
 }
 
 bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
@@ -153,13 +144,14 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
         }
         const TemporalOptions how;
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
+        renderer_->movers(cmd, scene, *this, *temporal_, views);
         temporal_->resolve(cmd, views, target, how);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "render: %s; no more of ours\n", e.what());
         failed_ = true;
     }
     if (frame_ % 100 == 0) {
-        std::fprintf(stderr, "render: frame %u, %d drawn, %d left out; a frame: %.2f ms reading lists, %.2f to draw, %.2f waiting for the card\n", frame_, renderer_ ? renderer_->drawn : 0, renderer_ ? renderer_->left_out : 0,
+        std::fprintf(stderr, "render: frame %u, %d drawn, %d left out, %d moved; a frame: %.2f ms reading lists, %.2f to draw, %.2f waiting for the card\n", frame_, renderer_ ? renderer_->drawn : 0, renderer_ ? renderer_->left_out : 0, renderer_ ? renderer_->moving : 0,
                      double(reading_.exchange(0)) / 1e8, double(drawing_time_.exchange(0)) / 1e8, double(waited_.exchange(0)) / 1e8);
     }
     return true;

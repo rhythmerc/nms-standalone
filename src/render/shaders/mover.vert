@@ -1,0 +1,28 @@
+#version 450
+// A mesh that moved by itself, where it is and where it was in the last frame: for the shared engine's movers.frag.
+layout(location = 0) in vec4 a_place;
+#ifdef SKINNED
+layout(location = 4) in uvec4 a_joints;
+layout(location = 5) in vec4 a_weights;
+layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 rows[]; };
+#endif
+layout(set = 1, binding = 0) uniform Views { mat4 now, last; };
+layout(set = 1, binding = 1) uniform Object { mat4 world, was; uvec4 first; }; // where its bones begin, and the last frame's
+layout(location = 0) out vec4 v_now;
+layout(location = 1) out vec4 v_was;
+layout(location = 2) flat out float v_through;
+layout(location = 3) flat out int v_view;
+#ifdef SKINNED
+vec4 moved(uint from) {
+    mat3x4 bone = mat3x4(0.0);
+    for (int i = 0; i < 4; i++) if (a_weights[i] > 0.001) { const uint r = from + a_joints[i] * 3; bone += mat3x4(rows[r], rows[r + 1], rows[r + 2]) * a_weights[i]; }
+    return vec4(vec4(a_place.xyz, 1.0) * bone, 1.0);
+}
+#else
+vec4 moved(uint from) { return vec4(a_place.xyz, 1.0); }
+#endif
+void main() {
+    v_now = now * (world * moved(first.x)), v_was = last * (was * moved(first.y));
+    v_through = 0.0, v_view = 0;
+    gl_Position = v_now;
+}

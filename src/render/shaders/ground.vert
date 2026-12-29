@@ -1,18 +1,24 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "noise.glsl"
 // A piece of a planet's ground: no indices, no texture coordinates; each corner says which tiles it is of.
 layout(location = 0) in vec4 a_place;
-layout(location = 1) in vec4 a_tile; // two tiles, which of them is meant, and below 0 for water
+layout(location = 1) in vec4 a_tile; // two tiles, how much of the second, and below 0 for water
 layout(location = 2) in vec4 a_normal; // octahedral, in zw
 layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
-layout(set = 1, binding = 1) uniform Object { mat4 world; };
+layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 middle; vec4 scales; }; // the planet's middle; of the noise that mixes the tiles
 layout(location = 0) out vec3 v_world;
 layout(location = 1) out vec3 v_normal;
-layout(location = 2) flat out uint v_tile;
+layout(location = 2) out vec3 v_tile; // two, the same at all of a triangle's corners, and how much of the second
+layout(location = 3) out vec4 v_local;       // in the piece; how much of the second kind
+layout(location = 4) flat out vec3 v_origin; // the piece's, from the planet's middle: apart from v_local, as the sum is too coarse for textures
 void main() {
     const vec2 e = a_normal.zw;
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
     if (n.z < 0.0) n.xy = (1.0 - abs(e.yx)) * vec2(e.x < 0.0 ? -1.0 : 1.0, e.y < 0.0 ? -1.0 : 1.0);
     v_world = a_place.xyz + world[3].xyz, v_normal = n;
-    v_tile = uint(a_tile.z > 0.5 ? a_tile.y : a_tile.x) % 23u;
+    v_tile = a_tile.xyz;
+    v_origin = world[3].xyz - middle.xyz;
+    v_local = vec4(a_place.xyz, second_kind(a_place.xyz + v_origin, scales));
     gl_Position = view_proj * vec4(v_world, 1.0);
 }

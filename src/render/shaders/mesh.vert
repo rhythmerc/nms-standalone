@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "noise.glsl"
 // A mesh of the game's: its place and texture coordinates in one buffer, its packed normal in another.
 layout(location = 0) in vec4 a_place;
 layout(location = 1) in vec4 a_uv;
@@ -20,15 +22,6 @@ layout(location = 0) out vec3 v_world;
 layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec4 v_uv;
 layout(location = 3) out vec4 v_color; // for grass, a: which of the ground's two colors
-#ifdef MANY
-float dice(vec3 c) { const uvec3 u = uvec3(ivec3(c)) * uvec3(1597334673u, 3812015801u, 2798796415u); return float((u.x ^ u.y ^ u.z) * 1597334673u >> 8) / 8388608.0 - 1.0; }
-float noise(vec3 p) { // -1..1, smooth, about 1 wide
-    const vec3 c = floor(p), t = smoothstep(0.0, 1.0, p - c);
-    float s[4];
-    for (int i = 0; i < 4; i++) { const vec3 o = c + vec3(0.0, i & 1, i >> 1); s[i] = mix(dice(o), dice(o + vec3(1.0, 0.0, 0.0)), t.x); }
-    return mix(mix(s[0], s[1], t.y), mix(s[2], s[3], t.y), t.z);
-}
-#endif
 void main() {
     const vec2 e = vec2(int(a_frame & 1023u) - 512, int(a_frame >> 10 & 1023u) - 512) / 511.0;
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
@@ -42,7 +35,7 @@ void main() {
 #endif
     v_color = a_color;
 #ifdef MANY
-    if (scales.x > 0.0) v_color.a = smoothstep(0.0, 0.24, 0.62 - clamp((noise(which[k].at.xyz * scales.x * 8.0) + noise(which[k].at.xyz * scales.y * 8.0) * scales.z) * 0.5 + 0.5 + scales.w, 0.0, 1.0));
+    if (scales.x > 0.0) v_color.a = smoothstep(0.0, 0.24, second_kind(which[k].at.xyz, scales) - 0.38);
 #endif
     vec3 here = a_place.xyz;
 #ifdef SKINNED // first.x: where its bones begin

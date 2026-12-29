@@ -87,6 +87,9 @@ Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
     return {{clamp01(c[0]), clamp01(c[1]), clamp01(c[2])}, std::lerp(s.color[3], s.horizon[3], smooth(0.1f, 0.55f, ray * s.scattering[2]))};
 }
 
+constexpr std::string_view kCloudMaterial = "MATERIALS/NEWCLOUD.MATERIAL.MBIN";
+constexpr std::string_view kCloudPictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS"};
+
 // The names' hashes, as the materials have them.
 enum : std::uint64_t {
     kFog = 0x43acc22646365bbe, kFogColor = 0x43aaaf192f36acee, kLowFog = 0x6f9672242b913157, kLowFogColor = 0x6f945f1714918287, kScattering = 0x0d950eeab3dda1d6,
@@ -139,6 +142,30 @@ Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass) {
     return s;
 }
 
+bool is_of_sky(std::string_view name) {
+    return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || name == kCloudMaterial || (name.starts_with("PLANET") && name.find("ATMOS.") == 7) || std::find(std::begin(kCloudPictures), std::end(kCloudPictures), name) != std::end(kCloudPictures);
+}
+
+namespace {
+Clouds clouds_of(const Memory& memory, const std::map<std::string, Address>& passes) {
+    Clouds c;
+    const auto m = passes.find(std::string(kCloudMaterial));
+    if (m == passes.end()) return c;
+    const std::pair<std::string_view, std::array<float, 4>*> all[] = {
+        {"gPlanetTangentAtCamera1", &c.axis[0]}, {"gPlanetNormalAtCamera", &c.axis[1]}, {"gPlanetTangentAtCamera2", &c.axis[2]}, {"gLightConeParamsVec4", &c.light}, {"gSunColourVec4", &c.sun_color},
+        {"gCloudBaseColour", &c.base_color}, {"gAtmosphereParamsVec4", &c.heights}, {"gModelingBaseParamsVec4", &c.shape}, {"gModelingDetailParamsVec4", &c.detail}, {"gOptimisationParamsVec4", &c.how},
+        {"gLightScatteringParamsVec4", &c.scattering}, {"gLightingParamsVec4", &c.lighting}, {"gSampleOffset", &c.begins}, {"gWindOffset", &c.wind}, {"gTangentSpaceCameraPosition", &c.eye}};
+    each_value(memory, m->second, [&](std::uint64_t, std::string_view name, const std::array<float, 4>& v) { for (const auto& [n, to] : all) if (n == name) *to = v; });
+    c.known = c.how[0] > 0.01f && c.how[2] > 1 && c.how[3] > 1 && c.heights[2] > c.heights[1];
+    for (std::size_t k = 0; k < 6; k++) {
+        const auto t = passes.find(std::string(kCloudPictures[k]));
+        c.pictures[k] = t == passes.end() ? 0 : memory.get<std::uint64_t>(t->second + 0x268);
+        c.known = c.known && c.pictures[k];
+    }
+    return c;
+}
+} // namespace
+
 Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye) {
     Sky nearest;
     float least = 0;
@@ -149,6 +176,7 @@ Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& pass
         const float high = std::hypot(eye[0] - s.planet[0], eye[1] - s.planet[1], eye[2] - s.planet[2]) - s.radius;
         if (s.known && (!nearest.known || high < least)) nearest = s, least = high;
     }
+    nearest.clouds = clouds_of(memory, passes);
     return nearest;
 }
 
