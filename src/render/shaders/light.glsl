@@ -105,6 +105,21 @@ vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the r
     const float y = clamp(p.y * 32.0, 0.5, 31.5);
     return mix(textureLod(mirrored, vec2(p.x, (y + k * 32.0) / 160.0), 0.0).rgb, textureLod(mirrored, vec2(p.x, (y + k * 32.0 + 32.0) / 160.0), 0.0).rgb, level - k);
 }
+#ifdef LAMPS
+layout(set = 3, binding = 2) uniform Lamps { // scene/lamps.h
+    vec4 lamp_tile;           // from the picture's place to a tile's: times xy, plus zw
+    vec4 lamp_at[32], lamp_along[32], lamp_color[32]; // and its reach; and its cone; over pi, and how it falls off | layers << 2
+    uvec4 which[144];
+};
+uint layers = 15u;            // of the surface
+#endif
+// What a surface sends to the eye of light from `from`, without its strength.
+vec3 sent(vec3 n, vec3 to, vec3 from, float facing, float nv, float a2, vec3 body, vec3 first) {
+    const vec3 h = normalize(to + from);
+    const float nh = clamp(dot(n, h), 0.0, 1.0), e = (nh * a2 - nh) * nh + 1.0, d = a2 / (e * e); // (over pi is in the light's color)
+    const float v = 0.5 / max(facing * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(facing * facing * (1.0 - a2) + a2), 1e-4);
+    return (body + (first + (1.0 - first) * pow(1.0 - clamp(dot(to, h), 0.0, 1.0), 5.0)) * min(d * v, 64.0)) * facing;
+}
 // `color`: Rec. 709's, linear. `how`: rough, metal, how much it mirrors (0.5: 4%), how much it glows
 float shining(float glow_) { glow_ = clamp(glow_, 0.0, 4.0); return glow_ * mix(1.0, sqrt(glow_), clamp(glow_ - 1.0, 0.0, 1.0)); }
 vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
@@ -119,12 +134,27 @@ vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
     const vec3 gloss = mirror(reflect(-to, n), rough) * (first * (part * -1.04 + q.z) + part * 1.04 + q.w);
     vec3 light_ = body * around + gloss * mix(1.0, pow(1.0 - high, 4.0) + high * high, 0.625);
     if (facing > 0.0) {
-        const vec3 h = normalize(to + sun.xyz);
-        const float nh = clamp(dot(n, h), 0.0, 1.0), e = (nh * a2 - nh) * nh + 1.0, d = a2 / (e * e); // (over pi is in the sun's color)
-        const float v = 0.5 / max(facing * sqrt(nv * nv * (1.0 - a2) + a2) + nv * sqrt(facing * facing * (1.0 - a2) + a2), 1e-4);
-        const vec3 f = first + (1.0 - first) * pow(1.0 - clamp(dot(to, h), 0.0, 1.0), 5.0);
-        light_ += sun_color.rgb * (body + f * min(d * v, 64.0)) * (facing * sunlit(at, n) * under_clouds(at));
+        light_ += sun_color.rgb * sent(n, to, sun.xyz, facing, nv, a2, body, first) * (sunlit(at, n) * under_clouds(at));
     }
+#ifdef LAMPS
+    const uvec2 tile = min(uvec2(max(gl_FragCoord.xy * lamp_tile.xy + lamp_tile.zw, 0.0)), uvec2(31u, 17u));
+    const uint t = tile.y * 32u + tile.x;
+    for (uint left = which[t >> 2][t & 3u]; left != 0u; left &= left - 1u) {
+        const int k = findLSB(left);
+        const vec3 way = lamp_at[k].xyz - at;
+        const float d2 = dot(way, way), end = d2 / (lamp_at[k].w * lamp_at[k].w);
+        const uint kind = uint(lamp_color[k].w);
+        if (end >= 1.0 || (kind >> 2 & 15u & layers) == 0u) continue;
+        const vec3 from = way * inversesqrt(max(d2, 1e-6));
+        const float shines_on = dot(n, from), along = -dot(lamp_along[k].xyz, from), narrow = lamp_along[k].w;
+        float cone = narrow < -1.5 ? 1.0 : clamp((along - narrow) * 5.0, 0.0, 1.0);
+        if (shines_on <= 0.0 || cone <= 0.0) continue;
+        if (kind >= 64u) cone *= clamp(1.0 - 1.1 * sqrt(max(1.0 - along * along, 0.0) / (1.0 - narrow * narrow)), 0.0, 1.0);
+        const float near = inversesqrt(d2 + 0.001), fades = 1.0 - pow(end, 8.0);
+        const float falls = (kind & 3u) == 0u ? 1.0 : (kind & 3u) == 1u ? near : (kind & 3u) == 2u ? near * sqrt(near) : near * near;
+        light_ += lamp_color[k].rgb * (falls * fades * fades * cone) * sent(n, to, from, shines_on, nv, a2, body, first);
+    }
+#endif
     light_ += c * shining(how.w);
     return seen(hazed(light_, at), at, sqrt(max(how.w, 0.0) * 0.25));
 }

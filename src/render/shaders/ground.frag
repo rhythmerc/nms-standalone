@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#define LAMPS
 #include "light.glsl"
 // One tile or two; of each up to four pictures: the slope's and the flat ground's, each of two kinds. Where they meet the higher one shows, by the heights in the normal
 // maps; and all that at two sizes, larger ones farther away, mixed over each change.
@@ -12,7 +13,7 @@ layout(set = 2, binding = 0) uniform sampler2DArray tiles;         // hue, satur
 layout(set = 2, binding = 1) uniform sampler2DArray substances;    // and of the tiles from 16 on
 layout(set = 2, binding = 9) uniform sampler2DArray tile_shapes;   // normal, height, roughness
 layout(set = 2, binding = 10) uniform sampler2DArray substance_shapes;
-layout(set = 3, binding = 1) uniform Tiles { vec4 average[23]; vec4 palette[23]; vec4 whole; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color
+layout(set = 3, binding = 1) uniform Tiles { vec4 average[23]; vec4 palette[23]; vec4 whole; uvec4 lamps_on; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color
 
 struct Place { vec2 uv, dx, dy; };
 vec3 rgb(vec3 c) { return c.z * mix(vec3(1.0), clamp(abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), c.y); }
@@ -109,5 +110,6 @@ void main() {
     vec3 r = base * dot(base, bent) / base.z - bent;
     r.z *= tn.z < 0.0 ? -1.0 : 1.0;
     r = side == 0 ? r.zxy : side == 1 ? r.yzx : r;
+    layers = lamps_on.x;
     o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world, vec4(m.rough, 0.0, 0.365, 0.0)), gl_FragCoord.z);
 }

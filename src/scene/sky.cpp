@@ -181,11 +181,15 @@ Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& pass
     return nearest;
 }
 
-Sunlight sunlight_of(const Memory& memory, Address call) {
+bool sunlight_from(const Memory& memory, std::string_view context, Address call, Sunlight& to) {
+    if (context != "SHADOW_FADE" && context != "SHADOW_INSTANCE_FADE" && context != "LIT_FORWARD" && context != "MBOIT_LIT_FWD") return false;
     Sunlight l;
     memory.read(call + 0x30, l.towards.data(), 12), memory.read(call + 0x50, l.color.data(), 12);
     l.strength = memory.get<float>(call + 0x64);
-    return l;
+    const float size = dot(l.towards, l.towards);
+    if (!(l.strength > 0 && size > 0.9f && size < 1.1f)) return false;
+    to = l;
+    return true;
 }
 
 SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground) {

@@ -1,0 +1,24 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "light.glsl"
+layout(location = 0) in vec4 v_uv;
+layout(location = 1) in vec4 v_world;
+layout(location = 2) in vec3 v_sun;
+layout(location = 3) in vec3 v_lamps;
+layout(location = 4) flat in vec4 v_color;
+layout(location = 5) flat in vec4 v_how;
+layout(set = 2, binding = 0) uniform sampler2DArray color_map;
+layout(set = 2, binding = 1) uniform sampler2D solid; // the depth of what is
+layout(set = 3, binding = 1) uniform How { vec4 added; };
+void main() {
+    const float behind = v_how.w / max(texelFetch(solid, ivec2(gl_FragCoord.xy), 0).r + v_how.z, 1e-7) - v_world.w;
+    if (behind <= 0.0) discard;
+    const vec4 t = mix(texture(color_map, vec3(v_uv.xy, 0.0)), texture(color_map, vec3(v_uv.zw, 0.0)), v_how.x) * v_color;
+    const float a = clamp(t.a * clamp(v_world.w * 0.07, 0.0, 1.0) * clamp(behind * v_how.y, 0.0, 1.0), 0.0, 1.0);
+    if (a < 0.0026) discard;
+    const vec3 c = wide(t.rgb * v_sun) + wide(t.rgb) * v_lamps;
+    if (added.x > 0.0) {
+        glows(c * a, 0.0);
+        o_color = vec4(max(shown(c * a) - shown(vec3(0.0)), 0.0), 0.0), o_bright.a = 0.0;
+    } else o_color = vec4(seen(hazed(c, v_world.xyz), v_world.xyz, 0.0) * a, a), o_bright *= a;
+}

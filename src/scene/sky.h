@@ -37,7 +37,8 @@ struct Sunlight { std::array<float, 3> towards{}, color{}; float strength = 0; }
 Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass);
 Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye); // of the planet; `passes`: materials by name (scene.c, write_passes)
 bool is_of_sky(std::string_view name);                                             // among the engine's resources: which `passes` are
-Sunlight sunlight_of(const Memory& memory, Address call);                          // `call`: a draw's (scene.c, A(7))
+// The sun's (at night a moon's), if a call with this context is one that is given it: what the solid lists' calls have there is left over from others.
+bool sunlight_from(const Memory& memory, std::string_view context, Address call, Sunlight& to);
 std::array<float, 3> wide(const std::array<float, 3>& rec709);
 
 // The sky as seen from `eye`, as a picture of half floats: across, how far round from the sun (1: at its side); up, the height, finer at the horizon.

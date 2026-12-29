@@ -106,7 +106,7 @@ the game's. SDL makes the device, without a patch: our library is what SDL takes
 the one queue has one lock. The game's finished picture is an SDL texture, read where it was drawn. At the main menu our enlarged copy was the game's picture to 0.0007%, at 16.7 ms a frame.
 
 **The visible objects** (build 27085133; read by `src/scene/items.cpp`): the engine draws a list per stage through a function of the kind of object, with the stage's name (`LIT_DEFER_ZE`, `SHADOW_FADE`, ...)
-and the camera. `14190EF50` draws meshes, `1419E2C60` the ground, `141988F70` plants and rocks, `14196F4B0` particles (not read yet). The linker puts ours before the first three (`pc.sh`, `--wrap`), so nothing is lifted again for it.
+and the camera. `14190EF50` draws meshes, `1419E2C60` the ground, `141988F70` plants and rocks, `14195DAF0` stars, `14196F4B0` particles. The linker puts ours before each (`pc.sh`, `--wrap`), so nothing is lifted again for it.
 Several threads draw lists at once.
 - A list: order at +0, chunks of 128 entries at +0x48, count at +0x50. An entry, 256 bytes: matrix, +0x60 material, +0xc0 geometry, +0xd0 index count. The ground's has its vertex buffer's number at +0x74.
 - A texture's image is at +0x268 of its resource. (+0x260 is something else that at times equals another image's handle.)
@@ -140,6 +140,14 @@ the sky and ground from a small picture made with the sky's (five roughnesses), 
 (`render/glow.h`, 11 small passes) and added to the next frame's light before the color tables. Lamps, signs and screens (`LIT_FORWARD`: added, or solid lights; `MBOIT_LIT_FWD`:
 let through, sorted by distance) are drawn after what is solid. Grass glows at night in waves, by the engine's clock (`0x14724a004`).
 
+**Lamps** (`src/scene/lamps.cpp`; at most 32, by tiles of the screen): the engine packs those near the player for its own light pass (a call's +0x110, then +0x13d0, then +0x310): 32 bytes of place, reach, direction, cone, way of
+falling off and layers, 16 of color. A material's `gLightLayers`, among its whole numbers at +0x230, says which light it. Their light has no shadows, as in the game's pass. 167 were packed at night in the place measured.
+
+**Stars** (`stars.vert`, context `PSTREAM_SYSTEM`): one buffer of 32,760, in twenty parts by direction, of which those out of view are left out.
+
+**Particles** (`particles.vert`; `MBOIT_*` but not `MBOIT_ACM_*`, which are the same ones again): an emitter's record has their number at +0x50 and their places, sizes and colors at +0x60, +0x70 and +0x80, two of each, +0x94 saying which. Those in view
+are sorted by distance and drawn in a pass after what is solid, whose depth they need for their soft edges; on the Quest that pass would better be part of the first. They are lit at their corners.
+
 **What it costs** (`NMS_TIMES=1`; RTX 3060 Ti; one place on foot; both in the same run, so at the same clocks; the game 1280x720, ours 1280x720 made into 1536x864):
 
 | a frame | the game | ours |
@@ -154,12 +162,12 @@ The game's draws more than ours does (below). Nothing of this is measured on a Q
 
 Against the game's picture ours lacks:
 - light shafts; the softening of colors outside the screen's range, where ours are cut off (the fog volumes, `FOG_FROXEL`, are empty in the frame recorded),
-- lamps' light on what is round them, stars, particles, refraction; plants far away (flat pictures),
+- nebulae; dust that blows near the ground (not particles: it stayed when the game's were left out; what draws it is not found); red light on some hills; refraction; plants far away (flat pictures),
 - menus and the display's text.
 
-At night ours is also clearly darker than the game's; lamps and stars are part of that, and whether the moon's light or the light from all round is too weak is not checked.
+Nebulae: `SKY_FRAG_LIGHTING` draws them from a small mask, whose source is not found, and colors that are on a planet's sky material. They stay the same within a system, so one map per system would do.
 
-**Next**: lamps' light (spots and points) on surfaces; stars and nebulae; particles.
+**Next**: nebulae and the dust near the ground; then what else is missing above; then a frame written down for the headset, trimmed, to measure there.
 
 ## Phases
 

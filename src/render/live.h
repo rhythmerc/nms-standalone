@@ -40,6 +40,7 @@ private:
     std::unordered_map<std::uint64_t, Thing> things_;
     Scene next_;
     Sunlight sun_;
+    Address of_frame_ = 0;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
     int looked_ = 0;                        // frames until they may be looked for again
     std::unique_ptr<SceneRenderer> renderer_;

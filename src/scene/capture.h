@@ -31,6 +31,7 @@ private:
     std::vector<Call> calls_;
     std::map<std::string, Address> passes_; // materials, by name
     Sunlight sunlight_;
+    Address of_frame_ = 0;
 };
 
 } // namespace nms

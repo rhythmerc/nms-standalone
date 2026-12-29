@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 
@@ -40,7 +41,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
 
 private:
@@ -50,16 +51,19 @@ private:
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
+    void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
+    void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid); // shadow: 1 with holes, 2 without
-    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid);
+    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false);
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
     SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
-    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr;
+    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *stars_ = nullptr;
+    SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
     SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr;
     Sky sky_is_;
     Sunlight sun_is_;
@@ -74,6 +78,13 @@ private:
     SDL_GPUBuffer* bones_ = nullptr;
     SDL_GPUTransferBuffer* bones_up_ = nullptr;
     std::uint32_t bones_room_ = 0; // bytes
+    SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* particles_ = nullptr;
+    SDL_GPUBuffer* particle_buffer_ = nullptr;
+    SDL_GPUTransferBuffer* particles_up_ = nullptr;
+    std::uint32_t particles_room_ = 0; // bytes
+    struct Run { std::uint64_t picture; bool added; std::uint32_t first, count; };
+    std::vector<Run> runs_; // of particles with one picture, the farthest first
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
     std::unique_ptr<Glow> glow_;

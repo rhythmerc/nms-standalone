@@ -1,6 +1,7 @@
 #include "scene/items.h"
 
 #include <algorithm>
+#include <cmath>
 #include <bit>
 #include <cstring>
 
@@ -8,6 +9,7 @@ namespace nms {
 namespace {
 
 // Names' hashes, as the engine keeps them.
+constexpr std::uint64_t kLightLayers = 0xd1e01d4cbd0395f4;
 constexpr std::uint64_t kTint = 0xd1c56a9a05fd4721, kTiles = 0x3b612e0713f73aac;
 constexpr std::uint64_t kPlanet = 0xb3b0f3ea38e74c37, kAverage = 0xb65cf0a7a73b2241, kScales = 0x3b612e0713f73aac, kDistances = 0x172581fe7e44b3d1, kPalette = 0x476809c08866f07b;
 
@@ -27,6 +29,8 @@ bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
 
 bool wanted(const List& l) {
     if (l.casts()) return true;
+    if (l.kind == List::Particles) return l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM"); // (the engine draws them twice: how much they cover, then their colors)
+    if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
                     : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD";
@@ -103,7 +107,42 @@ bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh) {
     return found;
 }
 
+// The engine's record of an emitter for drawing: how many at +0x50; at +0x60, +0x70 and +0x80 their places, sizes and colors, two of each, and at +0x94 which.
+static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
+    Emitter e;
+    const auto count = memory.get<std::uint32_t>(at + 0x50), which = memory.get<std::uint32_t>(at + 0x94);
+    if (!count || count > 0x10000 || which > 1) return e;
+    std::vector<std::array<float, 4>> all[3];
+    for (std::size_t k = 0; k < 3; k++) {
+        const auto from = memory.get<Address>(at + 0x60 + 0x10 * k + 8 * which);
+        all[k].resize(count);
+        if (!from || !memory.read(from, all[k].data(), count * sizeof all[k][0])) return e;
+    }
+    e.material = memory.get<Address>(at + 0xe0);
+    if (!s.materials.contains(e.material)) s.materials[e.material] = material_of(memory, e.material);
+    const Material& m = s.materials.at(e.material);
+    if (const auto more = memory.get<Address>(at + 0xd0)) e.soft = memory.get<float>(more + 0xd4);
+    for (std::size_t i = 0; i < count; i++) {
+        const auto &p = all[0][i], &size = all[1][i], &c = all[2][i]; // (size: half a side, degrees, seconds)
+        if (!(size[0] > 0) || !(c[3] > 0.0026f)) continue; // (not a number: not alive)
+        Particle q{{p[0], p[1], p[2]}, size[0], {0, 0, 0, std::min(c[3], 1.f)}, size[1] * 0.0174533f, m.scroll[0] > 0 ? size[2] * m.scroll[2] : 0};
+        for (std::size_t k = 0; k < 3; k++) q.color[k] = std::copysign(std::pow(std::abs(c[k]), std::abs(c[k]) > 1 ? 2.4f : 2.2f), c[k]);
+        e.particles.push_back(q);
+    }
+    return e;
+}
+
 void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& b, std::uint32_t there, Scene& s) {
+    if (kind == List::Stars) {
+        s.stars = {b.vertices, memory.get<std::uint16_t>(group + 0x5c), memory.get<std::uint32_t>(group + 0x94), {}};
+        memory.read(entry, s.stars.turned.data(), sizeof s.stars.turned);
+        for (std::size_t k = 0; k < 16; k++) if (k % 4 == 3 || k > 11) s.stars.turned[k] = k == 15;
+        return;
+    }
+    if (kind == List::Particles) {
+        if (Emitter e = emitter_of(memory, group, s); !e.particles.empty()) s.emitters.push_back(std::move(e));
+        return;
+    }
     Item i;
     if (kind == List::Ground) {
         i = ground_item(memory, entry, b.vertices), i.count = there;
@@ -131,6 +170,9 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     for (Item& i : part.meshes) i.bones += bones;
     f.bones.insert(f.bones.end(), part.bones.begin(), part.bones.end());
     f.materials.merge(part.materials);
+    if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
+    for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
+    if (list.kind == List::Particles) return;
     if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD") {
         for (Item& i : part.meshes) {
             i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
@@ -174,6 +216,8 @@ Material material_of(const Memory& memory, Address at) {
         if (which == kTint) m.tint = v;
         if (which == kTiles) m.tiles = v;
     });
+    const auto numbers = memory.get<Address>(at + 0x230), end = memory.get<Address>(at + 0x238); // (its values that are whole numbers)
+    if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
     each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
         if (n == "gDiffuseMap") m.color = image;
         else if (n == "gNormalMap") m.normal = image;

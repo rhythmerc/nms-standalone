@@ -1,5 +1,7 @@
 #include "render/live.h"
 
+#include "scene/lamps.h"
+
 #include "render/device.h"
 #include "render/formats.h"
 #include "render/gpu_context.h"
@@ -101,7 +103,8 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     }
     const View view = view_of(own, call);
     const std::lock_guard hold(next_lock_);
-    if (!std::strcmp(context, "LIT_DEFER")) sun_ = sunlight_of(own, call);
+    sunlight_from(own, context, call, sun_);
+    of_frame_ = own.get<Address>(call + kOfFrame);
     join(next_, std::move(part), {context, List::Kind(kind), {}}, view);
 }
 
@@ -121,15 +124,17 @@ void Live::find_passes() { // among the engine's resources; they stay where they
 bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
     Scene scene;
     Sunlight sun;
+    Address of_frame;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), sun = sun_;
+        std::swap(scene, next_), sun = sun_, of_frame = of_frame_;
     }
     frame_++;
     scene.time = own.get<float>(0x14724a004);
     if (failed_ || (scene.meshes.empty() && scene.grounds.empty())) return false;
     drawing_.lock();
     const Timed timed{drawing_time_};
+    if (of_frame) scene.lamps = lamps_of(own, of_frame);
     if (times) SDL_TimeGPUCommandBuffer(cmd, frame_); // (from here to its end)
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_) {

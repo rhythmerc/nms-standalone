@@ -37,6 +37,7 @@ struct Material {
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> how{1, 0.5f, 0, 0}, more{};               // rough, how much it mirrors, metal, how much light goes through; how much it glows
+    unsigned layers = 15;                                          // the lamps that light it (Lamp::layers)
     std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
@@ -80,7 +81,7 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    enum Kind { Meshes, Ground, ManyOfOne } kind = Meshes;
+    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles } kind = Meshes;
     std::vector<Address> entries;
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
 };
@@ -92,12 +93,47 @@ struct Cascade {
     std::vector<Many> many;
 };
 
+struct Lamp { // (lamps.h)
+    std::array<float, 3> at{};
+    float reach = 0;
+    std::array<float, 3> along{}; // where it points
+    float narrow = -2;            // the cosine of its cone's half angle; -2: it shines all round
+    std::array<float, 3> color{}; // Rec. 709, times its strength
+    unsigned falloff = 0;         // 0: none but at the end of its reach; 1: one over the distance; 3: over its square; 2: between the two
+    bool soft = false;            // the cone is brightest in its middle, as a torch is
+    unsigned layers = 15;         // it lights what has one of these in its material's mask
+};
+
+// All of a system's stars in one buffer, 48 bytes each: 16: where, seen from the middle, 32: color and a number of its own. A twentieth of them after
+// another, by the sides of a body of twenty triangles.
+struct Stars {
+    std::uint64_t places = 0; // buffer
+    std::uint32_t count = 0, side = 0;
+    std::array<float, 16> turned{};
+};
+
+struct Particle {
+    std::array<float, 3> at{};
+    float size = 0;               // half its side
+    std::array<float, 4> color{}; // Rec. 709, linear
+    float turned = 0, picture = 0; // radians; which of its material's pictures, one after another
+};
+struct Emitter { // of dust, smoke, sparks
+    Address material = 0;
+    float soft = 0;     // how fast it fades in, a meter, from where it meets something
+    bool added = false; // to what is behind it
+    std::vector<Particle> particles;
+};
+
 struct Scene {
     std::vector<Cascade> cascades; // the smallest first
     View view{};
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
     std::vector<Many> many;
+    std::vector<Lamp> lamps;
+    Stars stars;
+    std::vector<Emitter> emitters;
     std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
     std::unordered_map<Address, Material> materials;
 };

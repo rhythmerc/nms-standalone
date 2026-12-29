@@ -1,5 +1,7 @@
 #include "scene/capture.h"
 
+#include "scene/lamps.h"
+
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -29,13 +31,14 @@ Capture::Capture(const char* file) {
         if (t == "call") {
             Call c;
             c.list.context.assign(reinterpret_cast<const char*>(b.data()), strnlen(reinterpret_cast<const char*>(b.data()), 32));
-            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 ? List::ManyOfOne : List::Meshes, c.at = u64(56);
+            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 ? List::ManyOfOne : u64(48) == 0x14195daf0 ? List::Stars : u64(48) == 0x14196f4b0 ? List::Particles : List::Meshes, c.at = u64(56);
             calls_.push_back(std::move(c));
         } else if (t == "state") { // (a call's memory is used again by the next: only the views are wanted)
             memory_[what] = b;
-            if (calls_.back().list.context == "LIT_DEFER") sunlight_ = sunlight_of(*this, what);
+            sunlight_from(*this, calls_.back().list.context, what, sunlight_);
             calls_.back().at = calls_.size() - 1;
             views_[calls_.size() - 1] = view_of(*this, what);
+            of_frame_ = get<Address>(what + kOfFrame);
             memory_.erase(what);
         } else if (t == "extra") {
             memory_.emplace(what + 0x1000000000000000ull, b); // (its piece, looked up below)
@@ -74,6 +77,7 @@ Scene Capture::scene() const {
         }
         join(s, std::move(part), c.list, views_.at(c.at));
     }
+    s.lamps = lamps_of(*this, of_frame_);
     return s;
 }
 
