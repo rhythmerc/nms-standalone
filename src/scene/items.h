@@ -29,17 +29,18 @@ struct Material {
     std::string name;
     std::uint64_t variant = 0; // of the shader it is made for: its features' bits, or for some a hash
     enum : std::uint64_t { kGroundTinted = 0x16c449429c694cdf }; // grass: the ground's colors, the texture for its light and dark
-    bool vertex_colors() const;
-    bool skinned() const { return variant >> 1 & 1 && !hashed(); }
+    bool vertex_colors() const { return flags & kColors; }
+    bool skinned() const { return variant >> 1 & 1 || hashed(); } // (of those with a hash all whose meshes have bones)
     bool hashed() const;
     bool unlit() const { return variant >> 6 & 1 && !hashed(); }
     float around() const { return variant >> 25 & 1 && !hashed() ? how[1] / 3.14159265f : 0; } // of a particle: how much what is all round lights it
-    bool shines = false; // of the class that is drawn over everything as a light
+    bool shines = false; // of the class of lamps and signs that is laid over what is behind it; the others that shine are added to it
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> how{1, 0.5f, 0, 0}, more{};               // rough, how much it mirrors, metal, how much light goes through; how much it glows
     // What its masks' second channel is, metal or how much light goes through (plants, crystals), and whether its normals are drawn towards its upright (grass).
-    enum Flags : unsigned { kMetal = 2, kThrough = 4 };
+    // Then what its mesh's shader does, also where `variant` is a hash: takes the vertices' colors, steps through its picture's parts, slides over it.
+    enum Flags : unsigned { kMetal = 2, kThrough = 4, kColors = 1024, kSteps = 32768, kSlides = 65536 };
     unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
     bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
@@ -48,7 +49,8 @@ struct Material {
     unsigned panel = 0;
     unsigned layers = 3;                                           // the lamps that light it (Lamp::layers)
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
-    std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
+    std::array<float, 4> scroll{};                                 // its picture's coordinates, a second; of one that steps: a part's sizes, parts a second, or which one
+    std::array<float, 2> slid(float time) const;                   // by how much they are, over `time`
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
 
@@ -67,6 +69,7 @@ struct Item {
     bool wide = false;            // 32-bit indices
     Address material = 0;
     enum Way : std::uint8_t { Solid, Added, Through, Light } way = Solid; // how it is put over what is behind it
+    std::array<float, 4> times{1, 1, 1, 1}; // its color, by the values the engine gives the piece (light, not as shown)
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };
@@ -98,10 +101,11 @@ struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
     enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines, Paths } kind = Meshes;
     std::vector<Address> entries;
+    std::uint32_t pass = 0; // what the call draws into, of_pass()
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
     bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
     bool galaxy() const { return (kind == Stars && context == "PSTREAM_STARS") || kind == Paths; }
-    bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD"; } // what can hide those, where of_panels() says so of its call
+    bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD" && pass != 2; } // what can hide those (2: the world's depth)
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
 };
 
@@ -209,13 +213,22 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
 // A list's own scene into the frame's. `view`: the list's.
 void join(Scene& frame, Scene&& part, const List& list, const View& view);
 View view_of(const Memory& memory, Address call);
-bool of_panels(const Memory& memory, Address call); // it is made while the display and the menus are drawn
+std::uint32_t of_pass(const Memory& memory, Address call);
 std::array<View, 2> eyes_of(const Memory& memory, Address frame); // both eyes', from what a call's memory points to; also where no list has them, as in the menus
 Material material_of(const Memory& memory, Address material);
 bool of_galaxy(const Memory& memory, Address resource); // it holds the numbers galaxy_colors() reads
 void galaxy_colors(const Memory& memory, Address resource, Galaxy& to);
 Ground ground_of(const Memory& memory, Address material); // from its atmosphere's
 // A material's numbers (its hash and name for each), and its pictures: Vulkan's numbers for the images, 0 for none.
+// What the game lays over a whole eye, once the world is drawn: the numbers and pictures of its material kEffects (shaders/effects.frag says what they are).
+inline constexpr std::string_view kEffects = "MATERIALS/UI.MATERIAL.MBIN";
+struct Effects {
+    std::array<float, 4> edges{9, 10, 0, 0}, low{}, hit{}, fade{}, light{1, 1, 1, 0};
+    std::uint64_t effect = 0, bumps = 0, clear = 0, camouflage = 0, camouflage_bumps = 0;
+    bool any() const { return edges[0] < 0.8f || edges[2] > 0 || fade[3] > 0 || reads(); }
+    bool reads() const; // needs the picture itself
+};
+Effects effects_of(const Memory& memory, Address material);
 void each_value(const Memory& memory, Address material, const std::function<void(std::uint64_t, std::string_view, const std::array<float, 4>&)>& tell);
 void each_picture(const Memory& memory, Address material, const std::function<void(std::string_view, std::uint64_t)>& tell);
 

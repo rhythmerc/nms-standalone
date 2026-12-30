@@ -40,6 +40,23 @@ std::string name_at(Address material) {
     return material && !(material & 7) && careful(material + 0xc, name, sizeof name - 1) ? name : std::string{};
 }
 
+// NMS_EFFECTS=<number's name>=<x>,<y>,<z>,<w>;@<frame>;...: these (those behind an @ from that frame of ours on) in place of the game's, for tests: put into its material, so that both show the same.
+const char* const forced = std::getenv("NMS_EFFECTS");
+std::atomic<Address> forced_at{0};
+std::atomic<std::uint32_t> forced_frame{0};
+void put_effects(Address material) {
+    for (const char* s = forced; s && *s; s = std::strchr(s, ';') ? std::strchr(s, ';') + 1 : nullptr) {
+        char name[64]{};
+        float v[4]{};
+        if (*s == '@') { if (forced_frame < std::uint32_t(std::atoi(s + 1))) return; continue; }
+        if (std::sscanf(s, "%63[^=]=%f,%f,%f,%f", name, v, v + 1, v + 2, v + 3) != 5) continue;
+        const auto from = own.get<Address>(material + 0x1f8), end = own.get<Address>(material + 0x200);
+        if (end - from < 0x40 * 64) for (Address c = from; c < end; c += 0x40) {
+            char is[64]{};
+            if (own.read(own.get<Address>(c + 0x30), is, sizeof is - 1); !std::strcmp(is, name)) std::memcpy(reinterpret_cast<void*>(c + 0x10), v, sizeof v);
+        }
+    }
+}
 const bool times = std::getenv("NMS_TIMES") != nullptr;
 struct Timed {
     std::atomic<std::uint64_t>& to;
@@ -115,13 +132,14 @@ void Live::learn(Scene& scene) {
 bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; }
 
 bool Live::wants(int kind, const char* context, Address call) const {
-    const List l{context, List::Kind(kind), {}};
-    const bool w = !failed_ && (wanted(l) || (l.body() && of_panels(own, call)));
+    const List l{context, List::Kind(kind), {}, of_pass(own, call)};
+    const bool w = !failed_ && wanted(l);
     if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && frame_ == std::uint32_t(std::atoi(at))) std::fprintf(stderr, "render: not drawn: list %d %s\n", kind, context);
     return w;
 }
 
 void Live::list(int kind, const char* context, Address call, std::span<const NmsEntry> entries) {
+    if (const Address m = forced ? forced_at.load() : 0) put_effects(m); // (after it set them, before it draws with them)
     const Timed timed{reading_};
     Scene part;
     for (const NmsEntry& e : entries) {
@@ -137,7 +155,7 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
         const auto &p = view.projection, &w = view.view;
         std::fprintf(stderr, "render: list %d %s, %zu entries, call %#lx: projection %.4f %.4f, %.4f %.4f, %.4f %.4f; view %.3f %.3f %.3f | %.3f %.3f %.3f\n", kind, context, entries.size(), call, double(p[0]), double(p[5]), double(p[8]), double(p[9]), double(p[10]), double(p[14]), double(w[0]), double(w[4]), double(w[8]), double(w[12]), double(w[13]), double(w[14]));
     }
-    const List about{context, List::Kind(kind), {}};
+    const List about{context, List::Kind(kind), {}, of_pass(own, call)};
     const std::lock_guard hold(next_lock_);
     if (vr() && (about.panel() || about.galaxy())) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
     if (vr() && !about.casts() && !about.around() && !about.panel() && !about.body() && !about.galaxy()) { // (those have none, or not an eye's)
@@ -170,8 +188,17 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     std::uint32_t count = 0;
     careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
     std::vector<Address> resources(count < 1u << 20 ? count : 0);
-    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n)) passes_[n] = r;
+    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n) || n == kEffects) passes_[n] = r;
     std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
+}
+
+Effects Live::effects(const Sunlight& sun, float time) {
+    const auto m = passes_.find(std::string(kEffects));
+    if (m == passes_.end() || name_at(m->second) != kEffects) return {};
+    if (forced) forced_at = m->second, forced_frame = std::uint32_t(frame_), put_effects(m->second);
+    Effects e = effects_of(own, m->second);
+    e.light = {sun.color[0], sun.color[1], sun.color[2], time};
+    return e;
 }
 
 void Live::color_galaxy(Galaxy& galaxy) { // its colors are among the numbers of one of the engine's shaders
@@ -220,11 +247,11 @@ void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the dr
 
 static bool is_srgb(SDL_GPUTextureFormat f) { return f == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB; }
 
-void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone) {
-    if (scene.panels.empty() && !alone) return;
+void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects, SDL_GPUTexture* before) {
+    if (scene.panels.empty() && !alone && !effects) return;
     if (!panels_ || goal.shown_w != panels_w_ || goal.shown_h != panels_h_ || goal.format != panels_format_)
         panels_ = std::make_unique<Panels>(*gpu(), goal.format, is_srgb(goal.format), panels_w_ = goal.shown_w, panels_h_ = goal.shown_h, scene.eyes), panels_format_ = goal.format;
-    panels_->draw(cmd, scene, *this, SceneRenderer::views(scene), goal.target, alone);
+    panels_->draw(cmd, scene, *this, SceneRenderer::views(scene), goal.target, alone, effects, before);
     if (panels_->left_out > panels_said_) panels_said_ = panels_->left_out, std::fprintf(stderr, "render: frame %u: %d of the display's and menus' pieces drawn, %d left out\n", frame_, panels_->drawn, panels_->left_out);
 }
 
@@ -276,6 +303,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
             temporal_ = std::make_unique<Temporal>(*gpu(), format, is_srgb(format), eyes_, w_, h_);
             renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
+            if (before_) SDL_ReleaseGPUTexture(gpu()->device(), before_), before_ = nullptr;
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
             both_ = eyes_ > 1 && !vr() ? SDL_CreateGPUTexture(gpu()->device(), &info) : nullptr;
         }
@@ -318,8 +346,14 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
-        temporal_->resolve(cmd, views, both_ ? both_ : target, how);
-        if (!both_) draw_panels(cmd, scene, goal, false);
+        const Effects laid = vr() ? effects(sun, scene.time) : Effects{};
+        const bool reads = laid.reads();
+        if (reads && !before_) {
+            const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, format, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+            if (!(before_ = SDL_CreateGPUTexture(gpu()->device(), &info))) throw std::runtime_error(SDL_GetError());
+        } else if (!reads && before_) SDL_ReleaseGPUTexture(gpu()->device(), before_), before_ = nullptr;
+        temporal_->resolve(cmd, views, both_ ? both_ : reads ? before_ : target, how);
+        if (!both_) draw_panels(cmd, scene, goal, false, laid.any() ? &laid : nullptr, before_);
         if (both_) {
             SDL_GPUBlitInfo blit{};
             blit.source = {both_, 0, 0, 0, 0, Uint32(w_), Uint32(h_)}, blit.destination = {target, 0, 0, 0, 0, Uint32(w_), Uint32(h_)};

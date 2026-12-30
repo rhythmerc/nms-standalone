@@ -40,6 +40,8 @@ thread_local VkImageUsageFlags more_usage;
 thread_local VkImage last_image;
 thread_local VkDeviceMemory last_memory;
 thread_local std::uint64_t borrowed; // the game's, that SDL is to take for one it makes
+thread_local bool made_it;           // what those are for is made. What SDL makes after it, before it returns, is of its own: it closes gaps in its memory as it submits
+void one_more() { if (made_it) borrowed = 0, more_usage = 0; made_it = true; }
 
 template <class F> F instance_function(const char* name) { return reinterpret_cast<F>(loader(the_instance, name)); }
 template <class F> F of_device(const char* name) { return reinterpret_cast<F>(device_loader(the_device, name)); }
@@ -178,10 +180,12 @@ void barrier(VkCommandBuffer c, VkPipelineStageFlags from, VkPipelineStageFlags 
 }
 VkResult create_buffer(VkDevice to, const VkBufferCreateInfo* asked, const VkAllocationCallbacks* a, VkBuffer* made) {
     static const auto real = of_device<PFN_vkCreateBuffer>("vkCreateBuffer");
+    one_more();
     if (borrowed) return *made = reinterpret_cast<VkBuffer>(borrowed), VK_SUCCESS;
     return real(to, asked, a, made);
 }
 VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAllocationCallbacks* a, VkImage* made) {
+    one_more();
     if (borrowed) return *made = reinterpret_cast<VkImage>(borrowed), VK_SUCCESS;
     static const auto real = of_device<PFN_vkCreateImage>("vkCreateImage");
     VkImageCreateInfo info = *asked;
@@ -306,7 +310,7 @@ void with_queue(const std::function<void()>& what) { const Held held; what(); }
 PFN_vkVoidFunction device_function(const char* name) { return device_loader(the_device, name); }
 
 SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image, VkDeviceMemory* memory) {
-    more_usage = usage, last_image = VK_NULL_HANDLE, last_memory = VK_NULL_HANDLE;
+    made_it = false, more_usage = usage, last_image = VK_NULL_HANDLE, last_memory = VK_NULL_HANDLE;
     SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
     more_usage = 0, *image = last_image, *memory = last_memory;
     return t;
@@ -314,13 +318,13 @@ SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageF
 
 SDL_GPUBuffer* borrow(VkBuffer buffer, Uint32 size) {
     const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, size, 0};
-    borrowed = reinterpret_cast<std::uint64_t>(buffer);
+    made_it = false, borrowed = reinterpret_cast<std::uint64_t>(buffer);
     SDL_GPUBuffer* const b = SDL_CreateGPUBuffer(context->device(), &info);
     borrowed = 0;
     return b;
 }
 SDL_GPUTexture* borrow(VkImage image, const SDL_GPUTextureCreateInfo& info) {
-    borrowed = reinterpret_cast<std::uint64_t>(image);
+    made_it = false, borrowed = reinterpret_cast<std::uint64_t>(image);
     SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
     borrowed = 0;
     return t;

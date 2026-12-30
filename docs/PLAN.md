@@ -203,7 +203,7 @@ would translate the calls but present the game's own picture, which we replace; 
 - Our renderer draws both eyes into one image of two layers, from the runtime's newest poses. The engine's cameras have the head pose it was given for the same frame (measured with a head that moves), so the world is found by taking that pose back out.
 - Most of the engine's lists are for both eyes at once; the others have one eye's camera squeezed into its half of a side-by-side picture (`live.cpp`).
 - **Display and menus** (`src/render/panels.cpp`): the game draws them with NanoVG into pictures of their own, whose size does not follow the eye's, and hangs those in the world as meshes. We take its pictures and draw the meshes over the
-  finished image, after the upscaler, with four samples a pixel, so the text is as sharp as the headset's image allows. The player's body is drawn into their depth, to hide what is behind it; no picture had a hand before one yet. Seen right in both eyes, with the made-up headset and with Monado: main
+  finished image, after the upscaler, with four samples a pixel, so the text is as sharp as the headset's image allows. The player's body is drawn into their depth, to hide what is behind it. Seen right in both eyes, with the made-up headset and with Monado: main
   menu, compass, planet's name and weather, messages, markers, pause menu (log, options).
 - **The galaxy** (`src/render/galaxy.cpp`), as it is flown through while loading: its haze into a small picture that is softened, then background, dark clouds, stars and their tails, all added up as a display shows them, without tone mapping, as
   the game does. The map draws from the same lists, but was not looked at yet.
@@ -213,7 +213,13 @@ would translate the calls but present the game's own picture, which we replace; 
   display, the ground's cache, reflections of the sky, procedural textures. `NMS_GAME_DRAWS=1`: everything, for comparing. On the PC, on the planet with the multi-tool firing: 29.7 ms a frame against 32.1, the game's card time 3.9 ms against 5.5, processor 84 ms on all threads against 95.
 - **Textures are asked for by us.** The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card (a query for each texture). Without its drawing we ask for those of the materials in our lists, with its own
   function, each frame. For some seconds after landing a few are still small. Those no longer used are not given back yet: the game drops only ones it counts.
-- Not seen yet: the wrist display (turning the made-up hand did not bring it up), the quick menu, the galaxy map, a ship's cockpit. Not drawn: the game's effects over the whole eye (damage, low health, fades to a color).
+- **Effects over the whole eye** (`effects.frag`): the hazard overlay, dark edges, low health, hits, scan line, camouflage, fades to a color. Their values are read from the game's one material for them (`UI.MATERIAL.MBIN`). Those that only cover or darken are
+  blended; the others read the finished picture, for which a copy is kept while they last. `NMS_EFFECTS=<name>=<x>,<y>,<z>,<w>;@<frame>` sets a value in the game's material, so its picture and ours show the same: compared that way, not yet in play. Only in VR so far. Their cost was not measured.
+- **By the hand**: the player's body hides the display behind it, as in the game. With the back of the left hand towards the face (`NMS_HANDS`: `left.px=.2 left.py=.25 left.pz=-.05 left.left=-80 left.roll=150`) a small card shows beside it. What it opens was not tried.
+- **What shines** (context `LIT_FORWARD`): a call's kind is at `+0xf0`: 6 draws into the light, 5 the same pieces again for motion and normals only, which is left out. A material's class is at `+0x1cf`: 0x13 is laid over what is behind it, 0x02 and 0x16 are added (matched with the
+  blending of the game's pipelines; 0x10, seen once, is taken for added). Vertex colors and moving pictures go by the material's flags (1024; 32768 steps through parts, 65536 slides), as the shader's number is a hash for some.
+- **Glass in VR** comes in a list of its own (`LIT_FRWD_REFR`), drawn like that of flat mode, without bending what is behind it. Not yet seen from near.
+- Not seen yet: the quick menu, the galaxy map, a ship's cockpit.
 - When the display first comes up, a few of its pieces (13 of 204) are missing for one frame, until they are read.
 - On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
 

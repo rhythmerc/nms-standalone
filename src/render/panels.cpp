@@ -3,6 +3,9 @@
 #include "render/gpu_context.h"
 #include "render/lenses.h"
 #include "render/scene_renderer.h"
+#include "render/shaders/compiled/clouds_vert.h"
+#include "render/shaders/compiled/effects_frag_eyes.h"
+#include "render/shaders/compiled/effects_frag_reads_eyes.h"
 #include "render/shaders/compiled/panel_frag.h"
 #include "render/shaders/compiled/panel_vert.h"
 #include "render/shaders/compiled/panel_vert_eyes.h"
@@ -39,6 +42,7 @@ Panels::Panels(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat format, bool 
 }
 
 Panels::~Panels() {
+    for (SDL_GPUGraphicsPipeline* p : effects_) if (p) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     for (const auto& [k, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     for (SDL_GPUShader* s : {vertex_, skinned_, fragment_, none_}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUSampler(device_, sampler_);
@@ -72,6 +76,43 @@ SDL_GPUGraphicsPipeline* Panels::pipeline(bool picture, const Mesh* skinned) {
     return p;
 }
 
+void Panels::lay(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Effects& e, Resources& resources, SDL_GPUTexture* before) { // (for two eyes: the game's flat ones are others)
+    SDL_GPUGraphicsPipeline*& p = effects_[before ? 1 : 0];
+    if (!p) {
+        SDL_GPUShader* const v = gpu_.create_shader({clouds_vert_spv, sizeof clouds_vert_spv, nullptr, nullptr, nullptr, nullptr}, true, 0, 0, 0);
+        SDL_GPUShader* const f = gpu_.create_shader({before ? effects_frag_reads_eyes_spv : effects_frag_eyes_spv, before ? sizeof effects_frag_reads_eyes_spv : sizeof effects_frag_eyes_spv, nullptr, nullptr, nullptr, nullptr}, false, before ? 6 : 3, 1, 0);
+        if (!v || !f) fail();
+        SDL_GPUColorTargetDescription c{};
+        c.format = format_;
+        if (!before) c.blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, 0, true, false, 0, 0};
+        SDL_GPUGraphicsPipelineCreateInfo info{};
+        info.vertex_shader = v, info.fragment_shader = f, info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        info.target_info.color_target_descriptions = &c, info.target_info.num_color_targets = 1;
+        info.target_info.depth_stencil_format = kDepth, info.target_info.has_depth_stencil_target = true;
+        info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, eyes_);
+        p = SDL_CreateGPUGraphicsPipeline(device_, &info);
+        SDL_DestroyProperties(info.props), SDL_ReleaseGPUShader(device_, v), SDL_ReleaseGPUShader(device_, f);
+        if (!p) fail();
+    }
+    // One that is not there yet: another in its place, and nothing of the effect.
+    SDL_GPUTextureSamplerBinding t[6]{};
+    bool all = true, hides = true;
+    const std::uint64_t pictures[] = {e.effect, e.bumps, e.clear, e.camouflage, e.camouflage_bumps};
+    for (int k = 0; k < 5; k++) if (t[k] = {pictures[k] ? resources.texture(pictures[k]).texture : nullptr, sampler_}; !t[k].texture) (k < 3 ? all : hides) = false;
+    SDL_GPUTexture* any = before;
+    for (const auto& b : t) if (b.texture) any = b.texture;
+    if (!any) return;
+    for (auto& b : t) if (!b.texture) b = {any, sampler_};
+    t[5] = {before, sampler_};
+    struct { std::array<float, 4> edges, low, hit, fade, light; float how[4]; } block{e.edges, e.low, e.hit, e.fade, e.light, {srgb_ ? 1.f : 0.f, 0, 0, 0}};
+    if (!all) block.edges[2] = 0;
+    if (!hides) block.hit[3] = 0;
+    SDL_BindGPUGraphicsPipeline(pass, p);
+    SDL_BindGPUFragmentSamplers(pass, 0, t, before ? 6 : 3);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &block, sizeof block);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+}
+
 SDL_GPUBuffer* Panels::rows(SDL_GPUCommandBuffer* cmd, std::span<const std::array<float, 4>> bones) {
     const auto size = std::uint32_t(bones.size_bytes());
     if (size > rows_room_) {
@@ -94,7 +135,7 @@ SDL_GPUBuffer* Panels::rows(SDL_GPUCommandBuffer* cmd, std::span<const std::arra
     return rows_;
 }
 
-void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear) {
+void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear, const Effects* effects, SDL_GPUTexture* before) {
     drawn = left_out = 0;
     if (!depth_) {
         const SDL_GPUTextureCreateInfo t{eyes_ > 1 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, kDepth, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, Uint32(width_), Uint32(height_), Uint32(eyes_), 1, SDL_GPU_SAMPLECOUNT_1, 0};
@@ -110,12 +151,13 @@ void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& reso
     SDL_GPUBuffer* const moved = bones.empty() ? nullptr : rows(cmd, bones);
 
     SDL_GPUColorTargetInfo c{};
-    c.texture = target, c.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, c.store_op = SDL_GPU_STOREOP_STORE, c.clear_color = {0, 0, 0, 1};
+    c.texture = target, c.load_op = clear ? SDL_GPU_LOADOP_CLEAR : before ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD, c.store_op = SDL_GPU_STOREOP_STORE, c.clear_color = {0, 0, 0, 1};
     SDL_GPUDepthStencilTargetInfo d{};
     d.texture = depth_, d.clear_depth = 0, d.load_op = SDL_GPU_LOADOP_CLEAR, d.store_op = SDL_GPU_STOREOP_DONT_CARE;
     d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, Uint32(eyes_));
     if (!pass) fail();
+    if (effects && eyes_ > 1) lay(cmd, pass, *effects, resources, before);
     SDL_PushGPUVertexUniformData(cmd, 0, views.view_proj, sizeof views.view_proj);
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const auto one = [&](const Item& i, std::uint32_t row, SDL_GPUGraphicsPipeline* with) {

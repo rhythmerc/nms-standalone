@@ -54,7 +54,7 @@ private:
     Shared shared(const Item& piece) override { return learned_->shared(piece); }
     void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
     std::uint32_t began_ = 0; // the first frame drawn after one that was not
-    void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone); // the display and the menus, over what is in its target, or alone
+    void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr); // the display and the menus, over what is in its target, or alone
     void find_passes();
     void check_counts(Scene& scene);
 
@@ -68,6 +68,8 @@ private:
     int eyes_known_ = 0;   // bits: which of them this frame's lists had
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
+    Effects effects(const Sunlight& sun, float time);
+    SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it
     void color_galaxy(Galaxy& galaxy);
     std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown
     int galaxy_w_ = 0, galaxy_h_ = 0;

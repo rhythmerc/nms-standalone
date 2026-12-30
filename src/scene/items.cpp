@@ -36,10 +36,17 @@ std::uint64_t target(const Memory& memory, std::uint32_t n) {
 } // namespace
 
 bool Material::hashed() const { return std::popcount(variant) >= 16; } // (no shader has as many features)
-bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
+std::array<float, 2> Material::slid(float time) const {
+    if (flags & kSlides) return {scroll[0], scroll[1]};
+    if (!(flags & kSteps) || time <= 0 || scroll[0] <= 0 || scroll[1] <= 0) return {};
+    const float part = scroll[3] > 0 ? std::floor(scroll[3]) : std::fmod(std::floor(time * scroll[2]), std::min(std::floor(1 / (scroll[0] * scroll[1])), 10000.0f));
+    const float x = part * scroll[0], row = std::floor(x);
+    return {(x - row) / time, (row * scroll[1] - std::floor(row * scroll[1])) / time};
+}
 
 bool wanted(const List& l) {
-    if (l.casts() || l.around() || l.panel()) return true;
+    if (l.casts() || l.around() || l.panel() || l.body()) return true;
+    if (l.context == "LIT_FORWARD" && l.pass == 5) return false; // (again what 6 drew into the light, for how it moves and faces)
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
     if (l.kind == List::Lines) return l.context == "LIGHTING";
@@ -47,7 +54,7 @@ bool wanted(const List& l) {
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
-                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD";
+                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD" || l.context == "LIT_FRWD_REFR"; // (the last two: glass, the last in VR and where the engine has no MBOIT)
 }
 
 bool moved(const Item& i, const Scene& scene) {
@@ -252,6 +259,25 @@ static bool number_of(const Memory& memory, Address resource, std::string_view n
         if (memory.get<std::uint64_t>(u + 0x50) == hash) return memory.get<std::uint32_t>(u + 0x34) >= count && memory.read(memory.get<Address>(u + 0x38), to, count * sizeof *to);
     return false;
 }
+bool Effects::reads() const { return low[0] > 0.002f || low[3] > 0.002f || std::abs(std::abs(low[2]) - 0.5f) < 0.499f || hit[0] > 0.002f || hit[1] > 0.002f || hit[3] > 0; }
+Effects effects_of(const Memory& memory, Address material) {
+    Effects e;
+    each_value(memory, material, [&](std::uint64_t, std::string_view n, const std::array<float, 4>& v) {
+        if (n == "gVignetteVec4") e.edges = v;
+        if (n == "gUILowHealthVignetteVec4") e.low = v;
+        if (n == "gCriticalHitPointsVec4") e.hit = v;
+        if (n == "gFrontendFlashColourVec4") e.fade = v;
+    });
+    each_picture(memory, material, [&](std::string_view n, std::uint64_t image) {
+        if (n == "gUIFullscreenEffect") e.effect = image;
+        if (n == "gUIFullscreenNormal") e.bumps = image;
+        if (n == "gUIFullScreenRefraction") e.clear = image;
+        if (n == "gUICamoEffect") e.camouflage = image;
+        if (n == "gUICamoNormal") e.camouflage_bumps = image;
+    });
+    return e;
+}
+
 bool of_galaxy(const Memory& memory, Address r) {
     std::array<float, 4> any{};
     return r && !(r & 7) && memory.get<std::uint32_t>(r + 8) == 6 && number_of(memory, r, "gBGColourScales", &any, 1);
@@ -292,6 +318,24 @@ static void path_node(const Memory& memory, Address at, const float* moved, Scen
             if (there) s.paths.push_back(std::move(p));
         }
     }
+}
+
+// Some shaders ask for values of the piece's own (gUserDataVec4).
+static std::array<float, 4> times_of(const Memory& memory, Address entry, const Material& m) {
+    if (!m.hashed()) return {1, 1, 1, 1};
+    const auto v = memory.get<std::array<float, 4>>(entry + 0xb0);
+    switch (m.variant) {
+    case 0x73a366d5193e9474: return v;                           // the edge of the menu by the hand
+    case 0x5d402875fb758465: return {v[0], v[0], v[0], v[0]};    // lamps that are switched
+    case 0x7e58eae90bc25839: {                                   // those of lockers, in one of four colors
+        std::array<float, 4> c{0.5f, 0.279f, 0.065f, 1};
+        const std::array<float, 3> others[] = {{0.174f, 0.736f, 1}, {0.325f, 1, 0.324f}, {1, 0.354f, 0.218f}};
+        for (std::size_t o = 0; o < 3; o++) for (std::size_t k = 0; k < 3; k++) c[k] += (others[o][k] - c[k]) * v[o];
+        return c;
+    }
+    case 0x71a33c50a5b6fc86: case 0x600d11e1b173d554: case 0x78edfeb60cdfa78f: case 0x4a1014705af34adb: case 0x49127b982be067c3: case 0x4bc2f7bdb1170d93: return {1, 1, 1, v[3]};
+    }
+    return {1, 1, 1, 1};
 }
 
 void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& b, std::uint32_t there, Scene& s) {
@@ -346,6 +390,7 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
         i = mesh_item(memory, entry, m);
     }
     if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(memory, i.material);
+    if (kind == List::Meshes) i.times = times_of(memory, entry, s.materials.at(i.material));
     if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
     (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
 }
@@ -369,10 +414,9 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         to.insert(to.end(), part.meshes.begin(), part.meshes.end());
         return;
     }
-    if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD") {
+    if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD" || list.context == "LIT_FRWD_REFR") {
         for (Item& i : part.meshes) {
             i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
-            if (i.way == Item::Light && std::any_of(f.over.begin(), f.over.end(), [&](const Item& o) { return o.way == Item::Light && o.mesh.places == i.mesh.places && o.material == i.material && o.world == i.world; })) continue; // (the engine draws them twice)
             f.over.push_back(i);
         }
         return;
@@ -399,7 +443,7 @@ View view_of(const Memory& memory, Address call) {
     return v;
 }
 
-bool of_panels(const Memory& memory, Address call) { return memory.get<std::uint32_t>(call + 0x118) == 5; }
+std::uint32_t of_pass(const Memory& memory, Address call) { return memory.get<std::uint32_t>(call + 0xf0); }
 
 std::array<View, 2> eyes_of(const Memory& memory, Address frame) {
     std::array<View, 2> eyes{};
@@ -421,12 +465,12 @@ Material material_of(const Memory& memory, Address at) {
     memory.read(at + 0xc, name, sizeof name - 1);
     m.name = name;
     m.variant = memory.get<std::uint64_t>(at + 0x1d0);
-    m.shines = memory.get<std::uint8_t>(at + 0x1cb) & 1;
+    m.shines = memory.get<std::uint8_t>(at + 0x1cf) == 0x13;
     each_value(memory, at, [&](std::uint64_t which, std::string_view n, const std::array<float, 4>& v) {
         if (n == "gMaterialParamsVec4") m.how = v;
         if (n == "gMaterialParams2Vec4") m.more = v;
         if (which == kRefraction && m.variant >> 29 & 1 && !m.hashed()) m.own = v[3];
-        if (n == "gUVScrollStepVec4" && m.variant >> 12 & 1 && !m.hashed()) m.scroll = v;
+        if (n == "gUVScrollStepVec4") m.scroll = v;
         if (which == kTint) m.tint = v;
         if (which == kTiles) m.tiles = v;
     });
@@ -435,6 +479,7 @@ Material material_of(const Memory& memory, Address at) {
         if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
         if (memory.get<std::uint64_t>(u) == kFlags) m.flags = memory.get<std::uint32_t>(u + 8), m.panel = memory.get<std::uint32_t>(u + 0xc);
     }
+    if (!(m.flags & (Material::kSteps | Material::kSlides)) && (m.hashed() || !(m.variant >> 12 & 1))) m.scroll = {};
     each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
         if (n == "gDiffuseMap") m.color = image;
         else if (n == "gNormalMap") m.normal = image;

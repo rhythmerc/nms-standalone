@@ -51,7 +51,7 @@ Capture::Capture(const char* file) {
         } else if (t == "state") { // (a call's memory is used again by the next: only the views are wanted)
             memory_[what] = b;
             sunlight_from(*this, calls_.back().list.context, what, sunlight_);
-            calls_.back().at = calls_.size() - 1;
+            calls_.back().at = calls_.size() - 1, calls_.back().list.pass = of_pass(*this, what);
             views_[calls_.size() - 1] = view_of(*this, what);
             of_frame_ = get<Address>(what + kOfFrame);
             memory_.erase(what);

@@ -24,11 +24,14 @@ public:
     Panels(const Panels&) = delete;
     Panels& operator=(const Panels&) = delete;
     // Scene::panels, hidden by Scene::body, into `target`. `clear`: over black, else over what is there. `views`: without jitter.
-    void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear);
+    // `effects`: under them, over the whole picture; `before`: that picture, if they need it (Effects::reads), and nothing is in `target` yet.
+    void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear,
+              const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr);
     int drawn = 0, left_out = 0; // of the last draw(); left out: their pictures or meshes were not there
 
 private:
     SDL_GPUGraphicsPipeline* pipeline(bool picture, const Mesh* skinned);
+    void lay(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Effects& effects, Resources& resources, SDL_GPUTexture* before);
     SDL_GPUBuffer* rows(SDL_GPUCommandBuffer* cmd, std::span<const std::array<float, 4>> bones);
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
@@ -37,6 +40,7 @@ private:
     int width_, height_, eyes_;
     SDL_GPUShader *vertex_ = nullptr, *skinned_ = nullptr, *fragment_ = nullptr, *none_ = nullptr;
     std::map<std::array<std::uint32_t, 4>, SDL_GPUGraphicsPipeline*> pipelines_;
+    SDL_GPUGraphicsPipeline* effects_[2]{}; // the second one reads
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUTexture* depth_ = nullptr;
     SDL_GPUBuffer* rows_ = nullptr;
