@@ -43,7 +43,7 @@ typedef struct NmsRender {
     void (*made)(uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
     void (*gone)(uint64_t handle);
     // From any thread, while the engine draws a list: whether it is one of those we draw; and then what is in it.
-    int (*wants)(int kind, const char* context);
+    int (*wants)(int kind, const char* context, uint64_t call);
     void (*list)(int kind, const char* context, uint64_t call, const NmsEntry* entries, uint32_t count);
     void (*space)(const float* values); // what the sky behind the air was drawn with: 19 vectors, Space in src/scene/sky.h
     // The game has shown `target` and `to_us` is submitted. `file`: also write our picture there (.ppm), or null.

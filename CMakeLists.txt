@@ -9,7 +9,7 @@ add_subdirectory(engine/revisited-engine)
 
 set(DRAWS src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/capture.cpp src/scene/holes.cpp src/scene/shapes.cpp src/render/glow.cpp src/render/scene_renderer.cpp)
 if(NOT ANDROID)
-add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/live.cpp src/render/learned.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/holes.cpp src/scene/shapes.cpp)
+add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/live.cpp src/render/panels.cpp src/render/learned.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/holes.cpp src/scene/shapes.cpp)
 target_include_directories(nms_render PRIVATE src)
 target_include_directories(nms_render SYSTEM PRIVATE third_party/vulkan)
 target_link_libraries(nms_render PRIVATE revisited::engine)

@@ -174,7 +174,7 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
     static __thread uint32_t room;
     char context[33] = "";
     memcpy(context, P(void, 1), 32);
-    if (!render->wants(kind, context)) return;
+    if (!render->wants(kind, context, A(7))) return;
     const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
     const uint32_t count = rd32(list + 0x50);
     if (count > room) { room = count + count / 2, entries = realloc(entries, room * sizeof *entries); if (!entries) stop(c, "no memory for a list", count); }

@@ -155,14 +155,20 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
         }
     };
     if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d)) {
-        if (live().draw(cmd, {target, format, int(dw), int(dh), int(w), int(h), begun ? headset : nullptr})) {
+        const Live::Goal goal{target, format, int(dw), int(dh), int(w), int(h), begun ? headset : nullptr};
+        if (live().draw(cmd, goal)) {
             copy(cmd);
             if (file) write(cmd, ours, format, w, h, two ? 2 : 1, file);
             else live().finish(cmd);
             live().done();
         } else {
-            if (two) show_theirs(cmd, target, w, h);
-            else {
+            if (two) {
+                show_theirs(cmd, target, w, h);
+                if (SDL_GPUCommandBuffer* const over = SDL_AcquireGPUCommandBuffer(d)) {
+                    if (live().draw_over(over, goal)) live().finish(over), live().done();
+                    else SDL_SubmitGPUCommandBuffer(over);
+                }
+            } else {
                 SDL_GPUBlitInfo blit{};
                 blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height}, blit.destination = {ours, 0, 0, 0, 0, w, h};
                 blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;
@@ -181,7 +187,7 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
 const NmsRender* nms_render(void) {
     static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
-        [](int kind, const char* context) { return int(nms::live().wants(kind, context)); },
+        [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
         [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown,
         [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
         [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted};

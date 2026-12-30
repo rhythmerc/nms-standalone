@@ -185,7 +185,7 @@ the path 9 to 16% brighter; at night the path is 1.5 to 2 times too bright. The 
 Against the game's picture ours lacks:
 - light shafts; lamps' light in the air; clouds before mountains; bending of what is behind some dust; plants far away (flat pictures); red light on some hills; water; wind and fading of plants,
 - contact shadows as wide as the game's: at the foot of the grass ours keep away about half as much,
-- the visor's effect, menus and the display's text,
+- the visor's effect; without a headset also the menus and the display,
 - seen on a second planet (Robitisla, bare and hot, by night): other planets in the sky (one with a ring), a brown haze near the ground, and sunlight that reaches ground behind a mountain, past where the shadows end.
 
 **Both eyes** are drawn in one pass (`SceneRenderer(..., eyes = 2)`; shadows, the sky's maps and the surroundings' picture once for both). `headset_view` draws a captured frame in a headset and
@@ -202,7 +202,12 @@ would translate the calls but present the game's own picture, which we replace; 
 
 - Our renderer draws both eyes into one image of two layers, from the runtime's newest poses. The engine's cameras have the head pose it was given for the same frame (measured with a head that moves), so the world is found by taking that pose back out.
 - Most of the engine's lists are for both eyes at once; the others have one eye's camera squeezed into its half of a side-by-side picture (`live.cpp`).
-- Menus and loading are shown from what the game draws for its eyes itself. On the planet its compass, messages and wrist display are not in our picture yet.
+- **Display and menus** (`src/render/panels.cpp`): the game draws them with NanoVG into pictures of their own, whose size does not follow the eye's, and hangs those in the world as meshes. We take its pictures and draw the meshes over the
+  finished image, after the upscaler, with four samples a pixel, so the text is as sharp as the headset's image allows. The player's body is drawn into their depth, to hide what is behind it; no picture had a hand before one yet. Seen right in both eyes, with the made-up headset and with Monado: main
+  menu, compass, planet's name and weather, messages, markers, pause menu (log, options).
+- The flight through the galaxy while loading is the game's own picture, coarse as its eyes are small, with our names of stars over it.
+- Not seen yet: the wrist display (turning the made-up hand did not bring it up), the quick menu, the galaxy map, a ship's cockpit. Not drawn: the game's effects over the whole eye (damage, low health, fades to a color).
+- When the display first comes up, a few of its pieces (13 of 204) are missing for one frame, until they are read.
 - On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
 
 Input for tests: `NMS_HANDS` (controllers), `NMS_KEYS=<frame>:<key>,<frames>;...` (keyboard, flat mode), `NMS_MOUSE`. Walking and the jetpack work with the keyboard, walking also with the left stick in VR.
@@ -217,7 +222,7 @@ Standing on the planet in VR, all settings Low, MB (`NMS_MEMORY=<file>` lists th
 
 | | As it is | Now | How |
 |---|---|---|---|
-| What the game draws into | 1772 | 561 | `NMS_GAME_EYE=420x440`: our renderer does not use its eyes. On the Quest its drawing is dropped, so most of the rest should go too |
+| What the game draws into | 1772 | 561 | It is told of eyes of 420x440: our renderer uses them only for the galaxy. On the Quest its drawing is dropped, so most of the rest should go too |
 | Its small blocks | 876 | 570 | `runtime/pools.c`: the game links every free block at its start, which touches them all; now shortly before they are used |
 | Its other pools | 1100 | 1100 | |
 | Textures | 1306 | 1327 | Medium: 1745. 28 pictures of 4096x4096 are 315 of it |
@@ -229,7 +234,7 @@ Without the driver, our renderer and the runtime, that is some 3.4 GB for the ga
 
 If more must go: the 4096 pictures at half size (some 240 MB), and other sizes in the pool table, which our runtime could change in memory.
 
-`NMS_GAME_EYE` is not the default: menus in VR are still shown from the game's own eyes and cannot be read at that size.
+The small eyes are the default with our renderer. With it running, what is drawn into takes 645 MB, against 1878 with eyes of the headset's size (`NMS_GAME_EYE=0x0`, or `<width>x<height>` for another).
 
 ## Phases
 

@@ -43,6 +43,9 @@ struct Material {
     unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
     bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
+    // Of the display and the menus: whether its alpha counts, whether that is its picture's, whether `tint`'s fades it, and whether it says how much of what is behind shows instead.
+    enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kInverse = 64 };
+    unsigned panel = 0;
     unsigned layers = 3;                                           // the lamps that light it (Lamp::layers)
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
     std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
@@ -96,6 +99,8 @@ struct List {
     enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters } kind = Meshes;
     std::vector<Address> entries;
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
+    bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
+    bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD"; } // what can hide those, where of_panels() says so of its call
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
 };
 
@@ -151,6 +156,7 @@ struct Scene {
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
     std::vector<Item> around;                // the ground on all sides, also where the view does not reach
+    std::vector<Item> panels, body;          // the display and the menus, one over the other as they come; and the player's own body, which can hide them
     std::vector<Many> many;
     std::vector<Lamp> lamps;
     Stars stars;
@@ -172,6 +178,8 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
 // A list's own scene into the frame's. `view`: the list's.
 void join(Scene& frame, Scene&& part, const List& list, const View& view);
 View view_of(const Memory& memory, Address call);
+bool of_panels(const Memory& memory, Address call); // it is made while the display and the menus are drawn
+std::array<View, 2> eyes_of(const Memory& memory, Address frame); // both eyes', from what a call's memory points to; also where no list has them, as in the menus
 Material material_of(const Memory& memory, Address material);
 Ground ground_of(const Memory& memory, Address material); // from its atmosphere's
 // A material's numbers (its hash and name for each), and its pictures: Vulkan's numbers for the images, 0 for none.

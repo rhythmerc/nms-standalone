@@ -24,13 +24,22 @@ std::string text(const Memory& memory, Address at) { // a std::string of the eng
     return memory.read(memory.get<Address>(at), out.data(), length) ? out : std::string{};
 }
 
+// The image of a picture the game draws into, by the engine's number for it (0x141945f70): beside its table of buffers.
+std::uint64_t target(const Memory& memory, std::uint32_t n) {
+    const auto all = memory.get<Address>(0x146f08f40) + 0xaa8;
+    if (n > memory.get<std::uint32_t>(all + 0x89c)) return 0;
+    const std::uint32_t k = n - 1, first = memory.get<std::uint32_t>(all + 0x898), later = k - first;
+    const Address at = k < first ? memory.get<Address>(all + 8) + 0x1858ull * k : memory.get<Address>(all + 0x18 + 16ull * (later >> 10)) + 0x1858ull * (later & 1023);
+    return memory.get<std::uint64_t>(at + 0xab0);
+}
+
 } // namespace
 
 bool Material::hashed() const { return std::popcount(variant) >= 16; } // (no shader has as many features)
 bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
 
 bool wanted(const List& l) {
-    if (l.casts() || l.around()) return true;
+    if (l.casts() || l.around() || l.panel()) return true;
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
@@ -238,6 +247,11 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
     if (list.kind == List::Particles || list.kind == List::Emitters) return;
+    if (list.panel() || list.body()) {
+        auto& to = list.panel() ? f.panels : f.body;
+        to.insert(to.end(), part.meshes.begin(), part.meshes.end());
+        return;
+    }
     if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD") {
         for (Item& i : part.meshes) {
             i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
@@ -268,6 +282,22 @@ View view_of(const Memory& memory, Address call) {
     return v;
 }
 
+bool of_panels(const Memory& memory, Address call) { return memory.get<std::uint32_t>(call + 0x118) == 5; }
+
+std::array<View, 2> eyes_of(const Memory& memory, Address frame) {
+    std::array<View, 2> eyes{};
+    for (std::size_t k = 0; k < 2; k++) {
+        std::array<float, 16> there{}; // the eye in the world
+        memory.read(frame + 0x1f00 + 0x8a0 * k, there.data(), sizeof there);
+        auto& [view, projection] = eyes[k];
+        memory.read(frame + 0x1f40 + 0x8a0 * k, projection.data(), sizeof projection);
+        for (std::size_t r = 0; r < 3; r++) for (std::size_t c = 0; c < 3; c++) view[4 * c + r] = there[4 * r + c], view[12 + r] -= there[4 * r + c] * there[12 + c];
+        view[15] = 1;
+        projection[0] *= 2, projection[8] = 2 * projection[8] + (k ? 1.0f : -1.0f); // (they are for halves of a picture)
+    }
+    return eyes;
+}
+
 Material material_of(const Memory& memory, Address at) {
     Material m;
     char name[0x100]{};
@@ -286,7 +316,7 @@ Material material_of(const Memory& memory, Address at) {
     const auto numbers = memory.get<Address>(at + 0x230), end = memory.get<Address>(at + 0x238); // (its values that are whole numbers)
     if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) {
         if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
-        if (memory.get<std::uint64_t>(u) == kFlags) m.flags = memory.get<std::uint32_t>(u + 8);
+        if (memory.get<std::uint64_t>(u) == kFlags) m.flags = memory.get<std::uint32_t>(u + 8), m.panel = memory.get<std::uint32_t>(u + 0xc);
     }
     each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
         if (n == "gDiffuseMap") m.color = image;
@@ -328,7 +358,8 @@ void each_picture(const Memory& memory, Address material, const std::function<vo
     const auto from = memory.get<Address>(material + 0x268), end = memory.get<Address>(material + 0x270);
     if (end - from < 0x68 * 32) for (Address s = from; s < end; s += 0x68) {
         const auto texture = memory.get<Address>(s + 0x48);
-        tell(text(memory, s), texture ? memory.get<std::uint64_t>(texture + 0x268) : 0);
+        const auto drawn = texture ? memory.get<std::uint32_t>(texture + 0x1e0) : 0; // (one that the game draws itself, as the display's)
+        tell(text(memory, s), drawn ? target(memory, drawn) : texture ? memory.get<std::uint64_t>(texture + 0x268) : 0);
     }
 }
 

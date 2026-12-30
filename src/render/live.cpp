@@ -96,6 +96,7 @@ Resources::Texture Live::texture(std::uint64_t which) {
 void Live::learn(Scene& scene) {
     colors_.clear();
     for (const auto& [at, m] : scene.materials) if (m.color) colors_.insert(m.color);
+    for (const Item& i : scene.panels) colors_.erase(scene.materials.at(i.material).color); // (new each frame)
     const Learned::Find find = [&](std::uint64_t which) -> Learned::Bytes {
         SDL_GPUBuffer* const b = buffer(which);
         const std::lock_guard hold(things_lock_);
@@ -113,8 +114,10 @@ void Live::learn(Scene& scene) {
 
 bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; }
 
-bool Live::wants(int kind, const char* context) const {
-    const bool w = !failed_ && wanted({context, List::Kind(kind), {}});
+bool Live::wants(int kind, const char* context, Address call) const {
+    const List l{context, List::Kind(kind), {}};
+    if (l.kind == List::Stars && l.context == "PSTREAM_STARS") galaxy_ = true;
+    const bool w = !failed_ && (wanted(l) || (l.body() && of_panels(own, call)));
     if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && frame_ == std::uint32_t(std::atoi(at))) std::fprintf(stderr, "render: not drawn: list %d %s\n", kind, context);
     return w;
 }
@@ -137,7 +140,8 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     }
     const List about{context, List::Kind(kind), {}};
     const std::lock_guard hold(next_lock_);
-    if (vr() && !about.casts() && !about.around()) {
+    if (vr() && about.panel()) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
+    if (vr() && !about.casts() && !about.around() && !about.panel() && !about.body()) { // (those have none, or not an eye's)
         // The engine draws most for both eyes at once, and then its call has no camera. The rest has that of one, for its half of a picture that is both side by side: here made whole.
         const auto& p = view.projection;
         if (p[0] != 1 || p[5] != 1 || p[10] != 1) {
@@ -202,22 +206,45 @@ void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the dr
     SDL_ReleaseGPUTransferBuffer(d, to);
 }
 
+static bool is_srgb(SDL_GPUTextureFormat f) { return f == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB; }
+
+void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone) {
+    if (scene.panels.empty() && !alone) return;
+    if (!panels_ || goal.shown_w != panels_w_ || goal.shown_h != panels_h_ || goal.format != panels_format_)
+        panels_ = std::make_unique<Panels>(*gpu(), goal.format, is_srgb(goal.format), panels_w_ = goal.shown_w, panels_h_ = goal.shown_h, scene.eyes), panels_format_ = goal.format;
+    panels_->draw(cmd, scene, *this, SceneRenderer::views(scene), goal.target, alone);
+    if (panels_->left_out > panels_said_) panels_said_ = panels_->left_out, std::fprintf(stderr, "render: frame %u: %d of the display's and menus' pieces drawn, %d left out\n", frame_, panels_->drawn, panels_->left_out);
+}
+
 bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     const auto [target, format, width, height, shown_w, shown_h, headset] = goal;
     Scene scene;
     Sunlight sun;
     Space space;
     Address of_frame;
+    std::array<View, 2> there;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), sun = sun_, space = space_, of_frame = of_frame_;
+        std::swap(scene, next_), sun = sun_, space = space_, of_frame = of_frame_, there = eyes_there_;
         if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
         if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(); // (a menu)
         eyes_known_ = 0;
     }
     frame_++;
     scene.time = own.get<float>(0x14724a004);
-    if (failed_ || (scene.meshes.empty() && scene.grounds.empty())) return false;
+    over_ = {};
+    const bool galaxy = galaxy_.exchange(false);
+    if (failed_) return false;
+    if (scene.meshes.empty() && scene.grounds.empty()) { // a menu, or loading
+        if (!vr() || scene.panels.empty()) return false;
+        scene.view = there[0], scene.right = there[1], scene.eyes = 2;
+        if (galaxy) return over_ = std::move(scene), false;
+        if (headset) headset->place(scene.view, scene.right);
+        drawing_.lock();
+        try { draw_panels(cmd, scene, goal, true); }
+        catch (const std::exception& e) { std::fprintf(stderr, "render: %s; no more of ours\n", e.what()), failed_ = true; }
+        return true;
+    }
     if (headset) headset->place(scene.view, scene.right);
     drawing_.lock();
     const Timed timed{drawing_time_};
@@ -226,10 +253,9 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
             w_ = shown_w, h_ = shown_h, format_ = format;
-            const bool srgb = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
             const char *const cuts = std::getenv("NMS_CUTS"), *const eyes = std::getenv("NMS_EYES");
             eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
-            temporal_ = std::make_unique<Temporal>(*gpu(), format, srgb, eyes_, w_, h_);
+            temporal_ = std::make_unique<Temporal>(*gpu(), format, is_srgb(format), eyes_, w_, h_);
             renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
@@ -274,6 +300,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
         temporal_->resolve(cmd, views, both_ ? both_ : target, how);
+        if (!both_) draw_panels(cmd, scene, goal, false);
         if (both_) {
             SDL_GPUBlitInfo blit{};
             blit.source = {both_, 0, 0, 0, 0, Uint32(w_), Uint32(h_)}, blit.destination = {target, 0, 0, 0, 0, Uint32(w_), Uint32(h_)};
@@ -289,6 +316,14 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
         std::fprintf(stderr, "render: frame %u, %d drawn, %d left out, %d moved; a frame: %.2f ms reading lists, %.2f to draw, %.2f waiting for the card\n", frame_, renderer_ ? renderer_->drawn : 0, renderer_ ? renderer_->left_out : 0, renderer_ ? renderer_->moving : 0,
                      double(reading_.exchange(0)) / 1e8, double(drawing_time_.exchange(0)) / 1e8, double(waited_.exchange(0)) / 1e8);
     }
+    return true;
+}
+
+bool Live::draw_over(SDL_GPUCommandBuffer* cmd, const Goal& goal) {
+    if (failed_ || over_.panels.empty()) return false;
+    drawing_.lock();
+    try { draw_panels(cmd, over_, goal, false); } // (from the engine's own eyes, as that picture is)
+    catch (const std::exception& e) { std::fprintf(stderr, "render: %s; no more of ours\n", e.what()), failed_ = true; }
     return true;
 }
 

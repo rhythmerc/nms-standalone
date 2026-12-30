@@ -109,11 +109,13 @@ static void give_poses(uint64_t to, uint32_t n) {
 #define NOW(field) ({ pthread_mutex_lock(&posing); const typeof(now.field) v_ = now.field; pthread_mutex_unlock(&posing); v_; })
 
 // ---- IVRSystem
-// NMS_GAME_EYE=<width>x<height>: how large the game is to draw an eye itself. (Our renderer does not go by it, and the game's own pictures take gigabytes.)
+// How large the game is to draw an eye itself. With our renderer small: of those pictures only its galaxy is shown, and at a headset's size they take over a gigabyte.
+// NMS_GAME_EYE=<width>x<height>: this instead (0x0: the headset's), as for comparing its picture with ours.
 static void s_size(CPU* c) {
-    unsigned w = NOW(width), h = NOW(height);
+    unsigned w = vulkan_render() ? 420 : 0, h = vulkan_render() ? 440 : 0;
     const char* s = getenv("NMS_GAME_EYE");
-    if (s && sscanf(s, "%ux%u", &w, &h) != 2) w = NOW(width), h = NOW(height);
+    if (s) sscanf(s, "%ux%u", &w, &h);
+    if (!w || !h) w = NOW(width), h = NOW(height);
     *P(uint32_t, 1) = w, *P(uint32_t, 2) = h;
 }
 static void s_raw(CPU* c) { // (its up and down are the other way around)

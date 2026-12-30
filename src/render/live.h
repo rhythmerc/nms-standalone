@@ -3,6 +3,7 @@
 // The engine's frame as it draws it: its lists read on its own threads, then drawn by our renderer from the game's own buffers and images.
 
 #include "render/learned.h"
+#include "render/panels.h"
 #include "render/render.h"
 #include "render/scene_renderer.h"
 
@@ -26,7 +27,7 @@ public:
     ~Live() override;
     void made(std::uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
     void gone(std::uint64_t handle); // waits while a frame of ours is drawn
-    bool wants(int kind, const char* context) const;
+    bool wants(int kind, const char* context, Address call) const;
     void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
 
     void space(const float* values);
@@ -40,6 +41,8 @@ public:
         Headset* headset;                    // or null: the eyes are the game's
     };
     bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal);
+    // Where draw() did nothing as the game shows its galaxy (the map, and loading), which is not ours yet: the display over the game's own picture in `target`. As draw().
+    bool draw_over(SDL_GPUCommandBuffer* cmd, const Goal& goal);
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
     void finish(SDL_GPUCommandBuffer* cmd);
     void done();
@@ -52,6 +55,7 @@ private:
     Shared shared(const Item& piece) override { return learned_->shared(piece); }
     void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
     std::uint32_t began_ = 0; // the first frame drawn after one that was not
+    void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone); // the display and the menus, over what is in its target, or alone
     void find_passes();
     void check_counts(Scene& scene);
 
@@ -63,6 +67,12 @@ private:
     Address of_frame_ = 0;
     View eyes_views_[2]{}; // with NMS_VR
     int eyes_known_ = 0;   // bits: which of them this frame's lists had
+    std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
+    std::unique_ptr<Panels> panels_;
+    mutable std::atomic<bool> galaxy_{false}; // it is asked for in this frame
+    Scene over_;                              // its display
+    int panels_w_ = 0, panels_h_ = 0, panels_said_ = -1;
+    SDL_GPUTextureFormat panels_format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
     int looked_ = 0;                        // frames until they may be looked for again
     std::unique_ptr<Learned> learned_;

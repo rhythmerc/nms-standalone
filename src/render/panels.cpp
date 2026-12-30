@@ -1,0 +1,151 @@
+#include "render/panels.h"
+
+#include "render/gpu_context.h"
+#include "render/lenses.h"
+#include "render/scene_renderer.h"
+#include "render/shaders/compiled/panel_frag.h"
+#include "render/shaders/compiled/panel_vert.h"
+#include "render/shaders/compiled/panel_vert_eyes.h"
+#include "render/shaders/compiled/panel_vert_skinned.h"
+#include "render/shaders/compiled/panel_vert_skinned_eyes.h"
+#include "render/shaders/compiled/shadow_solid_frag.h"
+#include "render/temporal.h"
+
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace nms {
+namespace {
+struct ObjectBlock { std::array<float, 16> world; std::uint32_t first[4]; };
+constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D16_UNORM; // (what it tells apart is an arm's length away)
+[[noreturn]] void fail() { throw std::runtime_error(std::string("panels: ") + SDL_GetError()); }
+}
+
+Panels::Panels(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat format, bool srgb, int width, int height, int eyes)
+    : gpu_(gpu), device_(gpu.device()), format_(format), srgb_(srgb), width_(width), height_(height), eyes_(eyes) {
+    const auto shader = [&](const unsigned char* code, std::size_t size, bool vertex, Uint32 samplers, Uint32 uniforms, Uint32 buffers) { return gpu.create_shader({code, size, nullptr, nullptr, nullptr, nullptr}, vertex, samplers, uniforms, buffers); };
+    const bool two = eyes > 1;
+    vertex_ = shader(two ? panel_vert_eyes_spv : panel_vert_spv, two ? sizeof panel_vert_eyes_spv : sizeof panel_vert_spv, true, 0, 2, 0);
+    skinned_ = shader(two ? panel_vert_skinned_eyes_spv : panel_vert_skinned_spv, two ? sizeof panel_vert_skinned_eyes_spv : sizeof panel_vert_skinned_spv, true, 0, 2, 1);
+    fragment_ = shader(panel_frag_spv, sizeof panel_frag_spv, false, 1, 1, 0);
+    none_ = shader(shadow_solid_frag_spv, sizeof shadow_solid_frag_spv, false, 0, 0, 0);
+    SDL_GPUSamplerCreateInfo s{};
+    s.min_filter = s.mag_filter = SDL_GPU_FILTER_LINEAR;
+    s.address_mode_u = s.address_mode_v = s.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    sampler_ = SDL_CreateGPUSampler(device_, &s);
+    if (!vertex_ || !skinned_ || !fragment_ || !none_ || !sampler_) fail();
+}
+
+Panels::~Panels() {
+    for (const auto& [k, p] : pipelines_) SDL_ReleaseGPUGraphicsPipeline(device_, p);
+    for (SDL_GPUShader* s : {vertex_, skinned_, fragment_, none_}) SDL_ReleaseGPUShader(device_, s);
+    SDL_ReleaseGPUSampler(device_, sampler_);
+    if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
+    if (rows_) SDL_ReleaseGPUBuffer(device_, rows_), SDL_ReleaseGPUTransferBuffer(device_, rows_up_);
+}
+
+SDL_GPUGraphicsPipeline* Panels::pipeline(bool picture, const Mesh* skinned) {
+    SDL_GPUGraphicsPipeline*& p = pipelines_[{picture, skinned ? skinned->stride : 0, skinned ? skinned->joints_at : 0, skinned ? skinned->weights_at : 0}];
+    if (p) return p;
+    const SDL_GPUVertexBufferDescription buffers[] = {{0, 16, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, skinned ? skinned->stride : 0, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
+    const SDL_GPUVertexAttribute a[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8},
+        {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, skinned ? skinned->joints_at : 0}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, skinned ? skinned->weights_at : 0}};
+    SDL_GPUColorTargetDescription c{};
+    c.format = format_;
+    if (picture) c.blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, 0, true, false, 0, 0};
+    else c.blend_state.enable_color_write_mask = true; // (nothing)
+    SDL_GPUGraphicsPipelineCreateInfo info{};
+    info.vertex_shader = skinned ? skinned_ : vertex_, info.fragment_shader = picture ? fragment_ : none_;
+    info.vertex_input_state = {buffers, skinned ? 2u : 1u, a, skinned ? 4u : 2u};
+    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    info.rasterizer_state.enable_depth_clip = true;
+    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL; // (reversed)
+    info.depth_stencil_state.enable_depth_test = true, info.depth_stencil_state.enable_depth_write = !picture;
+    info.target_info.color_target_descriptions = &c, info.target_info.num_color_targets = 1;
+    info.target_info.depth_stencil_format = kDepth, info.target_info.has_depth_stencil_target = true;
+    if (eyes_ > 1) info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, eyes_);
+    p = SDL_CreateGPUGraphicsPipeline(device_, &info);
+    if (info.props) SDL_DestroyProperties(info.props);
+    if (!p) fail();
+    return p;
+}
+
+SDL_GPUBuffer* Panels::rows(SDL_GPUCommandBuffer* cmd, std::span<const std::array<float, 4>> bones) {
+    const auto size = std::uint32_t(bones.size_bytes());
+    if (size > rows_room_) {
+        if (rows_) SDL_ReleaseGPUBuffer(device_, rows_), SDL_ReleaseGPUTransferBuffer(device_, rows_up_);
+        rows_room_ = size + size / 2;
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, rows_room_, 0};
+        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, rows_room_, 0};
+        rows_ = SDL_CreateGPUBuffer(device_, &b), rows_up_ = SDL_CreateGPUTransferBuffer(device_, &t);
+        if (!rows_ || !rows_up_) fail();
+    }
+    void* const at = SDL_MapGPUTransferBuffer(device_, rows_up_, true);
+    if (!at) fail();
+    std::memcpy(at, bones.data(), size);
+    SDL_UnmapGPUTransferBuffer(device_, rows_up_);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTransferBufferLocation from{rows_up_, 0};
+    const SDL_GPUBufferRegion to{rows_, 0, size};
+    SDL_UploadToGPUBuffer(copy, &from, &to, true);
+    SDL_EndGPUCopyPass(copy);
+    return rows_;
+}
+
+void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear) {
+    drawn = left_out = 0;
+    if (!depth_) {
+        const SDL_GPUTextureCreateInfo t{eyes_ > 1 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, kDepth, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, Uint32(width_), Uint32(height_), Uint32(eyes_), 1, SDL_GPU_SAMPLECOUNT_1, 0};
+        if (!(depth_ = SDL_CreateGPUTexture(device_, &t))) fail();
+    }
+    // Their bones alone: the rest of the scene's are for its renderer.
+    std::vector<std::array<float, 4>> bones;
+    std::vector<std::uint32_t> first;
+    for (const auto* list : {&scene.body, &scene.panels}) for (const Item& i : *list) {
+        first.push_back(std::uint32_t(bones.size()));
+        if (i.bone_rows) bones.insert(bones.end(), scene.bones.begin() + i.bones, scene.bones.begin() + i.bones + i.bone_rows);
+    }
+    SDL_GPUBuffer* const moved = bones.empty() ? nullptr : rows(cmd, bones);
+
+    SDL_GPUColorTargetInfo c{};
+    c.texture = target, c.load_op = clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD, c.store_op = SDL_GPU_STOREOP_STORE, c.clear_color = {0, 0, 0, 1};
+    SDL_GPUDepthStencilTargetInfo d{};
+    d.texture = depth_, d.clear_depth = 0, d.load_op = SDL_GPU_LOADOP_CLEAR, d.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, Uint32(eyes_));
+    if (!pass) fail();
+    SDL_PushGPUVertexUniformData(cmd, 0, views.view_proj, sizeof views.view_proj);
+    SDL_GPUGraphicsPipeline* bound = nullptr;
+    const auto one = [&](const Item& i, std::uint32_t row, SDL_GPUGraphicsPipeline* with) {
+        SDL_GPUBuffer *const places = resources.buffer(i.mesh.places), *const indices = resources.buffer(i.mesh.indices), *const rest = i.bone_rows ? resources.buffer(i.mesh.vertices) : nullptr;
+        if (!places || !indices || (i.bone_rows && !rest)) return false;
+        if (with != bound) SDL_BindGPUGraphicsPipeline(pass, bound = with);
+        const ObjectBlock block{i.world, {row, 0, 0, 0}};
+        SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
+        if (rest) SDL_BindGPUVertexStorageBuffers(pass, 0, &moved, 1);
+        const SDL_GPUBufferBinding v[] = {{places, 0}, {rest, 0}}, x{indices, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, v, rest ? 2 : 1);
+        SDL_BindGPUIndexBuffer(pass, &x, i.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
+        SDL_DrawGPUIndexedPrimitives(pass, i.count, 1, 0, 0, 0);
+        return true;
+    };
+    for (std::size_t k = 0; k < scene.body.size(); k++) one(scene.body[k], first[k], pipeline(false, scene.body[k].bone_rows ? &scene.body[k].mesh : nullptr));
+    for (std::size_t k = 0; k < scene.panels.size(); k++) {
+        const Item& i = scene.panels[k];
+        const Material& m = scene.materials.at(i.material);
+        const auto picture = resources.texture(m.color).texture;
+        if (!picture) { left_out++; continue; }
+        const unsigned w = m.panel;
+        const bool seen = w & Material::kSeen;
+        const float how[4] = {seen && w & Material::kFades ? m.tint[3] : 1, !seen ? 0.f : (w & Material::kSeenByPicture ? 1.f : 0.f) + (w & Material::kInverse ? 2.f : 0.f), srgb_ ? 1.f : 0.f, m.flags >> 14 & 1 ? m.more[0] : 0};
+        const SDL_GPUTextureSamplerBinding t{picture, sampler_};
+        SDL_BindGPUFragmentSamplers(pass, 0, &t, 1);
+        SDL_PushGPUFragmentUniformData(cmd, 0, how, sizeof how);
+        one(i, first[scene.body.size() + k], pipeline(true, i.bone_rows ? &i.mesh : nullptr)) ? drawn++ : left_out++;
+    }
+    SDL_EndGPURenderPass(pass);
+}
+
+} // namespace nms
