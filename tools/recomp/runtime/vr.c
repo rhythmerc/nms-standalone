@@ -109,7 +109,13 @@ static void give_poses(uint64_t to, uint32_t n) {
 #define NOW(field) ({ pthread_mutex_lock(&posing); const typeof(now.field) v_ = now.field; pthread_mutex_unlock(&posing); v_; })
 
 // ---- IVRSystem
-static void s_size(CPU* c) { *P(uint32_t, 1) = NOW(width), *P(uint32_t, 2) = NOW(height); }
+// NMS_GAME_EYE=<width>x<height>: how large the game is to draw an eye itself. (Our renderer does not go by it, and the game's own pictures take gigabytes.)
+static void s_size(CPU* c) {
+    unsigned w = NOW(width), h = NOW(height);
+    const char* s = getenv("NMS_GAME_EYE");
+    if (s && sscanf(s, "%ux%u", &w, &h) != 2) w = NOW(width), h = NOW(height);
+    *P(uint32_t, 1) = w, *P(uint32_t, 2) = h;
+}
 static void s_raw(CPU* c) { // (its up and down are the other way around)
     pthread_mutex_lock(&posing);
     const float* t = now.tangents[A(1) == 1];

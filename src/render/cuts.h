@@ -10,7 +10,7 @@
 
 namespace nms {
 
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
 inline Cuts cuts_of(std::string names) {
     Cuts c;
     names += ",";
@@ -32,6 +32,11 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "lean" || n == "depth-first") c.lean = true;
         if (all || n == "depth-first") c.depth_first = true;
         if (all) c.shadow_size = 1024;
+        if (n == "shadow-seen=0") { c.shadow_seen = false; continue; }
+        if (all) c.shadow_seen = true, c.shadow_small = 3, c.shadow_detail = 2;
+        if (n == "shadow-seen") { c.shadow_seen = true; continue; }
+        if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
+        if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
         if (all) c.small = 8, c.detail = 1;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }

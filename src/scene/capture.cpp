@@ -2,6 +2,7 @@
 
 #include "scene/lamps.h"
 
+#include <map>
 #include <zlib.h>
 
 #include <algorithm>
@@ -121,14 +122,19 @@ void Capture::measure(Scene& s) const {
     };
     for (Item& i : s.meshes) i.radius = radius(i);
     for (Item& i : s.over) i.radius = radius(i);
-    for (Item& i : s.grounds) { // (24 bytes a corner, its place first)
+    std::map<std::pair<std::uint64_t, std::uint32_t>, float> reaches;
+    const auto piece = [&](Item& i) { // (24 bytes a corner, its place first)
         const auto corners = buffer(i.mesh.vertices);
-        i.radius = reach_of(corners.first(std::min(corners.size(), std::size_t(i.count) * 24)), 24);
-    }
+        const auto [r, is_new] = reaches.try_emplace({i.mesh.vertices, i.count});
+        if (is_new) r->second = reach_of(corners.first(std::min(corners.size(), std::size_t(i.count) * 24)), 24);
+        i.radius = r->second;
+    };
+    for (Item& i : s.grounds) piece(i);
     for (Many& m : s.many) many(m);
     for (Cascade& c : s.cascades) {
         for (Item& i : c.meshes) i.radius = radius(i);
         for (Many& m : c.many) many(m);
+        for (Item& i : c.grounds) piece(i);
     }
 }
 

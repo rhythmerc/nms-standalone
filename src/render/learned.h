@@ -51,7 +51,7 @@ private:
     struct Hash { std::size_t operator()(const Key& k) const { std::uint64_t h = (k.a * 0x9e3779b97f4a7c15u ^ k.b) * 0x9e3779b97f4a7c15u ^ k.count; return std::size_t(h ^ h >> 31); } };
     enum class What { Mesh, Picture, Piece };
     struct Level { std::uint32_t first = 0, count = 0; bool known = false; };
-    static constexpr int kLevels = 6; // 4, 8 .. 128 across
+    static constexpr int kLevels = 8; // 4, 8 .. 512 across
     struct Page { SDL_GPUBuffer* buffer = nullptr; std::vector<std::array<std::uint32_t, 2>> free; }; // from, to; in order
     struct Room { int page = -1; std::uint32_t at = 0, size = 0; };
     struct Entry {

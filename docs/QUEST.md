@@ -91,6 +91,22 @@ The processor takes 8 to 10 ms a frame to record it (4 on planet 4), without the
 The GPU has one density for each of its tiles, 288 x 320 pixels here, and the part drawn is 3.5 tiles across. Six tiles along the horizon, straight ahead, take 10 of the tiles' 13.5 ms, and those hardly get faster
 with half the fragments for one of their eyes: their time is triangles. What the edges save (1.6 ms) is less than what the map costs in sorting, storing the depth and recording.
 
+**Fewer triangles** (2026-12-30; counted on the PC at 1200 x 1260 an eye, not yet timed on the headset). Part of `quest`:
+- `shadow-seen`: nothing casts in a square of the shadows if its shadow is wholly in the next smaller one, or where no eye looks (20 degrees to spare). The picture stays the same, but for a few pixels in one scene.
+- `shadow-detail=2`, `shadow-small=3`: details of things fall together at 2 texels, and what is under 3 texels across casts nothing.
+- Details can now fall together at up to 512 across, before 128: a piece of 100,962 triangles was always drawn whole.
+
+| Scene | Shadows before, M | Now | The view before | Now |
+|---|---|---|---|---|
+| low | 0.280 | 0.214 | 0.466 | 0.453 |
+| demo | 1.194 | 0.972 | 0.590 | 0.577 |
+| p4 | 0.520 | 0.454 | 0.889 | 0.877 |
+| p1 | 0.915 | 0.685 | 0.968 | 0.870 |
+
+`detail=1.5` would take another 4 to 14% from the view (42 to 55 dB from the picture without it). Not in `quest` until it is seen in motion on the headset.
+
+**Not worth it: detail by each single plant.** At Low, plants are 0.06 to 0.2 M triangles in the view, and the engine has already chosen a detail for each. Choosing again by size on the screen would save under 0.02 M.
+
 ## Dynamic resolution, and looking around
 
 `--drawn auto` draws as large as keeps up, from `--shown` down to `--least` (0.5), by each frame's own time (the engine's `render/dynamic_resolution.h`). With `--cut quest`:

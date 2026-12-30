@@ -1,6 +1,8 @@
 // KERNEL32, as far as the game has asked for it: threads, locks, memory, time, modules.
 #define _GNU_SOURCE
 #include "windows.h"
+#include <malloc.h>
+#include <sys/uio.h>
 #include <errno.h>
 #include <limits.h>
 #include <linux/futex.h>
@@ -290,6 +292,58 @@ static void k_QueryPerformanceFrequency(CPU* c) { wr64(A(0), 10000000); GIVE(1);
 static void k_GetTickCount64(CPU* c) { GIVE(ticks(CLOCK_MONOTONIC) / 10000); }
 
 // ---- Memory
+// NMS_MEMORY: what the game takes from the system: every block of 256 KB or more by where in the game it was asked for, and the rest together.
+enum { TAKEN = 1 << 14, LARGE = 256 << 10 };
+static struct { uint64_t at, size, from[8]; } taken[TAKEN];
+static uint64_t small_bytes, small_count;
+static pthread_mutex_t taking = PTHREAD_MUTEX_INITIALIZER;
+static int counted(void) { static int on = -1; if (on < 0) on = getenv("NMS_MEMORY") != NULL; return on; }
+void memory_taken(CPU* c, void* p, uint64_t size) {
+    if (!counted() || !p) return;
+    if (size < LARGE) { __atomic_fetch_add(&small_bytes, malloc_usable_size(p) + 16, __ATOMIC_RELAXED), __atomic_fetch_add(&small_count, 1, __ATOMIC_RELAXED); return; }
+    pthread_mutex_lock(&taking);
+    for (int i = 0; i < TAKEN; i++) if (!taken[i].at) {
+        taken[i].at = PTR(p), taken[i].size = size;
+        memset(taken[i].from, 0, sizeof taken[i].from);
+        uint64_t up[512]; // what looks like a return address; the stack may end on the way
+        const uint64_t first = 4096 - (c->rsp & 4095);
+        const struct iovec to = {up, sizeof up}, from[2] = {{(void*)c->rsp, first < sizeof up ? first : sizeof up}, {(void*)(c->rsp + first), first < sizeof up ? sizeof up - first : 0}};
+        const ssize_t there = process_vm_readv(getpid(), &to, 1, from, 2, 0);
+        for (int k = 0, n = 0; k < there / 8 && n < 8; k++) if (up[k] > 0x140001000 && up[k] < 0x144b00000 && (rd8(up[k] - 5) == 0xe8 || rd8(up[k] - 6) == 0xff || rd8(up[k] - 3) == 0xff || rd8(up[k] - 2) == 0xff)) taken[i].from[n++] = up[k];
+        break;
+    }
+    pthread_mutex_unlock(&taking);
+}
+void memory_back(void* p, int whole) { // (before it is freed; `whole`: from VirtualAlloc)
+    if (!counted() || !p) return;
+    const uint64_t size = whole ? LARGE : malloc_usable_size(p);
+    if (size >= LARGE) {
+        pthread_mutex_lock(&taking);
+        int found = 0;
+        for (int i = 0; i < TAKEN && !found; i++) if (taken[i].at == PTR(p)) taken[i].at = 0, found = 1;
+        pthread_mutex_unlock(&taking);
+        if (found || whole) return;
+    }
+    __atomic_fetch_sub(&small_bytes, size + 16, __ATOMIC_RELAXED), __atomic_fetch_sub(&small_count, 1, __ATOMIC_RELAXED);
+}
+static uint64_t there(uint64_t at, uint64_t size) { // how much of it is in memory
+    static unsigned char pages[1 << 20];
+    const uint64_t from = at & ~4095ull, n = (at + size + 4095 - from) / 4096;
+    uint64_t k = 0;
+    if (n <= sizeof pages && !mincore((void*)from, n * 4096, pages)) for (uint64_t i = 0; i < n; i++) k += pages[i] & 1;
+    return k * 4096;
+}
+void memory_said(FILE* f) {
+    uint64_t all = 0;
+    int n = 0;
+    pthread_mutex_lock(&taking);
+    for (int i = 0; i < TAKEN; i++) if (taken[i].at) {
+        all += taken[i].size, n++;
+        if (f) { fprintf(f, "taken\t%lu\t%lu\t", taken[i].size, there(taken[i].at, taken[i].size)); for (int k = 0; k < 8 && taken[i].from[k]; k++) fprintf(f, "%lx ", taken[i].from[k]); fprintf(f, "\n"); }
+    }
+    pthread_mutex_unlock(&taking);
+    fprintf(stderr, "memory:   the game's own from the system: %.0f MB in %d blocks of 256 KB or more, %.0f MB in %lu smaller\n", (double)all / 1048576, n, (double)small_bytes / 1048576, small_count);
+}
 static struct { uint64_t at, size; } regions[4096];
 static pthread_mutex_t regions_lock = PTHREAD_MUTEX_INITIALIZER;
 static void k_VirtualAlloc(CPU* c) {
@@ -313,9 +367,11 @@ static void k_VirtualAlloc(CPU* c) {
     }
     regions[free].at = PTR(p), regions[free].size = size;
     pthread_mutex_unlock(&regions_lock);
+    memory_taken(c, p, size < LARGE ? LARGE : size);
     GIVE(PTR(p));
 }
 static void k_VirtualFree(CPU* c) {
+    if (U(2) & 0x8000) memory_back(P(void, 0), 1);
     if (!(U(2) & 0x8000)) { madvise(P(void, 0), A(1), MADV_DONTNEED); GIVE(1); }
     pthread_mutex_lock(&regions_lock);
     int done = 0;

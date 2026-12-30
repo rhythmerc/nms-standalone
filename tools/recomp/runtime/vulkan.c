@@ -105,26 +105,109 @@ static void v_device(CPU* c) {
     fprintf(stderr, "vulkan: device %s, %d\n", about.deviceName, r);
     GIVE((uint32_t)r);
 }
+// ---- NMS_MEMORY=<file>: what the game has on the card, by what it is for, every 500 frames; and into the file all of it: kind, bytes, what
+enum { TARGETS, TEXTURES, VOLUMES, STORAGE, MESHES_, STAGING, OTHER, KINDS, THINGS = 1 << 19 };
+static const char* const kind_names[KINDS] = {"drawn into", "textures", "3D textures", "storage buffers", "meshes", "staging and uniforms", "other buffers"};
+static struct { uint64_t of, size; int kind; char what[56]; } things[THINGS];
+static uint64_t kind_bytes[KINDS], blocks_bytes;
+static int kind_count[KINDS];
+static pthread_mutex_t counting = PTHREAD_MUTEX_INITIALIZER;
+static int memory_wanted(void) { static int on = -1; if (on < 0) on = getenv("NMS_MEMORY") != NULL; return on; }
+static uint32_t thing_at(uint64_t of) { uint32_t i = (uint32_t)((of >> 4) * 2654435761u) % THINGS; while (things[i].of && things[i].of != of) i = (i + 1) % THINGS; return i; }
+static void thing_gone(uint64_t of) {
+    pthread_mutex_lock(&counting);
+    const uint32_t i = thing_at(of);
+    if (things[i].of && things[i].size) kind_bytes[things[i].kind] -= things[i].size, kind_count[things[i].kind]--, things[i].size = 0;
+    pthread_mutex_unlock(&counting);
+}
+static void thing_made(uint64_t of, uint64_t size, int kind, const char* what) {
+    pthread_mutex_lock(&counting);
+    const uint32_t i = thing_at(of);
+    things[i].of = of, things[i].size = size, things[i].kind = kind, snprintf(things[i].what, sizeof things[i].what, "%s", what);
+    kind_bytes[kind] += size, kind_count[kind]++;
+    pthread_mutex_unlock(&counting);
+}
+static void count_buffer(VkBuffer b, const VkBufferCreateInfo* i) {
+    VkMemoryRequirements need;
+    char what[56];
+    HOST(vkGetBufferMemoryRequirements)(device, b, &need);
+    snprintf(what, sizeof what, "buffer, use %#x", i->usage);
+    const VkBufferUsageFlags u = i->usage;
+    thing_made((uint64_t)b, need.size, u & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT ? STORAGE : u & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT) ? MESHES_ : u & VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT || u == VK_BUFFER_USAGE_TRANSFER_SRC_BIT ? STAGING : OTHER, what);
+}
+static void count_image(VkImage m, const VkImageCreateInfo* i) {
+    VkMemoryRequirements need;
+    char what[56];
+    HOST(vkGetImageMemoryRequirements)(device, m, &need);
+    snprintf(what, sizeof what, "%u x %u x %u, %u layers, %u mips, format %d, use %#x", i->extent.width, i->extent.height, i->extent.depth, i->arrayLayers, i->mipLevels, i->format, i->usage);
+    const int drawn = (i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT)) != 0;
+    thing_made((uint64_t)m, need.size, drawn ? TARGETS : i->imageType == VK_IMAGE_TYPE_3D ? VOLUMES : TEXTURES, what);
+}
+static int larger(const void* a, const void* b) { const uint64_t x = things[*(const uint32_t*)a].size, y = things[*(const uint32_t*)b].size; return x < y ? 1 : x > y ? -1 : 0; }
+static void memory_shown(uint32_t frame) {
+    static uint32_t order[THINGS];
+    uint32_t n = 0;
+    uint64_t all = 0;
+    pthread_mutex_lock(&counting);
+    for (int k = 0; k < KINDS; k++) all += kind_bytes[k];
+    fprintf(stderr, "memory: frame %u: %.0f MB of the card's in blocks, %.0f MB used:", frame, (double)blocks_bytes / 1048576, (double)all / 1048576);
+    for (int k = 0; k < KINDS; k++) fprintf(stderr, " %s %.0f MB (%d);", kind_names[k], (double)kind_bytes[k] / 1048576, kind_count[k]);
+    fprintf(stderr, "\n");
+    for (uint32_t i = 0; i < THINGS; i++) if (things[i].size > 4 << 20) order[n++] = i;
+    FILE* f = fopen(getenv("NMS_MEMORY"), "w");
+    for (uint32_t i = 0; f && i < THINGS; i++) if (things[i].size) fprintf(f, "%s\t%lu\t%s\n", kind_names[things[i].kind], things[i].size, things[i].what);
+    memory_said(f);
+    if (f) fclose(f);
+    qsort(order, n, sizeof *order, larger);
+    for (uint32_t i = 0; i < n && i < 10; i++) fprintf(stderr, "memory:   %6.1f MB %s, %s\n", (double)things[order[i]].size / 1048576, kind_names[things[order[i]].kind], things[order[i]].what);
+    pthread_mutex_unlock(&counting);
+}
+static struct { uint64_t of, size; } blocks[8192];
+static void v_allocate(CPU* c) {
+    const VkResult r = HOST(vkAllocateMemory)(P(void, 0), P(void, 1), NULL, P(VkDeviceMemory, 3));
+    if (!r && memory_wanted()) {
+        VkPhysicalDeviceMemoryProperties m;
+        const VkMemoryAllocateInfo* i = P(VkMemoryAllocateInfo, 1);
+        HOST(vkGetPhysicalDeviceMemoryProperties)(card, &m);
+        if (m.memoryTypes[i->memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
+            pthread_mutex_lock(&counting);
+            for (int k = 0; k < 8192; k++) if (!blocks[k].of) { blocks[k].of = rd64(A(3)), blocks[k].size = i->allocationSize, blocks_bytes += i->allocationSize; break; }
+            pthread_mutex_unlock(&counting);
+        }
+    }
+    GIVE((uint32_t)r);
+}
+static void v_free(CPU* c) {
+    if (memory_wanted() && A(1)) {
+        pthread_mutex_lock(&counting);
+        for (int k = 0; k < 8192; k++) if (blocks[k].of == A(1)) { blocks_bytes -= blocks[k].size, blocks[k].of = 0; break; }
+        pthread_mutex_unlock(&counting);
+    }
+    HOST(vkFreeMemory)(P(void, 0), (VkDeviceMemory)A(1), NULL);
+}
 static void v_buffer(CPU* c) {
-    if (!scene_wanted() && !render) { v_any(c); return; }
+    if (!scene_wanted() && !render && !memory_wanted()) { v_any(c); return; }
     VkBufferCreateInfo i = *P(VkBufferCreateInfo, 1);
+    const VkBufferCreateInfo asked = i;
     i.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (render) i.usage |= VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; // (as SDL takes any of its own to be)
     const VkResult r = HOST(vkCreateBuffer)(P(void, 0), &i, NULL, P(VkBuffer, 3));
+    if (!r && memory_wanted()) count_buffer(*P(VkBuffer, 3), &asked);
     if (!r && scene_wanted()) scene_buffer(*P(VkBuffer, 3), &i);
     if (!r && render) render->made(rd64(A(3)), &i, NULL);
     GIVE((uint32_t)r);
 }
 static void v_image(CPU* c) {
-    if (!scene_wanted() && !render && !passes_wanted()) { v_any(c); return; }
+    if (!scene_wanted() && !render && !passes_wanted() && !memory_wanted()) { v_any(c); return; }
     VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
     i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
+    if (!r && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
     if (!r && render) render->made(rd64(A(3)), NULL, &i);
     GIVE((uint32_t)r);
 }
-static void v_gone(CPU* c) { if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
+static void v_gone(CPU* c) { if (memory_wanted() && A(1)) thing_gone(A(1)); if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
 static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)
@@ -310,6 +393,7 @@ static void v_present(CPU* c) {
     const uint32_t frame = ++frames;
     window_frame(frame);
     if (frame_recording()) frame_shown(frame);
+    if (memory_wanted() && !(frame % 500)) memory_shown(frame);
     if (frame == 1 || !(frame % 100)) {
         static struct timespec was;
         struct timespec t;
@@ -374,7 +458,7 @@ static void v_cards(CPU* c) { // without those that are the processor drawing, i
     GIVE((uint32_t)list(P(uint32_t, 1), P(void, 2), good, kept, sizeof *good));
 }
 
-static const Entry own[] = {{"vkGetPhysicalDeviceMemoryProperties", v_memory}, {"vkGetPhysicalDeviceMemoryProperties2", v_memory2}, {"vkGetPhysicalDeviceMemoryProperties2KHR", v_memory2}, {"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInstanceProcAddr", v_get}, {"vkGetDeviceProcAddr", v_get}, {"vkEnumerateInstanceExtensionProperties", v_instance_extensions}, {"vkCreateInstance", v_instance}, {"vkCreateDevice", v_device},
+static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v_free}, {"vkGetPhysicalDeviceMemoryProperties", v_memory}, {"vkGetPhysicalDeviceMemoryProperties2", v_memory2}, {"vkGetPhysicalDeviceMemoryProperties2KHR", v_memory2}, {"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInstanceProcAddr", v_get}, {"vkGetDeviceProcAddr", v_get}, {"vkEnumerateInstanceExtensionProperties", v_instance_extensions}, {"vkCreateInstance", v_instance}, {"vkCreateDevice", v_device},
     {"vkCreateWin32SurfaceKHR", v_surface}, {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", v_capabilities}, {"vkGetPhysicalDeviceWin32PresentationSupportKHR", v_one}, {"vkGetMemoryWin32HandleKHR", v_no},
     {"vkCreateDebugUtilsMessengerEXT", v_messenger}, {"vkCreateSwapchainKHR", v_swapchain}, {"vkGetSwapchainImagesKHR", v_chain_images}, {"vkDestroySwapchainKHR", v_chain_gone}, {"vkAcquireNextImageKHR", v_acquire}, {"vkDestroySurfaceKHR", v_nothing},
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},

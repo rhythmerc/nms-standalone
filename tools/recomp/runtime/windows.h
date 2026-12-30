@@ -55,3 +55,6 @@ extern char command_line[], program_path[]; // as Windows spells them
 int screen_size(int down); // the screen's, in pixels (window.c)
 #define WIDTH screen_size(0)
 #define HEIGHT screen_size(1)
+void memory_taken(CPU* c, void* p, uint64_t size); // NMS_MEMORY (kernel.c)
+void memory_back(void* p, int whole);
+void memory_said(FILE* f);

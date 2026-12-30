@@ -158,17 +158,18 @@ static void r_beginthreadex(CPU* c) { GIVE(start_thread(A(2), A(3), U(4), P(uint
 
 // ---- Memory
 static uint64_t some(uint64_t n) { return n ? n : 1; }
-static void r_malloc(CPU* c) { GIVE(PTR(malloc(some(A(0))))); }
-static void r_calloc(CPU* c) { GIVE(PTR(calloc(some(A(0)), some(A(1))))); }
-static void r_realloc(CPU* c) { if (A(0) && !A(1)) { free(P(void, 0)); GIVE(0); } GIVE(PTR(realloc(P(void, 0), some(A(1))))); }
-static void r_free(CPU* c) { free(P(void, 0)); }
-static void r_aligned_malloc(CPU* c) { GIVE(PTR(memalign(A(1) < 16 ? 16 : A(1), some(A(0))))); }
+static void given(CPU* c, void* p, uint64_t size) { memory_taken(c, p, size); GIVE(PTR(p)); }
+static void r_malloc(CPU* c) { given(c, malloc(some(A(0))), A(0)); }
+static void r_calloc(CPU* c) { given(c, calloc(some(A(0)), some(A(1))), A(0) * A(1)); }
+static void r_realloc(CPU* c) { memory_back(P(void, 0), 0); if (A(0) && !A(1)) { free(P(void, 0)); GIVE(0); } given(c, realloc(P(void, 0), some(A(1))), A(1)); }
+static void r_free(CPU* c) { memory_back(P(void, 0), 0); free(P(void, 0)); }
+static void r_aligned_malloc(CPU* c) { given(c, memalign(A(1) < 16 ? 16 : A(1), some(A(0))), A(0)); }
 static void r_aligned_realloc(CPU* c) {
     void* was = P(void, 0);
-    if (was && !A(1)) { free(was); GIVE(0); }
+    if (was && !A(1)) { r_free(c); GIVE(0); }
     void* p = memalign(A(2) < 16 ? 16 : A(2), some(A(1)));
-    if (was && p) { const size_t had = malloc_usable_size(was); memcpy(p, was, had < A(1) ? had : A(1)); free(was); }
-    GIVE(PTR(p));
+    if (was && p) { const size_t had = malloc_usable_size(was); memcpy(p, was, had < A(1) ? had : A(1)); r_free(c); }
+    given(c, p, A(1));
 }
 static void r_memmove(CPU* c) { memmove(P(void, 0), P(void, 1), A(2)); GIVE(A(0)); }
 static void r_memset(CPU* c) { memset(P(void, 0), I(1), A(2)); GIVE(A(0)); }

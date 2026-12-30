@@ -1,6 +1,7 @@
 // USER32 and GDI32, as far as the game's window code (GLFW) needs them: one window that nobody sees, on one screen. Input comes from a script:
 //   NMS_SCREEN=<width>x<height>    the screen's size, and so the window's (1280x720)
 //   NMS_MOUSE=<frame>:<x>,<y>,<frames the left button is held>;...    frames count from the first one shown
+//   NMS_KEYS=<frame>:<key>,<frames it is held>;...    a letter, a digit, or space, shift, ctrl, tab, enter, escape, up, down, left, right
 #define _GNU_SOURCE
 #include "windows.h"
 #include <unistd.h>
@@ -112,11 +113,31 @@ static void w_SetRect(CPU* c) { wr32(A(0), U(1)), wr32(A(0) + 4, U(2)), wr32(A(0
 static void w_PtInRect(CPU* c) { const int32_t *r = P(int32_t, 0), x = (int32_t)A(1), y = (int32_t)(A(1) >> 32); GIVE(x >= r[0] && x < r[2] && y >= r[1] && y < r[3]); }
 static void w_first(CPU* c) { for (int i = 0; i < WINDOWS; i++) if (windows[i].used && windows[i].shown) GIVE(HANDLE(i)); GIVE(0); }
 static uint32_t mouse_x, mouse_y, held_until;
+static uint8_t keys_down[256]; // by Windows' number
+static const struct { const char* name; uint8_t key; uint16_t scan; } keys[] = { // a PC keyboard's scan codes; 0x100: one of the extended keys
+    {"space", 0x20, 0x39}, {"shift", 0x10, 0x2a}, {"ctrl", 0x11, 0x1d}, {"tab", 0x09, 0x0f}, {"enter", 0x0d, 0x1c}, {"escape", 0x1b, 0x01}, {"up", 0x26, 0x148}, {"down", 0x28, 0x150}, {"left", 0x25, 0x14b}, {"right", 0x27, 0x14d}};
+static int key_named(const char* name, uint32_t* key, uint32_t* scan) {
+    static const char row[] = "1234567890\0\0\0\0qwertyuiop\0\0\0\0asdfghjkl\0\0\0\0\0zxcvbnm"; // from scan code 2 on
+    for (size_t i = 0; i < sizeof keys / sizeof *keys; i++) if (!strcasecmp(name, keys[i].name)) return *key = keys[i].key, *scan = keys[i].scan, 1;
+    if (name[0] && !name[1]) for (uint32_t i = 0; i < sizeof row - 1; i++) if (row[i] && row[i] == (name[0] | 0x20)) return *key = (uint8_t)(row[i] >= 'a' ? row[i] - 32 : row[i]), *scan = i + 2, 1;
+    return 0;
+}
+static void keys_frame(uint64_t h, uint32_t frame) {
+    for (const char* s = getenv("NMS_KEYS"); s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
+        unsigned at, hold;
+        uint32_t key, scan;
+        char name[16];
+        if (sscanf(s, "%u:%15[^,],%u", &at, name, &hold) != 3 || !key_named(name, &key, &scan)) { static int said; if (!said++) fprintf(stderr, "input: NMS_KEYS is not understood from: %s\n", s); break; }
+        if (at == frame) keys_down[key] = 1, post(h, 0x100, key, 1 | scan << 16), fprintf(stderr, "input: frame %u, key %s for %u\n", frame, name, hold); // WM_KEYDOWN
+        if (at + hold == frame) keys_down[key] = 0, post(h, 0x101, key, 0xc0000001u | scan << 16); // WM_KEYUP
+    }
+}
 static uint32_t aimed_x, aimed_y; // where the game's own cursor is: it goes by how far from the window's middle each move is, and adds that up
 void window_frame(uint32_t frame) { // (when a frame is shown)
     uint64_t h = 0;
     for (int i = 0; i < WINDOWS && !h; i++) if (windows[i].used && windows[i].shown) h = HANDLE(i);
     if (!h) return;
+    keys_frame(h, frame);
     if (held_until && frame >= held_until) held_until = 0, post(h, 0x202, 0, mouse_x | mouse_y << 16); // WM_LBUTTONUP
     for (const char* s = getenv("NMS_MOUSE"); s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
         unsigned at, x, y, hold;
@@ -127,7 +148,7 @@ void window_frame(uint32_t frame) { // (when a frame is shown)
 }
 __attribute__((constructor)) static void in_the_middle(void) { mouse_x = aimed_x = WIDTH / 2, mouse_y = aimed_y = HEIGHT / 2; }
 static void w_GetCursorPos(CPU* c) { wr32(A(0), mouse_x), wr32(A(0) + 4, mouse_y); GIVE(1); }
-static void w_GetAsyncKeyState(CPU* c) { GIVE(U(0) == 1 && held_until ? 0x8000 : 0); }
+static void w_GetAsyncKeyState(CPU* c) { GIVE((U(0) == 1 && held_until) || (U(0) < 256 && keys_down[U(0)]) ? 0x8000 : 0); }
 static void w_GetSystemMetrics(CPU* c) { const int k = I(0); GIVE(k == 0 || k == 16 || k == 78 ? WIDTH : k == 1 || k == 17 || k == 79 ? HEIGHT : k == 80 ? 1 : k == 13 || k == 14 || k == 11 || k == 12 ? 32 : 0); }
 static void w_SystemParametersInfoW(CPU* c) { if (A(2) && U(0) == 0x30) rect(A(2)); else if (A(2)) wr32(A(2), 0); GIVE(1); }
 static void w_handle(CPU* c) { GIVE(0x10003); } // a cursor, an icon, a drawing context: none is used

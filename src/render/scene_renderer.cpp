@@ -434,10 +434,10 @@ void SceneRenderer::bind_perlin(SDL_GPURenderPass* pass, Resources& resources) {
     SDL_BindGPUVertexSamplers(pass, 0, &b, 1);
 }
 
-int SceneRenderer::across(float width) const {
-    if (cuts_.detail <= 0 || width <= 0) return 0;
+int SceneRenderer::across(float width, float detail) const {
+    if (detail <= 0 || width <= 0) return 0;
     int across = 4;
-    while (float(across) * cuts_.detail < width) if ((across *= 2) > 128) return 0;
+    while (float(across) * detail < width) if ((across *= 2) > 512) return 0;
     return across;
 }
 
@@ -520,16 +520,45 @@ void SceneRenderer::draw_ground(SDL_GPURenderPass* pass, const Stretch& s, Resou
 }
 
 void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
+    // Each eye's four sides, turned out by 20 degrees: a square may be two frames old, and a head turns.
+    std::vector<std::pair<std::array<Vec3, 4>, Vec3>> sides;
+    const auto views = SceneRenderer::views(scene);
+    for (int e = 0; e < eyes_; e++) {
+        const Mat4& m = views.view_proj[e];
+        const Vec3 ahead = gt3r::render::normalize({m.at(3, 0), m.at(3, 1), m.at(3, 2)});
+        auto& [side, eye] = sides.emplace_back();
+        eye = views.eye[e];
+        for (int r = 0; r < 4; r++) {
+            const float s = r & 1 ? -1.f : 1.f;
+            const Vec3 n = gt3r::render::normalize({m.at(3, 0) + s * m.at(r / 2, 0), m.at(3, 1) + s * m.at(r / 2, 1), m.at(3, 2) + s * m.at(r / 2, 2)});
+            const float along = gt3r::render::dot(n, ahead), angle = std::min(std::asin(std::clamp(along, -1.f, 1.f)) + 0.35f, 1.5f);
+            side[std::size_t(r)] = gt3r::render::normalize(n - ahead * along) * std::cos(angle) + ahead * std::sin(angle);
+        }
+    }
     for (std::size_t k = 0; k < 3; k++) {
         shadow_plans_[k].clear(), shadow_ground_[k].clear();
         if (scene.cascades.size() != 3 || without & Shadows || !turn(int(k))) continue;
         const Cascade& c = scene.cascades[k];
         const float texels = std::abs(c.view.projection[0]) * float(cuts_.shadow_size); // a ball's width in the square, over its radius
+        // Whether what is in a ball need not cast: its shadow is as wide as itself, and goes on without an end.
+        const Mat4 within = square(scene.cascades[k ? k - 1 : 0].view), mine = square(c.view);
+        const Vec3 travel = gt3r::render::normalize({mine.at(2, 0), mine.at(2, 1), mine.at(2, 2)}); // the light's
+        const auto needless = [&](const Item& i) {
+            if (i.radius <= 0) return false; // (not known)
+            if (i.radius * texels < cuts_.shadow_small) return true;
+            if (!cuts_.shadow_seen) return false;
+            const Vec3 at{i.world[12], i.world[13], i.world[14]};
+            // (A tenth is left: the squares move with the player, and the larger ones are not drawn in every frame.)
+            const auto inside = [&](int r) { const Vec3 a{within.at(r, 0), within.at(r, 1), within.at(r, 2)}; return std::abs(gt3r::render::dot(a, at) + within.at(r, 3)) + i.radius * gt3r::render::length(a) < 0.9f; };
+            if (k && inside(0) && inside(1)) return true;
+            for (const auto& [side, eye] : sides) if (std::ranges::none_of(side, [&](const Vec3& n) { return gt3r::render::dot(n, at - eye) < -i.radius && gt3r::render::dot(n, travel) <= 0; })) return false;
+            return true;
+        };
         std::vector<Wanted> all;
-        for (const Item& i : c.meshes) all.push_back({&i, across(i.radius * texels), 0});
+        for (const Item& i : c.meshes) if (needless(i)) work.no_shadow++; else all.push_back({&i, across(i.radius * texels, cuts_.shadow_detail), 0});
         shadow_plans_[k] = plan(all, By::Shape, scene, resources);
         std::vector<std::pair<const Item*, bool>> pieces;
-        for (const Item& i : c.grounds) pieces.emplace_back(&i, false);
+        for (const Item& i : c.grounds) if (needless(i)) work.no_shadow++; else pieces.emplace_back(&i, false);
         shadow_ground_[k] = plan_ground(pieces, true, resources);
     }
 }
@@ -554,7 +583,7 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
         SDL_GPUGraphicsPipeline* bound = nullptr;
         const float texels = std::abs(c.view.projection[0]) * float(cuts_.shadow_size); // a ball's width in the square, over its radius
         const auto mesh = [&](const Item& i, const Many* many, const Copies* copies) {
-            const int fine = copies ? copies->across : many->seen ? across(many->widest * texels) : 0;
+            const int fine = copies ? copies->across : many->seen ? across(many->widest * texels, cuts_.shadow_detail) : 0;
             const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
             if (s.known && !s.count) return;
             const Kind kind = many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One;
@@ -879,7 +908,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     // What is drawn, in what order, and which copies at once.
     const auto far = [&](const Item& i) { return gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye); };
-    const auto wanted = [&](const Item& i) { return Wanted{&i, across(width(i)), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
+    const auto wanted = [&](const Item& i) { return Wanted{&i, across(width(i), cuts_.detail), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
     const bool early = cuts_.nearest_first && cuts_.depth_first;
     rows_ = scene.bones, rows_.resize((rows_.size() + 3) / 4 * 4);
     commands_.clear();
@@ -978,7 +1007,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr) {
-        const int fine = copies ? copies->across : many->seen ? across(many->nearest * pixels) : 0;
+        const int fine = copies ? copies->across : many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
         const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
         if (s.known && !s.count) return;
         work.simpler += s.known && when != Depth::First ? copies ? int(copies->count) : 1 : 0;

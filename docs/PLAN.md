@@ -75,7 +75,7 @@ this build, by hash. No whole copy, no record; no record, no start.
 **Trial or full game**: the game asks Steam whether the account has app 2790030 (2789850 if it was not started as 275850; 0x142C92020): yes is the full game, no the free trial. The trial may have the same files, so
 `tools/setup/steam_says.py` asks the player's Steam once at setup, by the user's decision, and `owned.py` puts the answers in the record. No answer from Steam: the trial.
 
-Next: keyboard and longer play, saving, C++ exceptions, sound, OpenVR.
+Next: longer play, saving, C++ exceptions, sound.
 
 ## The renderer (begun 2026-12-29)
 
@@ -192,6 +192,44 @@ Against the game's picture ours lacks:
 times it, whole and by parts: `docs/QUEST.md`. The first times on the headset are there too: 238 ms a frame, uncut, against a target of 27.8. Khronos' validation has nothing to say with one eye or two.
 
 **Next**: what to cut by those times; the path at night; then what else is missing above.
+
+## VR (2026-12-30)
+
+The game's own VR mode runs, with `NMS_VR=sim` (a made-up headset, for tests) or `NMS_VR=xr` (OpenXR; tried with Monado on the PC, not yet on the Quest).
+
+**OpenXR directly, not through xrizer.** The game speaks OpenVR; `runtime/vr.c` answers the five interfaces it asks for, and `src/render/headset.cpp` gets poses, input and vibration from the engine submodule's OpenXR session. xrizer
+would translate the calls but present the game's own picture, which we replace; it is GPLv3 and has no Quest build. With a recompiled program there is nothing to hook: the imports are already ours.
+
+- Our renderer draws both eyes into one image of two layers, from the runtime's newest poses. The engine's cameras have the head pose it was given for the same frame (measured with a head that moves), so the world is found by taking that pose back out.
+- Most of the engine's lists are for both eyes at once; the others have one eye's camera squeezed into its half of a side-by-side picture (`live.cpp`).
+- Menus and loading are shown from what the game draws for its eyes itself. On the planet its compass, messages and wrist display are not in our picture yet.
+- On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
+
+Input for tests: `NMS_HANDS` (controllers), `NMS_KEYS=<frame>:<key>,<frames>;...` (keyboard, flat mode), `NMS_MOUSE`. Walking and the jetpack work with the keyboard, walking also with the left stick in VR.
+
+## Memory (2026-12-30)
+
+An app on the Quest 3 gets 5.75 GB, for processor and graphics together. **The game does not adapt to the memory there is**: it asks for the amount three times, twice for its log and once for a warning. Its pools are a fixed table in the program
+(TkGeneral 1100 MB, Graphics 2240, Voxels 420, Global 400, SingleBuffer 256, Audio 210, small blocks 1004), 7.4 GB in all, of which only what is touched takes memory. Reporting a 2 GB card saved some 70 MB of textures.
+`TargetTextureMemUsageMB` (1280) is in its globals, but no code that uses it was found. The console and phone presets in the same file have no memory settings either: they are quality levels.
+
+Standing on the planet in VR, all settings Low, MB (`NMS_MEMORY=<file>` lists them every 500 frames):
+
+| | As it is | Now | How |
+|---|---|---|---|
+| What the game draws into | 1772 | 561 | `NMS_GAME_EYE=420x440`: our renderer does not use its eyes. On the Quest its drawing is dropped, so most of the rest should go too |
+| Its small blocks | 876 | 570 | `runtime/pools.c`: the game links every free block at its start, which touches them all; now shortly before they are used |
+| Its other pools | 1100 | 1100 | |
+| Textures | 1306 | 1327 | Medium: 1745. 28 pictures of 4096x4096 are 315 of it |
+| Meshes and other buffers | 446 | 446 | |
+
+Without the driver, our renderer and the runtime, that is some 3.4 GB for the game on the PC with what it draws dropped (1.7 GB of pools, 1.3 of textures, 0.45 of meshes and buffers). It is an estimate for the Quest, not a measurement there.
+
+**Over time**: within 15 MB for two minutes on the planet, over a short walk. Not tried: long travel, space, stations, another system, large bases.
+
+If more must go: the 4096 pictures at half size (some 240 MB), and other sizes in the pool table, which our runtime could change in memory.
+
+`NMS_GAME_EYE` is not the default: menus in VR are still shown from the game's own eyes and cannot be read at that size.
 
 ## Phases
 

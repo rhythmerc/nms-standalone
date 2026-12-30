@@ -11,6 +11,7 @@ from lift import NmsLifter, PASSING, RUNTIME, Unsupported
 HERE = os.path.dirname(os.path.abspath(__file__))
 EACH = 32768  # bytes of the original's code a file
 FLAGS = '-O2 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
+FIRST = {0x142C9C2E0: 'pools_ready'}  # functions that call one of the runtime's before they do anything (runtime/pools.c)
 CLAMP = 'static inline int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }\n'
 
 def begin(args, by_file, sizes, ranges):
@@ -18,6 +19,11 @@ def begin(args, by_file, sizes, ranges):
     a, groups, known = args, by_file, None
     lifter = NmsLifter(Image(a.binary))
     lifter.whole, lifter.sizes, lifter.ranges = True, sizes, ranges
+
+def with_first(va, text):
+    if va not in FIRST: return text
+    at = text.index('\n', text.index('own.mxcsr = cpu->mxcsr;')) + 1
+    return 'void %s(CPU *c);\n' % FIRST[va] + text[:at] + '    %s(c);\n' % FIRST[va] + text[at:]
 
 def bodies_at(k): return os.path.join(a.out, 'bodies', '%04d' % k)
 
@@ -46,7 +52,7 @@ def write(k):
     for va, body in bodies:
         text, called = lifter.registers(va, body, known, {}, True)
         needed |= called
-        out.append(text)
+        out.append(with_first(va, text))
     text = '#include "nms.h"\n' + CLAMP + PASSING + ''.join('%s;\n' % lifter.head(v, known[v]) for v in sorted(needed)) + '\n'.join(out)
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
     if not os.path.exists(path) or open(path).read() != text:

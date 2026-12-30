@@ -42,6 +42,9 @@ struct Cuts {
     bool shadow_plants = false; // plants cast shadows only on the nearest square
     bool shadow_turns = false;  // the two larger squares are drawn in turns, one a frame
     int shadow_size = 2048;     // a square's side
+    bool shadow_seen = false;   // nothing casts in a square whose shadow is wholly in the next smaller one, or where the eyes do not look nor soon may
+    float shadow_detail = 0;    // as `detail`, in a square's texels
+    float shadow_small = 0;     // things fewer texels of a square across cast no shadow in it
     bool lean = false;          // simpler shaders (LEAN in shaders/), and nothing of what is near
     bool depth_first = false;   // with lean: the depth of plants and objects before their light, so that nothing hidden is lit
     float small = 0;            // objects that are fewer pixels across are left out
@@ -70,7 +73,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0, no_shadow = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
@@ -104,7 +107,7 @@ private:
     Plan plan(const std::vector<Wanted>& items, By by, const Scene& scene, Resources& resources);
     void plan_shadows(const Scene& scene, Resources& resources);
     bool turn(int square) const { return !cuts_.shadow_turns || !squared_ || !square || square == 1 + int(frame_ & 1); } // it is drawn in this frame
-    int across(float width) const; // how finely what is so many pixels wide is to be drawn (Resources::simpler); 0: whole
+    int across(float width, float detail) const; // how finely what is so many pixels wide is to be drawn (Resources::simpler); 0: whole
     void draw_piece(SDL_GPURenderPass* pass, const Item& i, SDL_GPUBuffer* vertices, Resources& resources);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
