@@ -37,15 +37,20 @@ class Pak:
 
     def get(self, name): return self.read(self.names[name.upper()])
 
-def write(pak, to, changed):
+def write(pak, to, changed, level=9):
     """A copy of `pak` at `to` with some files' contents changed: {name: bytes}."""
     by = {pak.names[n.upper()]: b for n, b in changed.items()}
     all_ = [by.get(i, None) if i in by else pak.read(i) for i in range(len(pak.files))]
     with open(pak.f.name, 'rb') as f: f.seek(48); hashes = [f.read(32)[:16] for _ in all_]
-    joined, places = bytearray(), []
-    for b in all_: places.append((len(joined), len(b))); joined += b; joined += bytes(-len(joined) % 16)
+    joined, places, had = bytearray(), [], {}  # (a file that is there under several names is kept once, as in the game's)
+    for b in all_:
+        if (at := had.get(b)) is None: at = had[b] = len(joined); joined += b; joined += bytes(-len(joined) % 16)
+        places.append((at, len(b)))
     joined += bytes(-len(joined) % CHUNK)
-    parts = [zstd.compress(bytes(joined[k:k + CHUNK])) for k in range(0, len(joined), CHUNK)]
+    parts = []
+    for k in range(0, len(joined), CHUNK):
+        raw = bytes(joined[k:k + CHUNK]); small = zstd.compress(raw, level=level)
+        parts.append(small if len(small) < CHUNK else raw)  # (the game takes a chunk of 64 KB as it is, and has no room for a larger one)
     data = 48 + 32 * len(all_) + 8 * len(parts); data += -data % 16
     with open(to, 'wb') as f:
         f.write(struct.pack('<8s5Q', b'HGPAK', 2, len(all_), len(parts), 1, data))

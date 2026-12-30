@@ -248,6 +248,14 @@ Without the driver, our renderer and the runtime, that is some 3.4 GB for the ga
 Giving back what is out of view was tried: at most 170 MB of what our lists held could be freed. The game's request function with the smallest size (its third argument) spoiled other pictures for textures the game paints itself (`.PROC.`, with a loader at `+0x240`), and did nothing for those from files. Not in use.
 More is to be had from the icons and the sheets at half size, made when they are loaded, and from the station's.
 
+**Files** (2026-12-30; the copy is 33.4 GB): textures 25.1 GB, sounds 2.8, the same sounds again as one package (`PC_STREAMING.PCK`) 2.8, geometry 2.4, all else 0.35. Copies within an archive are already kept once.
+- The package is not needed: each of its 28,550 sounds is there as a file too, and neither a start to the menu nor one to a planet reads any of it (`NMS_READS=<file>` writes down what is read: 1.09 GB to the menu, 2.03 GB with the planet).
+- With no texture level above 2048: 21.8 GB in all; above 1024: 13.6; above 512: 8.3 (all without the package). In captured daylight scenes at the headset's size 1024 cannot be told from the full ones; 512 blurs the ground (`NMS_TEXELS=<n>` for `scene_view`).
+- **How**: the levels are filled with zeros, and the files keep their size and header. Files that say 1024 themselves were loaded, but the ground came out wrong and the textures stayed at their smallest. With TextureQuality Low the game asks for nothing above 1024,
+  but for sheets of one size (interface, effects), which stay whole. Tried with three archives (1014 MB, then 307): same picture as with whole ones. Not tried with all of them, nor at a station or in space.
+- Archives: a chunk that does not get smaller has to be stored as it is; a larger one runs over the game's buffer. Stronger zstd saves 3 to 7% more.
+- With TextureQuality Low our renderer shows noise in the sky and over the edges of the picture, with whole archives too: open.
+
 **Over time**: within 15 MB for two minutes on the planet, over a short walk. Not tried: long travel, space, stations, another system, large bases.
 
 If more must go: the 4096 pictures at half size (some 240 MB), and other sizes in the pool table, which our runtime could change in memory.

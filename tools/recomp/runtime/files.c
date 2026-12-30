@@ -22,6 +22,21 @@ void files_begin(const char* program) {
     if (!realpath(h ? h : "nms-home", home)) abort();
 }
 
+// NMS_READS=<file>: each part of the player's copy that is read, a line each (<from> <bytes> <name>), for tools/quest/parts.py.
+static void note_read(int f, off_t from, size_t n) {
+    static int to = -2;
+    if (to == -2) { const char* s = getenv("NMS_READS"); to = s ? open(s, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644) : -1; }
+    if (to < 0 || !n) return;
+    char link[64], at[PATH_MAX], line[PATH_MAX + 64];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", f);
+    const ssize_t k = readlink(link, at, sizeof at - 1);
+    const size_t g = strlen(game);
+    if (k <= (ssize_t)g || memcmp(at, game, g) || at[g] != '/') return;
+    at[k] = 0;
+    const int l = snprintf(line, sizeof line, "%lld %zu %s\n", (long long)from, n, at + g + 1);
+    if (write(to, line, (size_t)l) != l) perror("NMS_READS");
+}
+
 // The whole Windows path, without . and .. in it.
 static void whole(const char* name, char* out, size_t room) {
     char s[1200];
@@ -122,6 +137,7 @@ static void transfer(CPU* c, int writes) { // (file, buffer, size, done, overlap
     while (done < U(2)) {
         uint8_t* at = P(uint8_t, 1) + done;
         const size_t left = U(2) - done;
+        if (!writes) note_read(f, o ? (off_t)(o[2] + done) : lseek(f, 0, SEEK_CUR), left);
         const ssize_t n = o ? writes ? pwrite(f, at, left, (off_t)(o[2] + done)) : pread(f, at, left, (off_t)(o[2] + done)) : writes ? write(f, at, left) : read(f, at, left);
         if (n < 0 && errno == EINTR) continue;
         if (n < 0) { fail(); GIVE(0); }
@@ -257,13 +273,15 @@ FILE* open_file(const char* name, const char* how) {
     for (const char* p = how; *p && *p != ',' && k < 7; p++) if (strchr("rwab+x", *p)) m[k++] = *p;
     m[k] = 0;
     FILE* f = find(name, at, writes) ? fopen(at, m) : NULL;
+    struct stat s;
+    if (f && !writes && !fstat(fileno(f), &s) && s.st_size < 1 << 20) note_read(fileno(f), 0, (size_t)s.st_size); // (it may be read by lines)
     if (getenv("NMS_FILES")) fprintf(stderr, "file %s (%s): %s\n", name, how, f ? "open" : strerror(errno));
     return f;
 }
 static void f_fopen(CPU* c) { GIVE(PTR(open_file(P(char, 0), P(char, 1)))); }
 static void f_wfopen(CPU* c) { char n[1200], m[32]; narrow(n, sizeof n, P(uint16_t, 0), ~0ull), narrow(m, sizeof m, P(uint16_t, 1), ~0ull); GIVE(PTR(open_file(n, m))); }
 static void f_fclose(CPU* c) { GIVE((uint32_t)fclose(P(FILE, 0))); }
-static void f_fread(CPU* c) { GIVE(fread(P(void, 0), A(1), A(2), P(FILE, 3))); }
+static void f_fread(CPU* c) { note_read(fileno(P(FILE, 3)), ftello(P(FILE, 3)), A(1) * A(2)); GIVE(fread(P(void, 0), A(1), A(2), P(FILE, 3))); }
 static void f_fwrite(CPU* c) { GIVE(fwrite(P(void, 0), A(1), A(2), P(FILE, 3))); }
 static void f_fseek(CPU* c) { GIVE((uint32_t)fseeko(P(FILE, 0), I(1), I(2))); }
 static void f_fseeki64(CPU* c) { GIVE((uint32_t)fseeko(P(FILE, 0), (off_t)A(1), I(2))); }

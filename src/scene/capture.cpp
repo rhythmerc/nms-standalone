@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <fstream>
@@ -80,7 +81,18 @@ bool Capture::read(Address at, void* to, std::size_t size) const {
 }
 
 std::span<const std::byte> Capture::buffer(std::uint64_t which) const { const auto i = buffers_.find(which); return i == buffers_.end() ? std::span<const std::byte>{} : i->second; }
-Picture Capture::picture(std::uint64_t which) const { const auto i = pictures_.find(which); return i == pictures_.end() ? Picture{} : i->second; }
+Picture Capture::picture(std::uint64_t which) const {
+    static const std::uint32_t most = std::getenv("NMS_TEXELS") ? std::uint32_t(std::atoi(std::getenv("NMS_TEXELS"))) : 0;
+    const auto i = pictures_.find(which);
+    if (i == pictures_.end()) return {};
+    Picture p = i->second;
+    while (most && p.levels > 1 && p.depth == 1 && std::max(p.width, p.height) > most && p.format >= 131 && p.format <= 146) { // (as if the larger were not in the game's files)
+        const std::size_t block = p.format <= 134 || p.format == 139 || p.format == 140 ? 8 : 16, size = std::size_t((p.width + 3) / 4) * ((p.height + 3) / 4) * block * p.layers;
+        p.bytes = p.bytes.subspan(std::min(p.bytes.size(), (size + 15) & ~std::size_t(15)));
+        p.width = std::max(p.width / 2, 1u), p.height = std::max(p.height / 2, 1u), p.levels--;
+    }
+    return p;
+}
 
 Shape Capture::shape(const Item& i) const { return shape_of(buffer(i.mesh.places), buffer(i.mesh.indices), i.count, i.wide); }
 

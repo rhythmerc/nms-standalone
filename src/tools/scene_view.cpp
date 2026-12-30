@@ -3,6 +3,7 @@
 // eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
 // NMS_PARTS=1: what each part of the frame draws.
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
+// NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
