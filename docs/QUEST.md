@@ -179,7 +179,11 @@ has only what the game's camera saw, so write one down with a wide camera (`FoVO
 - `tools/recomp/arm.sh out/all` compiles the lifted code (188 MB of objects), `tools/recomp/quest.sh out/all` links it with the runtime: `out/all/quest/libnms.so`, 157 MB. It is made from the game: it goes to your own headset beside the game's files, never into the app or the repository.
 - What a PC and the headset do differently is in `runtime/machine.c`: the processor's identity (SSE4.2, no more), rounding, the way up the stack, fibers. Reads and writes across 16 bytes: `unaligned.h`.
 - `src/tools/game_host.cpp`: the app copies `libnms.so` to its own storage (code does not run from anywhere else), and runs it on a thread of its own. The renderer is in the app's library, where the runtime finds it.
-- What the card lacks of the features and extensions the game asks for is named in the log and left out (`keep_what_is_there` in `device.cpp`).
+- What the card lacks of the features and extensions the game asks for is named in the log and left out (`keep_what_is_there` and `Kept` in `device.cpp`).
+- `runtime/watch.c`: with no new frame for 30 seconds the log says where every thread is, and every 30 seconds how much memory the process has (`NMS_WATCH=<seconds>`, 0: off). `tools/recomp/names.sh out/all/quest/libnms.so < viewer.log` puts the game's addresses to such places, and to those of a crash.
+  `tools/quest/quest.sh why` asks Android what the app ended by: too much memory is said there and nowhere else.
+- **Order of memory**: the game's 38,000 locked instructions are ordered ones here, and so are its plain reads and writes of whole numbers (`memory.h`); it has none of 128 bits. Reads and writes of vectors are not ordered by themselves, only by those around them: data that is read as vectors between two
+  looks at a counter (a sequence lock) could be old. None is known.
 
 To put it there (`game` sends only what is missing, so it can be run again after a lost connection):
 
@@ -188,3 +192,12 @@ To put it there (`game` sends only what is missing, so it can be run again after
     tools/quest/quest.sh log
 
 **On a PC**: `qemu-aarch64-static out/all/quest/nms_static out/slim/Binaries/NMS.exe --start out/record` runs the same ARM64 code. It has no Vulkan, so the game ends with its own message that it wants Vulkan 1.1; what it says up to there is what the PC build says.
+
+**The Quest's graphics card, on a PC**: the game is told that the PC's card is the headset's: its name, limits, features, formats and extensions, as far as the PC's has them, too. What it asks for beyond them is said (`card: ...`), and what its shaders need.
+
+    adb shell cmd gpu vkjson > out/quest-vk.json
+    python tools/quest/card.py out/quest-vk.json out/quest-card.txt
+    NMS_CARD_LIKE=out/quest-card.txt out/all/nms_pc ...
+
+The game goes to a planet with it and asks for nothing that is not there. It does without five extensions that it uses on the PC: `VK_EXT_memory_budget`, `VK_EXT_memory_priority`, `VK_AMD_buffer_marker`, `VK_KHR_compute_shader_derivatives`, `VK_KHR_cooperative_matrix`.
+What this cannot show: the driver itself, its kinds of memory, and speed.

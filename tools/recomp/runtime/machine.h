@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <ucontext.h>
 int stack_up(void** at, int most);  // the return addresses this thread is in, the innermost first
+int stack_from(const void* context, void** at, int most); // from where a signal came, itself not among them
 uint64_t code_start(void);          // where this program or library lies: what the addresses it says are counted from
 #ifdef __x86_64__
 #include <cpuid.h>

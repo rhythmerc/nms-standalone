@@ -11,6 +11,7 @@
 #include <vulkan/vulkan_core.h>
 #include "../../../src/render/render.h"
 #include "scene.h"
+#include "card.h"
 int passes_wanted(void); // passes.c
 void passes_note(CPU* c, const char* name);
 void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
@@ -55,6 +56,7 @@ static void* host(const char* name) {
     if (!at && instance) at = (void*)get(instance, name);
     return at;
 }
+void* vulkan_host(const char* name) { return host(name); }
 #define HOST(name) ((PFN_##name)host(#name))
 
 static void v_any(CPU* c) { // whole numbers, addresses and handles: up to twelve
@@ -107,6 +109,7 @@ static void v_device(CPU* c) {
     for (uint32_t k = 0; k < i->enabledExtensionCount; k++) fprintf(stderr, "vulkan: device extension %s\n", i->ppEnabledExtensionNames[k]);
     for (const VkBaseInStructure* k = i->pNext; k; k = k->pNext) fprintf(stderr, "vulkan: device structure %d\n", k->sType);
     for (uint32_t k = 0; k < i->queueCreateInfoCount; k++) fprintf(stderr, "vulkan: %u queues of family %u\n", i->pQueueCreateInfos[k].queueCount, i->pQueueCreateInfos[k].queueFamilyIndex);
+    card_asked(i);
     const VkResult r = render ? render->device(P(void, 0), i, P(VkDevice, 3)) : HOST(vkCreateDevice)(P(void, 0), i, NULL, P(VkDevice, 3));
     if (!r) device = *P(VkDevice, 3), card = P(void, 0);
     VkPhysicalDeviceProperties about;
@@ -550,7 +553,10 @@ static void v_memory(CPU* c) { // NMS_CARD=<MB>: how much memory the card is sai
 }
 static void v_memory2(CPU* c) { // (with what is left of it, as VK_EXT_memory_budget says it)
     VkPhysicalDeviceMemoryProperties2* m = P(VkPhysicalDeviceMemoryProperties2, 1);
+    void* const more = m->pNext;
+    if (!card_has("VK_EXT_memory_budget")) m->pNext = NULL; // (left as the game had it, as by a card that does not know it)
     HOST(vkGetPhysicalDeviceMemoryProperties2)(P(void, 0), m);
+    m->pNext = more;
     const char* s = getenv("NMS_CARD");
     const uint64_t most = s ? strtoull(s, NULL, 10) << 20 : ~0ull;
     for (uint32_t k = 0; s && k < m->memoryProperties.memoryHeapCount; k++) if (m->memoryProperties.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && m->memoryProperties.memoryHeaps[k].size > most) {
@@ -580,7 +586,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
     {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
-static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
+static Import* own_of(const char* name) { Import* const like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {
     const char* name = import_name(import_now());
     Import* does = own_of(name);

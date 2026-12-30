@@ -15,6 +15,7 @@ int stack_up(void** at, int most) { Up u = {at, 0, most}; _Unwind_Backtrace(one_
 uint64_t code_start(void) { extern const char __executable_start __attribute__((visibility("hidden"))); return (uint64_t)(uintptr_t)&__executable_start; }
 
 #ifdef __x86_64__
+int stack_from(const void* context, void** at, int most) { (void)context; return stack_up(at, most); }
 void guest_pause(void) { __builtin_ia32_pause(); }
 uint32_t guest_getcsr(void) { return __builtin_ia32_stmxcsr(); }
 void guest_mxcsr(CPU* c) { __builtin_ia32_ldmxcsr(c->mxcsr); }
@@ -30,6 +31,24 @@ void guest_cpuid(CPU* c) {
     c->rax = a, c->rbx = b, c->rcx = x, c->rdx = d;
 }
 #else
+// By the chain of frames, which code for Android has: _Unwind_Backtrace itself faults after a call to nowhere. Each goes through a pipe: the system reads it, and does not mind what is not there.
+#include <ucontext.h>
+#include <unistd.h>
+int stack_from(const void* context, void** at, int most) {
+    const mcontext_t* m = &((const ucontext_t*)context)->uc_mcontext;
+    uint64_t frame = m->regs[29], pair[2];
+    int n = 0, through[2];
+    if (n < most) at[n++] = (void*)(uintptr_t)m->regs[30];
+    if (pipe(through)) return n;
+    while (n < most && frame && !(frame & 7)) {
+        if (write(through[1], (const void*)(uintptr_t)frame, sizeof pair) != sizeof pair || read(through[0], pair, sizeof pair) != sizeof pair || !pair[1]) break;
+        at[n++] = (void*)(uintptr_t)pair[1];
+        if (pair[0] <= frame) break; // (they only go up)
+        frame = pair[0];
+    }
+    close(through[0]), close(through[1]);
+    return n;
+}
 void guest_pause(void) { __asm__ volatile("yield"); }
 static __thread uint32_t csr = 0x1f80;
 uint32_t guest_getcsr(void) { return csr; }

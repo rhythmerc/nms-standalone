@@ -58,6 +58,47 @@ void add_features(VkPhysicalDeviceFeatures& to, const VkPhysicalDeviceFeatures& 
 }
 
 // What the card does not have is named and left out: the game's own drawing, which would want it, is mostly not done.
+// The game's structures of switches: how large, and the extension they come with (none: Vulkan's own, by its version).
+struct Switches { VkStructureType type; size_t size; const char* extension; };
+constexpr Switches kSwitches[] = {
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, sizeof(VkPhysicalDeviceVulkan11Features), nullptr},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, sizeof(VkPhysicalDeviceVulkan12Features), nullptr},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, sizeof(VkPhysicalDeviceVulkan13Features), nullptr},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_SIZE_CONTROL_FEATURES, sizeof(VkPhysicalDeviceSubgroupSizeControlFeatures), VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES, sizeof(VkPhysicalDeviceShaderIntegerDotProductFeatures), VK_KHR_SHADER_INTEGER_DOT_PRODUCT_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR, sizeof(VkPhysicalDeviceFragmentShadingRateFeaturesKHR), VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES, sizeof(VkPhysicalDeviceDynamicRenderingFeatures), VK_KHR_DYNAMIC_RENDERING_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES, sizeof(VkPhysicalDeviceSynchronization2Features), VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COMPUTE_SHADER_DERIVATIVES_FEATURES_KHR, sizeof(VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR), VK_KHR_COMPUTE_SHADER_DERIVATIVES_EXTENSION_NAME},
+    {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR, sizeof(VkPhysicalDeviceCooperativeMatrixFeaturesKHR), VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME},
+};
+// Switches off in the chain what the card is without, for as long as this lives: the chain is the game's memory.
+class Kept {
+public:
+    Kept(VkPhysicalDevice card, const void* chain) {
+        for (auto* s = static_cast<VkBaseOutStructure*>(const_cast<void*>(chain)); s; s = s->pNext) {
+            const auto of = std::find_if(std::begin(kSwitches), std::end(kSwitches), [&](const Switches& k) { return k.type == s->sType; });
+            if (of == std::end(kSwitches)) { std::fprintf(stderr, "render: structure %d is not checked against the card\n", s->sType); continue; }
+            constexpr size_t kHead = sizeof(VkBaseOutStructure);
+            was_.push_back({s, std::vector<VkBool32>((of->size - kHead) / sizeof(VkBool32))});
+            std::vector<VkBool32>& was = was_.back().second;
+            VkBool32* const now = reinterpret_cast<VkBool32*>(reinterpret_cast<std::byte*>(s) + kHead);
+            std::copy_n(now, was.size(), was.begin());
+            std::vector<std::uint64_t> room(of->size / 8 + 1); // (all nothing: what the card does not know stays so)
+            auto* const has = reinterpret_cast<VkBaseOutStructure*>(room.data());
+            has->sType = s->sType;
+            VkPhysicalDeviceFeatures2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, has, {}};
+            instance_function<PFN_vkGetPhysicalDeviceFeatures2>("vkGetPhysicalDeviceFeatures2")(card, &all);
+            const VkBool32* const can = reinterpret_cast<const VkBool32*>(reinterpret_cast<const std::byte*>(has) + kHead);
+            for (size_t k = 0; k < was.size(); k++) if (now[k] == VK_TRUE && !can[k]) now[k] = VK_FALSE, std::fprintf(stderr, "render: the card is without switch %zu of structure %d (%s)\n", k, s->sType, of->extension ? of->extension : "core");
+        }
+    }
+    ~Kept() { for (const auto& [s, was] : was_) std::copy(was.begin(), was.end(), reinterpret_cast<VkBool32*>(reinterpret_cast<std::byte*>(s) + sizeof(VkBaseOutStructure))); }
+    Kept(const Kept&) = delete;
+    Kept& operator=(const Kept&) = delete;
+private:
+    std::vector<std::pair<VkBaseOutStructure*, std::vector<VkBool32>>> was_;
+};
 void keep_what_is_there(VkPhysicalDevice card, VkPhysicalDeviceFeatures& features, std::vector<const char*>& extensions) {
     VkPhysicalDeviceFeatures has{};
     instance_function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures")(card, &has);
@@ -107,6 +148,7 @@ VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, c
     tried = true;
     if (card != game_card) return std::fprintf(stderr, "render: the game chose another graphics card than SDL\n"), VK_ERROR_INITIALIZATION_FAILED;
 
+    const Kept kept(card, game_device->pNext);
     // The game's structures, with what SDL and the headset's runtime want put into them, or after them.
     VkPhysicalDeviceFeatures features{};
     VkPhysicalDeviceVulkan11Features* v11 = nullptr;
@@ -157,19 +199,23 @@ VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, c
     return r;
 }
 
-// (SDL wants memory for what is borrowed: it gets a little, of a kind it has nothing else in, so that it never moves these to close gaps.)
-void little(VkMemoryRequirements* need) {
-    static const std::uint32_t unused = [] {
-        VkPhysicalDeviceMemoryProperties kinds;
-        instance_function<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(game_card, &kinds);
-        std::uint32_t bits = 0;
-        for (std::uint32_t k = 0; k < kinds.memoryTypeCount; k++) if (!kinds.memoryTypes[k].propertyFlags) bits |= 1u << k;
-        return bits;
-    }();
-    need->size = 256, need->alignment = 256;
-    if (need->memoryTypeBits & unused) need->memoryTypeBits &= unused;
-}
+// SDL wants memory for what is borrowed, and gets a little that nothing is ever in. SDL may have nothing of its own beside it: to close gaps it moves all that shares an
+// allocation, and would go on with a copy of what is the game's; and it would put its own things where such a one was given back. So SDL is told of one kind of memory
+// more than the card has, and only these are in it.
 constexpr VkDeviceSize kWhole = 64 << 20; // SDL's LARGE_ALLOCATION_INCREMENT
+constexpr VkDeviceSize kLittle = 256;
+std::uint32_t apart = ~0u, in_truth; // that kind's number, and the card's own that it stands for
+void memory_kinds(VkPhysicalDevice card, VkPhysicalDeviceMemoryProperties* all) {
+    instance_function<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(card, all);
+    if (all->memoryTypeCount == VK_MAX_MEMORY_TYPES) { std::fprintf(stderr, "render: no room for a kind of memory of our own\n"); return; }
+    for (in_truth = 0; in_truth + 1 < all->memoryTypeCount && all->memoryTypes[in_truth].propertyFlags != VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;) in_truth++;
+    apart = all->memoryTypeCount++;
+    all->memoryTypes[apart] = {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, all->memoryTypes[in_truth].heapIndex};
+}
+void little(VkMemoryRequirements* need) {
+    need->size = kLittle, need->alignment = kLittle;
+    if (apart != ~0u) need->memoryTypeBits = 1u << apart;
+}
 void image_needs(VkDevice d, VkImage i, VkMemoryRequirements* need) {
     static const auto real = of_device<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements");
     real(d, i, need);
@@ -179,7 +225,7 @@ void image_needs(VkDevice d, VkImage i, VkMemoryRequirements* need) {
 VkResult allocate(VkDevice d, const VkMemoryAllocateInfo* asked, const VkAllocationCallbacks* a, VkDeviceMemory* made) {
     static const auto real = of_device<PFN_vkAllocateMemory>("vkAllocateMemory");
     VkMemoryAllocateInfo info = *asked;
-    if (more_usage && last_memory) info.allocationSize = 256; // (nothing is ever in it)
+    if (info.memoryTypeIndex == apart) info.memoryTypeIndex = in_truth, info.allocationSize = kLittle;
     return real(d, &info, a, made);
 }
 void buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements* need) {
@@ -263,7 +309,7 @@ PFN_vkVoidFunction for_device(VkDevice from, const char* name);
 PFN_vkVoidFunction own(const char* name) {
 #define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
     OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
-    OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkDestroyDevice, destroy_device)
+    OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkGetPhysicalDeviceMemoryProperties, memory_kinds) OWN(vkDestroyDevice, destroy_device)
     OWN(vkAllocateMemory, allocate) OWN(vkCreateImage, create_image) OWN(vkCreateImageView, create_view) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
     OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)

@@ -7,6 +7,7 @@
 #   tools/quest/quest.sh game <slim copy> <record> <libnms.so> <settings>  your own game (docs/QUEST.md) into the app's own storage: only what is new; `code <libnms.so>` that alone
 #   tools/quest/quest.sh play [NAME=value...]  starts the game; the values are the runtime's and the renderer's
 #   tools/quest/quest.sh log | stop
+#   tools/quest/quest.sh why                    after it is gone: what Android says it ended by (too much memory, a crash), and the crash's own words
 set -e
 cd "$(dirname "$0")/../.."
 PKG=org.nmsstandalone.app
@@ -67,5 +68,6 @@ play)
   ;;
 log) adb shell cat "$DIR/viewer.log" ;;
 stop) adb shell am force-stop $PKG ;;
-*) sed -n '2,10p' "$0"; exit 2 ;;
+why) adb shell dumpsys activity exit-info $PKG | head -40; adb logcat -d -b crash -t 80 ;;
+*) sed -n '2,11p' "$0"; exit 2 ;;
 esac

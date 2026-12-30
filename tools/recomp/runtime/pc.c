@@ -7,6 +7,7 @@
 #include "windows.h"
 #include "machine.h"
 #include "unaligned.h"
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -24,14 +25,27 @@ static __thread int last[16], last_at; // the imports this thread called last
 static pthread_mutex_t adding = PTHREAD_MUTEX_INITIALIZER;
 __thread uint16_t guest_x87_control = 0x27F;
 
-// The lifted functions this thread is in: names.sh turns them into the game's addresses.
-static void where(void) {
-    void* at[48];
-    const int n = stack_up(at, 48);
-    fprintf(stderr, "[%u] frames:", thread_number);
-    for (int i = 0; i < n; i++) fprintf(stderr, " +%#lx", (uintptr_t)at[i] - code_start());
-    fprintf(stderr, "\n");
+// The lifted functions this thread is in: names.sh turns them into the game's addresses. What is in other libraries is said as it is: library@place in it, in hex.
+static void frame_said(uint64_t at) {
+    extern const char _end[] __attribute__((visibility("hidden")));
+    Dl_info in;
+    if (at < 4096) { fprintf(stderr, " ?@%lx", at); return; }
+    if (at - code_start() < (uint64_t)(uintptr_t)_end - code_start()) fprintf(stderr, " +%#lx", at - code_start());
+    else if (dladdr((void*)(uintptr_t)at, &in) && in.dli_fname) { const char* name = strrchr(in.dli_fname, '/'); fprintf(stderr, " %s@%lx", name ? name + 1 : in.dli_fname, at - (uint64_t)(uintptr_t)in.dli_fbase); }
+    else fprintf(stderr, " ?@%lx", at);
 }
+void where_from(const void* context) { // a signal's, or none
+    void* at[48];
+    const int n = context ? stack_from(context, at, 48) : stack_up(at, 48);
+    flockfile(stderr);
+    fprintf(stderr, "[%u] frames:", thread_number);
+    if (context) frame_said(fault_at(context));
+    for (int i = 0; i < n; i++) frame_said((uint64_t)(uintptr_t)at[i]);
+    fprintf(stderr, "\n");
+    funlockfile(stderr);
+}
+static void where(void) { where_from(NULL); }
+void watch_begin(void); // watch.c
 static pthread_mutex_t reporting = PTHREAD_MUTEX_INITIALIZER; // (the first to stop is the one that says why)
 static __thread int faulted;
 static void fault(int number, siginfo_t* info, void* context) {
@@ -42,12 +56,10 @@ static void fault(int number, siginfo_t* info, void* context) {
     if (faulted++) { fprintf(stderr, "(and again while saying so)\n"); _exit(139); }
     pthread_mutex_lock(&reporting);
     fprintf(stderr, "[%u] signal %d, address %p\n", thread_number, number, info->si_addr);
-    const uint64_t pc = fault_at(context);
-    fprintf(stderr, "[%u] frames: +%#lx\n", thread_number, pc - code_start());
     fprintf(stderr, "imports called before it, the last one first:");
     for (int i = 1; i <= 16 && i <= last_at; i++) fprintf(stderr, " %s", imports[last[(last_at - i) & 15]].name);
     fprintf(stderr, "\n");
-    where();
+    where_from(context);
     _exit(139);
 }
 __attribute__((noreturn)) void stop(const CPU* c, const char* what, uint64_t at) {
@@ -187,6 +199,7 @@ __attribute__((visibility("default"))) int nms_run(int argc, char** argv) {
     for (int k = 0; k < 5; k++) sigaction((int[]){SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}[k], &a, NULL);
     void* warm[1];
     stack_up(warm, 1); // (its first call may load a library)
+    if (start) watch_begin();
     uint8_t* stack = thread_begin(STACK);
     printf("loaded: %u functions, %d imports\n", guest_count, import_count);
     for (int i = 2; i < argc; i++) {
