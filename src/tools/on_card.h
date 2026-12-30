@@ -2,11 +2,12 @@
 
 // A capture's buffers and pictures, made on the card as they are asked for; and a headset's two eyes in place of the game's one camera.
 
+#include "render/cuts.h"
 #include "render/formats.h"
 #include "render/math3d.h"
 #include "render/scene_renderer.h"
-#include "render/simplify.h"
 #include "scene/holes.h"
+#include "scene/shapes.h"
 #include "render/weld.h"
 #include "scene/capture.h"
 
@@ -72,8 +73,9 @@ public:
         auto [shape, first] = shapes_.try_emplace({i.mesh.places, i.mesh.indices, i.count});
         if (first) shape->second = capture_.shape(i);
         if (shape->second.triangles.empty()) return s->second;
-        const auto t = gt3r::render::simplified(shape->second.points, shape->second.triangles, 2 * shape->second.radius / float(across));
-        if (t.size() * 5 > shape->second.triangles.size() * 4) return s->second; // (not worth it)
+        const Coarser c = coarser(shape->second, across);
+        const auto& t = c.triangles;
+        if (!c.known) return s->second; // (not worth it)
         s->second = {nullptr, std::uint32_t(t.size()), true};
         if (t.empty()) return s->second;
         const std::vector<std::uint16_t> narrow(t.begin(), t.end());
@@ -144,7 +146,7 @@ private:
     std::unordered_map<std::uint64_t, SDL_GPUBuffer*> buffers_;
     std::unordered_map<std::uint64_t, Texture> textures_;
     std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, int>, Simpler> simpler_;
-    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t>, Capture::Shape> shapes_;
+    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t>, Shape> shapes_;
     std::map<std::pair<std::uint64_t, std::uint32_t>, Shared> shared_;
 };
 
@@ -157,39 +159,6 @@ inline View seen_by(const View& camera, const EyeLook& e) {
     // As the game's: the depth reversed, without an end, and as near.
     v.projection = {2 / (e.right - e.left), 0, 0, 0, 0, 2 / (e.up - e.down), 0, 0, (e.right + e.left) / (e.right - e.left), (e.up + e.down) / (e.up - e.down), camera.projection[10], -1, 0, 0, camera.projection[14], 0};
     return v;
-}
-
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
-inline Cuts cuts_of(std::string names) {
-    Cuts c;
-    names += ",";
-    for (std::size_t at; (at = names.find(',')) != std::string::npos; names.erase(0, at + 1)) {
-        const std::string n = names.substr(0, at);
-        const bool all = n == "quest";
-        if (n == "shadow-plants") c.shadow_plants = true;
-        if (all || n == "shadow-turns") c.shadow_turns = true;
-        if (n == "lens=0") { c.lens = false; continue; }
-        if (n == "depth-first=0") { c.depth_first = false; continue; }
-        if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
-        if (all || n == "dark") c.lean = c.dark = true;
-        if (n == "dark=0") { c.dark = false; continue; }
-        if (n == "combine=0") { c.combine = false; continue; }
-        if (n == "moving-parts=0") { c.moving_parts = false; continue; }
-        if (n == "nearest-first=0") { c.nearest_first = false; continue; }
-        if (n == "shadow-turns=0") { c.shadow_turns = false; continue; }
-        if (all) c.lens = true;
-        if (all || n == "lean" || n == "depth-first") c.lean = true;
-        if (all || n == "depth-first") c.depth_first = true;
-        if (all) c.shadow_size = 1024;
-        if (all) c.small = 8, c.detail = 1;
-        if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
-        if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
-        if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
-        if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
-        else if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);
-        else if (!n.empty() && !all && n != "shadow-plants" && n != "shadow-turns" && n != "lean" && n != "depth-first" && n != "nearest-first" && n != "dark") throw std::runtime_error("no such cut: " + n);
-    }
-    return c;
 }
 
 // Some of a still scene's things made to sway, to try what moves by itself: the largest on the screen of those neither tiny nor wide.

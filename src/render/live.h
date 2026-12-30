@@ -2,6 +2,7 @@
 
 // The engine's frame as it draws it: its lists read on its own threads, then drawn by our renderer from the game's own buffers and images.
 
+#include "render/learned.h"
 #include "render/render.h"
 #include "render/scene_renderer.h"
 
@@ -10,6 +11,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <unordered_set>
 
 namespace gt3r::render { class Temporal; }
 
@@ -36,6 +38,9 @@ private:
     struct Thing { std::uint32_t size = 0; VkImageCreateInfo image{}; bool is_image = false, tried = false; SDL_GPUBuffer* buffer = nullptr; SDL_GPUTexture* texture = nullptr; };
     SDL_GPUBuffer* buffer(std::uint64_t which) override;
     Texture texture(std::uint64_t which) override;
+    Simpler simpler(const Item& mesh, int across) override { return learned_->simpler(mesh, across); }
+    Shared shared(const Item& piece) override { return learned_->shared(piece); }
+    void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
     void find_passes();
 
     std::mutex drawing_, things_lock_, next_lock_;
@@ -46,7 +51,11 @@ private:
     Address of_frame_ = 0;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
     int looked_ = 0;                        // frames until they may be looked for again
+    std::unique_ptr<Learned> learned_;
+    std::unordered_set<std::uint64_t> colors_; // the pictures that may have holes, of this frame's materials
     std::unique_ptr<SceneRenderer> renderer_;
+    int eyes_ = 1; // NMS_EYES=2: as for a headset, the left eye shown
+    SDL_GPUTexture* both_ = nullptr;
     std::unique_ptr<gt3r::render::Temporal> temporal_;
     int w_ = 0, h_ = 0;
     std::uint32_t frame_ = 0, last_ = 0;

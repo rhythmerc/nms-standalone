@@ -3,6 +3,7 @@
 // A frame that tools/recomp/runtime/scene.c wrote down (NMS_SCENE), read back: to work on the renderer without the game.
 
 #include "render/math3d.h"
+#include "scene/shapes.h"
 #include "scene/sky.h"
 
 #include <map>
@@ -18,7 +19,6 @@ public:
     bool read(Address at, void* to, std::size_t size) const override;
     std::span<const std::byte> buffer(std::uint64_t which) const;
     Picture picture(std::uint64_t which) const;
-    struct Shape { std::vector<gt3r::render::Vec3> points; std::vector<std::uint32_t> triangles; float radius = 0; }; // within the mesh
     Shape shape(const Item& i) const;
     Scene scene() const;
     Sky sky(const std::array<float, 3>& eye) const { Sky s = nearest_sky(*this, passes_, eye); s.nebulae = space_; return s; }

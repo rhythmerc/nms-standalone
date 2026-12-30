@@ -2,6 +2,7 @@
 
 #include "scene/lamps.h"
 
+#include "render/cuts.h"
 #include "render/device.h"
 #include "render/formats.h"
 #include "render/gpu_context.h"
@@ -59,6 +60,7 @@ void Live::made(std::uint64_t handle, const VkBufferCreateInfo* b, const VkImage
 }
 void Live::gone(std::uint64_t handle) {
     const std::scoped_lock hold(drawing_, things_lock_);
+    if (learned_) learned_->gone(handle);
     things_.erase(handle);
 }
 
@@ -85,7 +87,26 @@ Resources::Texture Live::texture(std::uint64_t which) {
                                                                   deep ? m.extent.depth : m.arrayLayers, m.mipLevels, SDL_GPU_SAMPLECOUNT_1, 0});
         }
     }
-    return {t.texture};
+    const bool wanted = colors_.contains(which); // (of the others nobody asks whether they have holes)
+    return {t.texture, wanted && learned_ && learned_->solid(which, t.texture, std::uint32_t(t.image.format), t.image.extent.width, t.image.extent.height)};
+}
+
+void Live::learn(Scene& scene) {
+    colors_.clear();
+    for (const auto& [at, m] : scene.materials) if (m.color) colors_.insert(m.color);
+    const Learned::Find find = [&](std::uint64_t which) -> Learned::Bytes {
+        SDL_GPUBuffer* const b = buffer(which);
+        const std::lock_guard hold(things_lock_);
+        const auto t = things_.find(which);
+        return b && t != things_.end() ? Learned::Bytes{b, t->second.size} : Learned::Bytes{};
+    };
+    for (Item& i : scene.meshes) i.radius = learned_->radius(i, find);
+    for (Item& i : scene.over) i.radius = learned_->radius(i, find);
+    for (Item& i : scene.grounds) i.radius = learned_->ground_radius(i, find);
+    for (Cascade& c : scene.cascades) {
+        for (Item& i : c.meshes) i.radius = learned_->radius(i, find);
+        for (Item& i : c.grounds) i.radius = learned_->ground_radius(i, find);
+    }
 }
 
 bool Live::wants(int kind, const char* context) const { return !failed_ && wanted({context, List::Kind(kind), {}}); }
@@ -145,9 +166,17 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_) {
             w_ = shown_w, h_ = shown_h;
-            temporal_ = std::make_unique<Temporal>(*gpu(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 1, w_, h_);
-            renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_);
+            const char *const cuts = std::getenv("NMS_CUTS"), *const eyes = std::getenv("NMS_EYES");
+            eyes_ = eyes && std::atoi(eyes) == 2 ? 2 : 1;
+            temporal_ = std::make_unique<Temporal>(*gpu(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes_, w_, h_);
+            renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
+            if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
+            const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+            both_ = eyes_ > 1 ? SDL_CreateGPUTexture(gpu()->device(), &info) : nullptr;
         }
+        if (!learned_) learned_ = std::make_unique<Learned>(gpu()->device());
+        learned_->begin(cmd), learn(scene);
+        if (eyes_ > 1) scene.eyes = 2, scene.right = scene.view, scene.right.view[12] -= 0.063f; // (6.3 cm to the right)
         temporal_->set_part(width, height, shown_w, shown_h);
         const bool first = last_ + 1 != frame_;
         last_ = frame_;
@@ -162,7 +191,14 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
         const TemporalOptions how;
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
-        temporal_->resolve(cmd, views, target, how);
+        temporal_->resolve(cmd, views, both_ ? both_ : target, how);
+        if (both_) {
+            SDL_GPUBlitInfo blit{};
+            blit.source = {both_, 0, 0, 0, 0, Uint32(w_), Uint32(h_)}, blit.destination = {target, 0, 0, 0, 0, Uint32(w_), Uint32(h_)};
+            blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_NEAREST;
+            SDL_BlitGPUTexture(cmd, &blit);
+        }
+        learned_->read_back(cmd);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "render: %s; no more of ours\n", e.what());
         failed_ = true;
@@ -184,6 +220,8 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             const auto& w = renderer_->work;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
             card_ = 0, card_count_ = 0;
+            if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,
+                                       double(learned_->count.bytes) / 1e6, learned_->count.waiting, w.small, w.outside, w.simpler);
         }
     }
 }

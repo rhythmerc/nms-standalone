@@ -88,7 +88,7 @@ struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t 
 struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; };
 struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; LampDepths deep; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
-struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; };
+struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; float heights[46][4]; };
 struct AroundBlock { float side[4], ahead[4], up[4], eye[4], palette[23][4]; };
 struct GroundBlock { float middle[4]; std::array<float, 4> scales; };
 struct PieceBlock { std::array<float, 16> world; float middle[4]; std::array<float, 4> scales; };
@@ -573,14 +573,14 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
             const std::uint32_t count = s.known ? s.count : i.count;
             if (!many) {
                 if (kind == Kind::Skinned) SDL_BindGPUVertexStorageBuffers(pass, 0, &rows_there_.buffer, 1);
-                SDL_DrawGPUIndexedPrimitives(pass, count, copies->count, 0, 0, copies->first), work.draws++, work.triangles += std::uint64_t(count / 3) * copies->count;
+                SDL_DrawGPUIndexedPrimitives(pass, count, copies->count, s.first, 0, copies->first), work.draws++, work.triangles += std::uint64_t(count / 3) * copies->count;
                 return;
             }
             ObjectBlock block{i.world, {}, {many->numbers_at / 4, 0, 0, 0}, {}};
             std::copy_n(many->moved.begin(), 3, block.moved);
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
-            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, count, many->seen, 0, 0, many->first), work.draws++, work.triangles += count / 3 * int(many->seen);
+            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += count / 3 * int(many->seen);
             else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += i.count / 3 * int(many->seen);
         };
         for (const Copies& i : shadow_plans_[k]) mesh(*i.item, nullptr, &i);
@@ -1016,12 +1016,12 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], 0}, {many->numbers_at / 4, 0, 0, 0}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
-            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, 0, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
+            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
             else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += int(i.count / 3 * many->seen);
         } else {
             if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &rows_there_.buffer, 1);
             const std::uint32_t count = s.known ? s.count : i.count;
-            SDL_DrawGPUIndexedPrimitives(pass, count, copies->count, 0, 0, copies->first), work.draws++, work.triangles += std::uint64_t(count / 3) * copies->count;
+            SDL_DrawGPUIndexedPrimitives(pass, count, copies->count, s.first, 0, copies->first), work.draws++, work.triangles += std::uint64_t(count / 3) * copies->count;
         }
         drawn += when == Depth::First ? 0 : copies ? int(copies->count) : 1;
     };
@@ -1031,6 +1031,13 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         TilesBlock tiles{};
         tiles.whole[0] = 1 - std::clamp((sky_is_.ground.distance - 2000) / 2000, 0.f, 1.f);
         std::memcpy(tiles.average, sky_is_.ground.average.data(), sizeof tiles.average), std::memcpy(tiles.palette, sky_is_.ground.palette.data(), sizeof tiles.palette);
+        for (std::uint32_t t = 0; t < 46; t++) { // (as ground.frag's pictures() and shape_of() have it, for a height in the middle)
+            const std::uint32_t k = t % 23, of[4] = {k, k >= 16 ? k : k + 2, k >= 20 ? k : k + 1, k >= 20 ? k : k >= 16 ? k + 1 : k + 3};
+            for (std::size_t p = 0; p < 4; p++) {
+                const std::uint32_t q = std::min(of[p] + (k < 16 && t >= 23 ? 8u : 0u), 22u);
+                tiles.heights[t][p] = std::clamp(tiles.palette[q][3] * std::max(tiles.average[q][3] + 1, 0.f) + 0.5f, 0.f, 1.f);
+            }
+        }
         tiles.layers[0] = scene.grounds.empty() ? 3 : scene.materials.at(scene.grounds.front().material).layers;
         tiles.layers[1] = lamps_near({}, 0, tiles.layers[0]);
         SDL_PushGPUFragmentUniformData(cmd, 1, &tiles, sizeof tiles);

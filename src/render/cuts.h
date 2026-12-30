@@ -1,0 +1,46 @@
+#pragma once
+
+// Cuts by name, as the tools take them and the running game's NMS_CUTS.
+
+#include "render/scene_renderer.h"
+
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+
+namespace nms {
+
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
+inline Cuts cuts_of(std::string names) {
+    Cuts c;
+    names += ",";
+    for (std::size_t at; (at = names.find(',')) != std::string::npos; names.erase(0, at + 1)) {
+        const std::string n = names.substr(0, at);
+        const bool all = n == "quest";
+        if (n == "shadow-plants") c.shadow_plants = true;
+        if (all || n == "shadow-turns") c.shadow_turns = true;
+        if (n == "lens=0") { c.lens = false; continue; }
+        if (n == "depth-first=0") { c.depth_first = false; continue; }
+        if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
+        if (all || n == "dark") c.lean = c.dark = true;
+        if (n == "dark=0") { c.dark = false; continue; }
+        if (n == "combine=0") { c.combine = false; continue; }
+        if (n == "moving-parts=0") { c.moving_parts = false; continue; }
+        if (n == "nearest-first=0") { c.nearest_first = false; continue; }
+        if (n == "shadow-turns=0") { c.shadow_turns = false; continue; }
+        if (all) c.lens = true;
+        if (all || n == "lean" || n == "depth-first") c.lean = true;
+        if (all || n == "depth-first") c.depth_first = true;
+        if (all) c.shadow_size = 1024;
+        if (all) c.small = 8, c.detail = 1;
+        if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
+        if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
+        if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
+        if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
+        else if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);
+        else if (!n.empty() && !all && n != "shadow-plants" && n != "shadow-turns" && n != "lean" && n != "depth-first" && n != "nearest-first" && n != "dark") throw std::runtime_error("no such cut: " + n);
+    }
+    return c;
+}
+
+} // namespace nms

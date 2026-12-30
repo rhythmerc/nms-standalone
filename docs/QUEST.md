@@ -140,6 +140,15 @@ a level of 255 where two things touch.
 
 What is left of the processor's time is mostly the driver's: about 450 different objects, each with twelve textures to be told of.
 
+**The running game has these cuts, too** (`src/render/learned.*`): each mesh, picture and piece of ground is read back from the card once, when it is first seen, at most 4 MB a frame, and looked at on a thread of its own: how large it is, whether it has
+holes, its shapes with fewer triangles, the ground with its corners shared. Until then it is drawn whole. The game's `NMS_CUTS=quest,lens=0` and `NMS_EYES=2` draw it as for a headset, the left eye shown. On the PC at the usual spot (RTX 3060 Ti, 1536 x 864, two eyes):
+the card's time from 5.0 to 2.7 ms, 1800 things drawn of 2800, 1270 draws of 1710. Read again every 150 frames, meshes and ground were always the same, but 13 small pictures were not filled yet the first time: a picture counts as solid only after a second look.
+Not known there: how large plants are and how many are seen (a compute job of the game's writes that each frame), so they are drawn whole and lit by any lamp.
+
+The lean ground now heeds how high each tile's pictures are on the whole, as the full shader does by the pictures themselves: tiles set high (the red ones on the usual spot's hills) were lost. 0.27 ms. They still lie more evenly than in the full shader.
+
+With all of this and dynamic resolution, 36 frames a second: `low` 0.62 (26.0 ms of the GPU, 6.6 of the processor), `p4` 0.70 (26.2, 3.4), `demo` 0.60 (25.8, 7.3).
+
 The first setting of a run is always a little faster than the later ones, so repeat it at the end.
 
 To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene

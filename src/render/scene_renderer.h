@@ -29,7 +29,7 @@ public:
     virtual SDL_GPUBuffer* buffer(std::uint64_t which) = 0;
     virtual Texture texture(std::uint64_t which) = 0;
     // A mesh's triangles where its details closer together than its width over `across` are one; indices as wide as its own. Not `known`: only the whole mesh is there.
-    struct Simpler { SDL_GPUBuffer* indices = nullptr; std::uint32_t count = 0; bool known = false; };
+    struct Simpler { SDL_GPUBuffer* indices = nullptr; std::uint32_t count = 0; bool known = false; std::uint32_t first = 0; };
     virtual Simpler simpler(const Item&, int /*across*/) { return {}; }
     // A piece of ground with its corners shared (the engine's render/weld.h; bytes 16 to 19 of each are not read by our shaders); none: it is drawn as it is.
     // Many pieces may be in the same two buffers: what is there is then drawn at once.
