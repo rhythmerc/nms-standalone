@@ -392,6 +392,7 @@ static void v_present(CPU* c) {
     const VkPresentInfoKHR* p = P(VkPresentInfoKHR, 1);
     const uint32_t frame = ++frames;
     window_frame(frame);
+    scene_textures(c);
     if (frame_recording()) frame_shown(frame);
     if (memory_wanted() && !(frame % 500)) memory_shown(frame);
     if (frame == 1 || !(frame % 100)) {

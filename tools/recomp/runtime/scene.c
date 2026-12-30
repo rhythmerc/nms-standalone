@@ -6,6 +6,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 #include "scene.h"
+#include <stdatomic.h>
 
 enum { ENTRY = 256, STATE = 0x250, HASH = 1 << 20, BATCH = 256 << 20 };
 static uint32_t wanted;
@@ -169,6 +170,40 @@ static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_
     return g;
 }
 static Geometry stars_of(uint64_t node) { return (Geometry){.vertices = buffer_of(rd32(node + 0x50)), .second = buffer_of(rd32(node + 0x54)), .indices = buffer_of(rd32(node + 0x58)), .stride = rd32(0x145193e94), .found = 1}; } // (an entry's node keeps their buffer, and at +0x5c how many; the galaxy's two more)
+// The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card. So for what we draw in its place we ask: the textures of a list's materials
+// are noted here, and asked for with the game's own function (141885130: which one, how many pixels, which size, -1 as the settings have it) when a frame is shown, on the thread that
+// draws, as the game's own round does (1418DB0D0).
+enum { NOTED = 4096, NUMBERS = 1 << 18 };
+static struct { _Atomic uint64_t materials[NOTED]; _Atomic uint8_t is[NUMBERS]; uint32_t textures[NOTED], count; pthread_mutex_t lock; } noted = {.lock = PTHREAD_MUTEX_INITIALIZER};
+static void note_textures(uint64_t material) {
+    if (!material || atomic_exchange(&noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED], material) == material) return; // (or another took its place: then it is only looked at again)
+    const uint64_t from = rd64(material + 0x268), end = rd64(material + 0x270);
+    if (end - from > 0x68 * 32) return;
+    for (uint64_t s = from; s < end; s += 0x68) {
+        const uint64_t texture = rd64(s + 0x48);
+        const uint32_t number = texture && rd32(texture + 8) == 7 ? rd32(texture + 0x130) : 0;
+        if (!number || number >= NUMBERS || atomic_exchange(&noted.is[number], 1)) continue;
+        pthread_mutex_lock(&noted.lock);
+        if (noted.count < NOTED) noted.textures[noted.count++] = number;
+        pthread_mutex_unlock(&noted.lock);
+    }
+}
+void scene_textures(const CPU* c) {
+    static uint32_t textures[NOTED], from;
+    pthread_mutex_lock(&noted.lock);
+    const uint32_t n = noted.count;
+    memcpy(textures, noted.textures, n * sizeof *textures), noted.count = 0;
+    for (uint32_t i = 0; i < n; i++) atomic_store(&noted.is[textures[i]], 0);
+    for (int i = 0; i < NOTED; i++) atomic_store(&noted.materials[i], 0);
+    pthread_mutex_unlock(&noted.lock);
+    from += 61; // (it takes only some at a time: not always the same first)
+    for (uint32_t i = 0; i < n; i++) {
+        CPU t = *c;
+        t.rsp = (t.rsp - 0x400) & ~15ull;
+        call_guest(&t, 0x141885130, textures[(i + from) % n], 0x10000, ~0u, 0);
+    }
+}
+
 static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that draws the list
     static __thread NmsEntry* entries;
     static __thread uint32_t room;
@@ -184,6 +219,7 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
         const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = no_mesh(kind) ? 0 : rd64(e + 0xc0);
         if (!no_mesh(kind) && !geometry) continue;
         const Geometry g = kind == PARTICLES || kind == EMITTERS || kind == LINES || kind == PATHS ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
+        note_textures(rd64(kind == PARTICLES ? more + 0xe0 : kind == EMITTERS ? more + 0x190 : kind == LINES || kind == PATHS || kind == STARS ? more + 0x40 : e + 0x60));
         entries[n] = (NmsEntry){e, more, g.vertices, g.second, g.indices, {0}};
         if (kind == MANY_OF_ONE) { if (!has_many(e)) continue; entries[n].many = many_of(e, more, call); }
         if (kind == EMITTERS || kind == LINES || kind == PATHS) entries[n].many = moved_by(call);
@@ -290,8 +326,20 @@ static void space_of(uint64_t call) { // what the sky behind the air was just dr
     if (state == 2) put("space\0\0", call, v, sizeof v);
     pthread_mutex_unlock(&lock);
 }
+// With our renderer in VR nobody sees what the game itself would draw of the world: its large lists are read and then not drawn, which spares the processor most.
+// What other pictures are made from (the ground's cache, what is seen from above) it still draws, and all that is small. NMS_GAME_DRAWS=1: all of it, for comparing.
+static int unseen(CPU* c) {
+    static int on = -1;
+    if (on < 0) on = getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS");
+    if (!on || !render) return 0;
+    static const char* const lists[] = {"LIT_DEFER", "LIT_DEFER_ZE", "LIT_DEFER_INSTANCE", "LIT_DEFER_ZE_INSTANCE", "LIT_DEFER_N_FACING", "LIT_DEFER_STC_T_SPLIT", "LIT_DEF_F_STC_T_SPLIT", "SHADOW_FADE", "SHADOW_INSTANCE_FADE",
+        "DEPTHONLY_DEFER", "DEPTHONLY_DEFER_INSTANCE", "DEPTHONLY_FRWRD", "LIT_FORWARD", "LIT_FRWD_REFR", "LIT_FRWD_NS_NP", "REFL_DUALP_GGX", "HEAVYAIR_SOFT", "TRANSLUCENT_SOFT", "TRNSLCNT_ADDITIVE"};
+    for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) if (!strncmp(P(char, 1), lists[i], 32)) return 1;
+    return 0;
+}
+
 #define WRAP(at, ground) void __real_M_##at(CPU*); void __wrap_M_##at(CPU* c) { \
-    const uint64_t call = state == 2 ? A(7) : 0, space = ground == MESHES && (render || call) && !strcmp(P(char, 1), "LIGHTING") ? A(7) : 0; if (call) take(c, 0x##at, ground); if (render) hand_over(c, ground); __real_M_##at(c); if (call) after(call); if (space) space_of(space); }
+    const uint64_t call = state == 2 ? A(7) : 0, space = ground == MESHES && (render || call) && !strcmp(P(char, 1), "LIGHTING") ? A(7) : 0; if (call) take(c, 0x##at, ground); if (render) hand_over(c, ground); if (call || !unseen(c)) __real_M_##at(c); if (call) after(call); if (space) space_of(space); }
 WRAP(14190EF50, MESHES) // cEgMeshNode::RenderAsync
 WRAP(1419E2C60, GROUND)
 WRAP(141988F70, MANY_OF_ONE)
