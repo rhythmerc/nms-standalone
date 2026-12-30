@@ -263,6 +263,20 @@ static void v_bind2(CPU* c) {
     for (uint32_t k = 0; !r && k < (uint32_t)A(1); k++) if (!bind_shared(P(void, 0), all[k].image, &r)) r = HOST(vkBindImageMemory2)(P(void, 0), 1, &all[k]);
     GIVE((uint32_t)r);
 }
+static void v_fill(CPU* c) { // vkCmdCopyBufferToImage(commands, buffer, image, layout, count, regions)
+    uint32_t least = ~0u;
+    const VkBufferImageCopy* const all = P(VkBufferImageCopy, 5);
+    for (uint32_t k = 0; k < U(4); k++) if (all[k].imageSubresource.mipLevel < least) least = all[k].imageSubresource.mipLevel;
+    if (render && least != ~0u) render->filled(A(2), least);
+    v_any(c);
+}
+static void v_copy_image(CPU* c) { // vkCmdCopyImage(commands, from, layout, to, layout, count, regions)
+    uint32_t least = ~0u;
+    const VkImageCopy* const all = P(VkImageCopy, 6);
+    for (uint32_t k = 0; k < U(5); k++) if (all[k].dstSubresource.mipLevel < least) least = all[k].dstSubresource.mipLevel;
+    if (render && least != ~0u) render->filled(A(3), least);
+    v_any(c);
+}
 static void v_view(CPU* c) { const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
 static void v_framebuffer(CPU* c) {
     const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
@@ -554,7 +568,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
-    {"vkCreateImageView", v_view}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
+    {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
     {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }

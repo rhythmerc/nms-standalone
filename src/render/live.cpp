@@ -77,6 +77,10 @@ void Live::made(std::uint64_t handle, const VkBufferCreateInfo* b, const VkImage
     const std::lock_guard hold(things_lock_);
     things_[handle] = t;
 }
+void Live::filled(std::uint64_t image, std::uint32_t level) {
+    const std::lock_guard hold(things_lock_);
+    if (const auto i = things_.find(image); i != things_.end() && level < i->second.least) i->second.least = level;
+}
 void Live::gone(std::uint64_t handle) {
     const std::scoped_lock hold(drawing_, things_lock_);
     if (learned_) learned_->gone(handle);
@@ -96,17 +100,19 @@ Resources::Texture Live::texture(std::uint64_t which) {
     const auto i = things_.find(which);
     if (i == things_.end() || !i->second.is_image) return {};
     Thing& t = i->second;
-    if (!t.tried) {
-        t.tried = true;
+    // The game fills a texture's small levels first, and the larger ones once it is asked for: until then they hold whatever was in that memory.
+    const std::uint32_t from = t.least == kUnfilled ? 0 : t.least;
+    if (!t.tried || from < t.from) { // (SDL's record of the one before is left: a frame may still use it)
+        t.tried = true, t.from = from;
         const VkImageCreateInfo& m = t.image;
         const Format f = format_of(std::uint32_t(m.format));
         if (f.bytes && m.usage & VK_IMAGE_USAGE_SAMPLED_BIT && m.samples == VK_SAMPLE_COUNT_1_BIT && m.imageType != VK_IMAGE_TYPE_1D) {
             const bool deep = m.imageType == VK_IMAGE_TYPE_3D;
             t.texture = borrow(reinterpret_cast<VkImage>(which), {deep ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, m.extent.width, m.extent.height,
-                                                                  deep ? m.extent.depth : m.arrayLayers, m.mipLevels, SDL_GPU_SAMPLECOUNT_1, 0});
+                                                                  deep ? m.extent.depth : m.arrayLayers, m.mipLevels, SDL_GPU_SAMPLECOUNT_1, 0}, from);
         }
     }
-    const bool wanted = colors_.contains(which); // (of the others nobody asks whether they have holes)
+    const bool wanted = !t.from && colors_.contains(which); // (of the others nobody asks whether they have holes)
     return {t.texture, wanted && learned_ && learned_->solid(which, t.texture, std::uint32_t(t.image.format), t.image.extent.width, t.image.extent.height)};
 }
 
@@ -197,6 +203,7 @@ Effects Live::effects(const Sunlight& sun, float time) {
     if (m == passes_.end() || name_at(m->second) != kEffects) return {};
     if (forced) forced_at = m->second, forced_frame = std::uint32_t(frame_), put_effects(m->second);
     Effects e = effects_of(own, m->second);
+    asks_ = e.edges[2] > 0 || e.hit[3] > 0 ? m->second : 0;
     e.light = {sun.color[0], sun.color[1], sun.color[2], time};
     return e;
 }

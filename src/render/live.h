@@ -27,6 +27,8 @@ public:
     Live();
     ~Live() override;
     void made(std::uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
+    void filled(std::uint64_t image, std::uint32_t level); // the game copies into it
+    Address asks() const { return asks_; }                 // a material whose textures are wanted beside those of the lists, or 0
     void gone(std::uint64_t handle); // waits while a frame of ours is drawn
     bool wants(int kind, const char* context, Address call) const;
     void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
@@ -47,7 +49,12 @@ public:
     void done();
 
 private:
-    struct Thing { std::uint32_t size = 0; VkImageCreateInfo image{}; bool is_image = false, tried = false; SDL_GPUBuffer* buffer = nullptr; SDL_GPUTexture* texture = nullptr; };
+    static constexpr std::uint32_t kUnfilled = ~0u;
+    struct Thing {
+        std::uint32_t size = 0, least = kUnfilled, from = 0; // `least`: the largest level copied into; `from`: the first that `texture` has
+        VkImageCreateInfo image{};
+        bool is_image = false, tried = false; SDL_GPUBuffer* buffer = nullptr; SDL_GPUTexture* texture = nullptr;
+    };
     SDL_GPUBuffer* buffer(std::uint64_t which) override;
     Texture texture(std::uint64_t which) override;
     Simpler simpler(const Item& mesh, int across) override { return learned_->simpler(mesh, across); }
@@ -69,6 +76,7 @@ private:
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
     Effects effects(const Sunlight& sun, float time);
+    std::atomic<Address> asks_{0};
     SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it
     void color_galaxy(Galaxy& galaxy);
     std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown

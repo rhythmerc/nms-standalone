@@ -254,7 +254,8 @@ More is to be had from the icons and the sheets at half size, made when they are
 - **How**: the levels are filled with zeros, and the files keep their size and header. Files that say 1024 themselves were loaded, but the ground came out wrong and the textures stayed at their smallest. With TextureQuality Low the game asks for nothing above 1024,
   but for sheets of one size (interface, effects), which stay whole. Tried with three archives (1014 MB, then 307): same picture as with whole ones. Not tried with all of them, nor at a station or in space.
 - Archives: a chunk that does not get smaller has to be stored as it is; a larger one runs over the game's buffer. Stronger zstd saves 3 to 7% more.
-- With TextureQuality Low our renderer shows noise in the sky and over the edges of the picture, with whole archives too: open.
+- The game fills a texture's small levels first and the larger ones once it is asked for; until then they hold what was in that memory. So we show an image from the largest level on that was copied into (`Live::filled`), and ask for the pictures of a full-eye effect while it shows (`Live::asks`).
+  Before, a hazard's haze was noise with TextureQuality Low.
 
 **Over time**: within 15 MB for two minutes on the planet, over a short walk. Not tried: long travel, space, stations, another system, large bases.
 

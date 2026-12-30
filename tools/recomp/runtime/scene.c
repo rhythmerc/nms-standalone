@@ -204,6 +204,7 @@ void textures_said(FILE* f) { // for NMS_MEMORY: all of the game's: bytes, the s
 }
 void scene_textures(const CPU* c) {
     static uint32_t textures[NOTED], from;
+    if (render) note_textures(render->asks());
     pthread_mutex_lock(&noted.lock);
     const uint32_t n = noted.count;
     memcpy(textures, noted.textures, n * sizeof *textures), noted.count = 0;

@@ -192,7 +192,7 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
 
 const NmsRender* nms_render(void) {
     static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
-        [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
+        [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t image, uint32_t level) { nms::live().filled(image, level); }, []() -> uint64_t { return nms::live().asks(); }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
         [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown,
         [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
