@@ -78,4 +78,31 @@ Depth first was tested again without the repeats: 30.4 with, 36.6 without. The f
 Where the rest is, at Low and 0.6: scene 20 (sorting into tiles about 4), upscaler 5.1, shadows 2.1, particles 1.4, sky's maps 0.9, glow 0.6, motion 0.3. About 23 ms go with the pixels at full size.
 The processor takes 8 to 10 ms a frame to record it (4 on planet 4), without the game.
 
+**Fewer pixels at the edges (foveation) do not pay.** `fovea=1..3` shades the scene by a density map that follows the part that is drawn (`fovea-shown=1..3` the upscaler), the usual spot at Low:
+
+| drawn at 0.6 | the scene's fragments shaded | GPU ms | CPU ms |
+|---|---|---|---|
+| without | 100% | 30.8, 30.9 | 8.4 |
+| `fovea=1` | 56% | 34.4 | 15.7 |
+| `fovea=2` | 40% | 32.8 | 15.1 |
+| `fovea=3` | 27% | 32.4 | 14.7 |
+| `fovea-shown=1..3` | | 31.8, 31.8, 31.2 (without: 30.4, 31.3) | 9 |
+
+The GPU has one density for each of its tiles, 288 x 320 pixels here, and the part drawn is 3.5 tiles across. Six tiles along the horizon, straight ahead, take 10 of the tiles' 13.5 ms, and those hardly get faster
+with half the fragments for one of their eyes: their time is triangles. What the edges save (1.6 ms) is less than what the map costs in sorting, storing the depth and recording.
+
+## Dynamic resolution, and looking around
+
+`--drawn auto` draws as large as keeps up, from `--shown` down to `--least` (0.5), by each frame's own time (the engine's `render/dynamic_resolution.h`). With `--cut quest`:
+
+| Scene | drawn at | GPU ms | frames/s |
+|---|---|---|---|
+| the usual spot, Low, `--still --without player` | 0.50 (the least) | 26.7 | 35.9 |
+| the same place seen 150 degrees wide, looking at the ground | 0.65 | 25.5 | 36.0 |
+| the same worn, looking ahead over the plants | 0.50 (the least) | 29.2 to 29.7 | 26.6 to 33.0 |
+| and with `--without player --cut quest,small=16` | 0.50 (the least) | 26.3 to 27.2 | 35.5 to 36.0 |
+
+To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest,small=16`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene
+has only what the game's camera saw, so write one down with a wide camera (`FoVOnFoot` 321 is 150 degrees); beyond that the ground ends. Everything stands still: it is one frame. "Up" is away from the planet's middle, not the world's y.
+
 **Planets differ**: scenes of six more were written down, each where a new game begins; of these only planet 4 has been timed.

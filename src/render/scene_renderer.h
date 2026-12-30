@@ -3,6 +3,7 @@
 // Draws what the engine found visible (scene/items.h) with our own shaders, into a color picture that render/temporal.h of the
 // shared engine blends: linear color, the depth (reversed) in alpha.
 
+#include "render/density.h"
 #include "render/lenses.h"
 #include "render/glow.h"
 #include "render/occlusion.h"
@@ -42,6 +43,8 @@ struct Cuts {
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
+    int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
+    int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
 };
 
@@ -64,6 +67,8 @@ public:
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
     std::uint32_t without = 0;
+    gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
+    float shaded = 1;               // of the last draw(): how much of the scene's fragments its density map has shaded
     gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)
     std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;
 
@@ -109,6 +114,7 @@ private:
     bool squared_ = false;                        // all of them were
     SDL_GPUShader *mesh_whole_frag_ = nullptr, *bake_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* hide_ = nullptr;
+    std::unique_ptr<gt3r::render::DensityMaps> density_;
     SDL_GPUGraphicsPipeline* bake_ = nullptr;
     SDL_GPUTexture* baked_ = nullptr;
     SDL_GPUTexture* baked_of_[2]{};

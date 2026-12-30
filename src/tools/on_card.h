@@ -146,6 +146,8 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "depth-first") c.depth_first = true;
         if (all) c.shadow_size = 1024;
         if (all) c.small = 8, c.detail = 1;
+        if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
+        if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
         if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
         if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
         else if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);

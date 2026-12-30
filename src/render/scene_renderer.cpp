@@ -108,6 +108,7 @@ void set(float (&to)[4], const Vec3& v, float w) { to[0] = v.x, to[1] = v.y, to[
 } // namespace
 
 SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height, int eyes, const Cuts& cuts) : gpu_(gpu), device_(gpu.device()), format_(color), eyes_(eyes), cuts_(cuts) {
+    if (cuts.fovea > 0 && eyes > 1) density_ = std::make_unique<gt3r::render::DensityMaps>(gpu, width, height); // (before any pipeline)
     if (cuts.lean && eyes < 2) throw std::runtime_error("the lean shaders are for two eyes");
     if (cuts.depth_first && !cuts.lean) throw std::runtime_error("depth first is for the lean shaders");
     mesh_vert_ = shader(gpu, mesh_vert_spv, mesh_vert_eyes_spv, eyes, true), many_vert_ = shader(gpu, mesh_vert_many_spv, mesh_vert_many_eyes_spv, eyes, true, 2, 0, 2, 1), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, mesh_vert_skinned_eyes_spv, eyes, true, 1), mesh_frag_ = cuts.lean ? shader(gpu, mesh_frag_eyes_lean_spv, false, 0, 12, 3) : shader(gpu, mesh_frag_spv, mesh_frag_eyes_spv, eyes, false, 0, 12, 3);
@@ -251,6 +252,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     info.target_info.depth_stencil_format = depth == SDL_GPU_TEXTUREFORMAT_INVALID ? kDepth : depth, info.target_info.has_depth_stencil_target = !depthless;
     if (eyes_ > 1 && !shadow && !once)
         info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, eyes_);
+    if (info.props && density_ && !depthless && to == SDL_GPU_TEXTUREFORMAT_INVALID) SDL_SetBooleanProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_FRAGMENT_DENSITY_MAP_BOOLEAN, true); // (the scene's own pass)
     SDL_GPUGraphicsPipeline* const p = SDL_CreateGPUGraphicsPipeline(device_, &info);
     if (info.props) SDL_DestroyProperties(info.props);
     if (!p) throw std::runtime_error(std::string("pipeline: ") + SDL_GetError());
@@ -747,6 +749,10 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     SDL_GPUDepthStencilTargetInfo dt{};
     dt.texture = depth_, dt.clear_depth = 0, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = SDL_GPU_STOREOP_STORE; // (for the particles, and the next frame)
     dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    if (density_) {
+        if (!density_->use(cmd, part, seen, gt3r::render::Fovea::level(cuts_.fovea))) throw std::runtime_error(std::string("the density map: ") + SDL_GetError());
+        shaded = density_->share();
+    }
     SDL_GPURenderPass* const pass = begin(cmd, ct, cuts_.lean ? 2 : 3, &dt);
     work.passes++;
     if (!pass) throw std::runtime_error(std::string("scene pass: ") + SDL_GetError());
