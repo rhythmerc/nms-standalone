@@ -1,7 +1,7 @@
 // OpenVR for the lifted game: the five interfaces it asks for (SDK 2.15.6), answered here. What it draws for the headset is not used: our renderer draws the eyes.
 //   NMS_VR=sim   a headset and controllers made up here; NMS_VR=xr: those of an OpenXR runtime, by way of our renderer (NMS_RENDER=1)
 //   NMS_HANDS=<frame>:<left|right>.<trigger|grip|lower|upper|stick|x|y|up|left|roll|px|py|pz>=<value>,<frames>;...    the made-up controllers' input (up, left, roll: turned by degrees, roll to the left; px, py, pz: moved right, up and back by meters); frames as of NMS_MOUSE
-//   NMS_HEAD=<degrees a frame>   the made-up head turns
+//   NMS_HEAD=<degrees a frame>[@<frame>]   the made-up head turns, from that frame on
 #define _GNU_SOURCE
 #include "windows.h"
 #include "headset.h"
@@ -39,7 +39,9 @@ static void made_up(NmsHeadset* h) {
     static const struct { float x, y, z; } kShoulders = {0.2f, 1.3f, -0.35f}; // (a little below them, ahead)
     float places[2][3] = {{-kShoulders.x, kShoulders.y, kShoulders.z}, {kShoulders.x, kShoulders.y, kShoulders.z}};
     const char* turn = getenv("NMS_HEAD");
-    const float a = turn ? (float)(atof(turn) * frame * M_PI / 180) : 0;
+    const char* const from = turn ? strchr(turn, '@') : NULL;
+    const uint32_t since = from ? (uint32_t)atoi(from + 1) : 0;
+    const float a = turn && frame > since ? (float)(atof(turn) * (frame - since) * M_PI / 180) : 0;
     h->on = 1;
     memcpy(h->head, (float[12]){cosf(a), 0, sinf(a), 0, 0, 1, 0, 1.7f, -sinf(a), 0, cosf(a), 0}, sizeof h->head);
     for (int k = 0; k < 2; k++) {

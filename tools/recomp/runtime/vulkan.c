@@ -157,10 +157,16 @@ static void memory_shown(uint32_t frame) {
     FILE* f = fopen(getenv("NMS_MEMORY"), "w");
     for (uint32_t i = 0; f && i < THINGS; i++) if (things[i].size) fprintf(f, "%s\t%lu\t%s\n", kind_names[things[i].kind], things[i].size, things[i].what);
     memory_said(f);
+    textures_said(f);
     if (f) fclose(f);
     qsort(order, n, sizeof *order, larger);
     for (uint32_t i = 0; i < n && i < 10; i++) fprintf(stderr, "memory:   %6.1f MB %s, %s\n", (double)things[order[i]].size / 1048576, kind_names[things[order[i]].kind], things[order[i]].what);
     pthread_mutex_unlock(&counting);
+}
+uint64_t image_bytes(uint64_t image) {
+    VkMemoryRequirements need = {0};
+    if (image) HOST(vkGetImageMemoryRequirements)(device, (VkImage)image, &need);
+    return need.size;
 }
 static struct { uint64_t of, size; } blocks[8192];
 static void v_allocate(CPU* c) {

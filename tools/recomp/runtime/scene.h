@@ -4,6 +4,8 @@
 #include <vulkan/vulkan_core.h>
 #include "../../../src/render/render.h"
 void scene_render(const NmsRender* r); // from here on the lists go to it, each frame
+uint64_t image_bytes(uint64_t image); // (vulkan.c)
+void textures_said(FILE* f);
 void scene_textures(const CPU* c); // asks the game for the textures of what those lists held since; as a frame is shown
 int scene_wanted(void);
 void scene_buffer(VkBuffer b, const VkBufferCreateInfo* i);

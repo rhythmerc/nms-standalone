@@ -212,7 +212,7 @@ would translate the calls but present the game's own picture, which we replace; 
 - **The game's own view is not drawn in VR**: its large lists are read and then dropped (`unseen()` in `scene.c`). Its pictures for the eyes, shadows and fog share one piece of memory, and passes into them alone are empty (`vulkan.c`): only draws are left out, as the game's pixel queries are begun and ended in the same command buffers, and reading one that never began hangs the card. It still draws the
   display, the ground's cache, reflections of the sky, procedural textures. `NMS_GAME_DRAWS=1`: everything, for comparing. On the PC, on the planet with the multi-tool firing: 29.7 ms a frame against 32.1, the game's card time 3.9 ms against 5.5, processor 84 ms on all threads against 95.
 - **Textures are asked for by us.** The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card (a query for each texture). Without its drawing we ask for those of the materials in our lists, with its own
-  function, each frame. For some seconds after landing a few are still small. Those no longer used are not given back yet: the game drops only ones it counts.
+  function, each frame. For some seconds after landing a few are still small. Those no longer used are not given back (below, Memory).
 - **Effects over the whole eye** (`effects.frag`): the hazard overlay, dark edges, low health, hits, scan line, camouflage, fades to a color. Their values are read from the game's one material for them (`UI.MATERIAL.MBIN`). Those that only cover or darken are
   blended; the others read the finished picture, for which a copy is kept while they last. `NMS_EFFECTS=<name>=<x>,<y>,<z>,<w>;@<frame>` sets a value in the game's material, so its picture and ours show the same: compared that way, not yet in play. Only in VR so far. Their cost was not measured.
 - **By the hand**: the player's body hides the display behind it, as in the game. With the back of the left hand towards the face (`NMS_HANDS`: `left.px=.2 left.py=.25 left.pz=-.05 left.left=-80 left.roll=150`) a small card shows beside it. What it opens was not tried.
@@ -242,6 +242,11 @@ Standing on the planet in VR, all settings Low, MB (`NMS_MEMORY=<file>` lists th
 | Meshes and other buffers | 446 | 446 | |
 
 Without the driver, our renderer and the runtime, that is some 3.4 GB for the game on the PC with what it draws dropped (1.7 GB of pools, 1.3 of textures, 0.45 of meshes and buffers). It is an estimate for the Quest, not a measurement there.
+
+**What the textures are** (planet, turning round once, with the settings of `out/home-vr`; `NMS_MEMORY` names them): 1740 MB, of which our lists held 240. Icons of the interface 345 (5544, all loaded from the start, none in a smaller size); effects 329, of which fourteen sheets of
+4096x4096 for water, goo and the like 224, also in one size only; the space station 195, all but some 20 of it in larger sizes although it is not in sight; planets 316; player, tools and ships 177.
+Giving back what is out of view was tried: at most 170 MB of what our lists held could be freed. The game's request function with the smallest size (its third argument) spoiled other pictures for textures the game paints itself (`.PROC.`, with a loader at `+0x240`), and did nothing for those from files. Not in use.
+More is to be had from the icons and the sheets at half size, made when they are loaded, and from the station's.
 
 **Over time**: within 15 MB for two minutes on the planet, over a short walk. Not tried: long travel, space, stations, another system, large bases.
 
