@@ -44,7 +44,7 @@ VkResult target(uint32_t width, uint32_t height, VkFormat format, VkImageUsageFl
     const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D, f, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, width, height, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     *made = {};
     made->width = width, made->height = height;
-    made->texture = make_texture(info, usage, &made->image);
+    made->texture = make_texture(info, usage, &made->image, &made->memory);
     if (!made->texture || !made->image) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     // (SDL keeps a texture that can be sampled ready for that between its passes.)
     made->to_game = hand_over(made->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -54,9 +54,11 @@ VkResult target(uint32_t width, uint32_t height, VkFormat format, VkImageUsageFl
 
 void drop(NmsTarget* t) {
     VK(vkFreeCommandBuffers);
+    VK(vkFreeMemory);
     SDL_WaitForGPUIdle(gpu()->device());
     for (const VkCommandBuffer b : {t->to_game, t->to_us}) if (b) vkFreeCommandBuffers(device(), pool, 1, &b);
     if (t->texture) SDL_ReleaseGPUTexture(gpu()->device(), static_cast<SDL_GPUTexture*>(t->texture));
+    if (t->memory) vkFreeMemory(device(), t->memory, nullptr);
     *t = {};
 }
 
@@ -88,15 +90,16 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
     static SDL_GPUTexture* ours;
     static Uint32 w, h;
     SDL_GPUDevice* const d = gpu()->device();
-    if (const Uint32 nw = t->width * 6 / 5, nh = t->height * 6 / 5; !ours || nw != w || nh != h) {
+    constexpr Uint32 kEyeW = 1680, kEyeH = 1760; // (as vr.c's made-up headset has them)
+    if (const Uint32 nw = vr() ? kEyeW * 6 / 5 * 2 : t->width * 6 / 5, nh = vr() ? kEyeH * 6 / 5 : t->height * 6 / 5; !ours || nw != w || nh != h) {
         if (ours) SDL_ReleaseGPUTexture(d, ours);
         w = nw, h = nh;
         const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         if (!(ours = SDL_CreateGPUTexture(d, &info))) return;
     }
-    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(d);
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d);
     if (!cmd) return;
-    if (live().draw(cmd, ours, int(t->width), int(t->height), int(w), int(h))) {
+    if (vr() ? live().draw(cmd, ours, int(kEyeW), int(kEyeH), int(w / 2), int(h)) : live().draw(cmd, ours, int(t->width), int(t->height), int(w), int(h))) {
         if (file) write(cmd, ours, w, h, file);
         else live().finish(cmd);
         live().done();
@@ -118,6 +121,6 @@ const NmsRender* nms_render(void) {
     static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context) { return int(nms::live().wants(kind, context)); },
-        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown};
+        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown, nullptr, nullptr};
     return &all;
 }

@@ -33,6 +33,9 @@ static void open_render(void) {
     if (of) render = of(), scene_render(render); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
 }
 
+const NmsRender* vulkan_render(void) { return render; }
+uint32_t vulkan_frame(void) { return frames; }
+
 static void* host(const char* name) {
     if (!library) {
         library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -161,6 +164,7 @@ static uint32_t memory_kind(uint32_t bits, uint32_t flags) {
 }
 static void v_swapchain(CPU* c) {
     const VkSwapchainCreateInfoKHR* i = P(VkSwapchainCreateInfoKHR, 1);
+    fprintf(stderr, "vulkan: a swapchain, %u x %u\n", i->imageExtent.width, i->imageExtent.height);
     Chain* n = calloc(1, sizeof *n);
     n->format = i->imageFormat, n->size = i->imageExtent, n->count = i->minImageCount < IMAGES ? i->minImageCount : IMAGES;
     VkResult r = VK_SUCCESS;
@@ -266,14 +270,16 @@ static void barrier(VkCommandBuffer b, VkImage image, VkImageLayout from, VkImag
 }
 static void picture(VkQueue queue, const Chain* n, VkImage image, uint32_t frame) { // slow, and simple: everything is waited for
     const uint64_t size = 4ull * n->size.width * n->size.height;
-    HOST(vkDeviceWaitIdle)(device);
-    VkBuffer buffer; VkDeviceMemory memory; VkCommandPool pool; VkCommandBuffer b; VkMemoryRequirements need; void* at;
+    VkResult e = HOST(vkDeviceWaitIdle)(device);
+    if (e) { fprintf(stderr, "vulkan: no picture of frame %u: the device answers %d\n", frame, e); return; }
+    VkBuffer buffer; VkDeviceMemory memory; VkCommandPool pool = 0; VkCommandBuffer b = NULL; VkMemoryRequirements need; void* at;
     HOST(vkCreateBuffer)(device, &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = size, .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT}, NULL, &buffer);
     HOST(vkGetBufferMemoryRequirements)(device, buffer, &need);
     if (HOST(vkAllocateMemory)(device, &(VkMemoryAllocateInfo){VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, need.size, memory_kind(need.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)}, NULL, &memory)) return;
     HOST(vkBindBufferMemory)(device, buffer, memory, 0);
-    HOST(vkCreateCommandPool)(device, &(VkCommandPoolCreateInfo){VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}, NULL, &pool); // (family 0: where the game presents, on the cards seen)
-    HOST(vkAllocateCommandBuffers)(device, &(VkCommandBufferAllocateInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1}, &b);
+    e = HOST(vkCreateCommandPool)(device, &(VkCommandPoolCreateInfo){VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO}, NULL, &pool); // (family 0: where the game presents, on the cards seen)
+    if (!e) e = HOST(vkAllocateCommandBuffers)(device, &(VkCommandBufferAllocateInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1}, &b);
+    if (e || !b) { fprintf(stderr, "vulkan: no picture of frame %u: %d\n", frame, e); HOST(vkDestroyBuffer)(device, buffer, NULL), HOST(vkFreeMemory)(device, memory, NULL); return; }
     HOST(vkBeginCommandBuffer)(b, &(VkCommandBufferBeginInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO});
     barrier(b, image, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     HOST(vkCmdCopyImageToBuffer)(b, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &(VkBufferImageCopy){.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, .imageExtent = {n->size.width, n->size.height, 1}});
@@ -328,6 +334,7 @@ static void v_present(CPU* c) {
     if (timing()) times_shown(frame);
     if (!r) passes_shown(frame, device, memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     if (!r && scene_wanted()) scene_shown(frame, device, P(void, 0), memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
+    if (r < 0) { static int said; if (!said++) fprintf(stderr, "vulkan: frame %u: the card answers %d\n", frame, r); }
     pthread_mutex_unlock(&queues);
     if (!r && render) {
         char path[512];
@@ -339,6 +346,22 @@ static void v_present(CPU* c) {
     GIVE((uint32_t)r);
 }
 
+static void v_memory(CPU* c) { // NMS_CARD=<MB>: how much memory the card is said to have
+    VkPhysicalDeviceMemoryProperties* m = P(VkPhysicalDeviceMemoryProperties, 1);
+    HOST(vkGetPhysicalDeviceMemoryProperties)(P(void, 0), m);
+    const char* s = getenv("NMS_CARD");
+    for (uint32_t k = 0; s && k < m->memoryHeapCount; k++) if (m->memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && m->memoryHeaps[k].size > strtoull(s, NULL, 10) << 20) m->memoryHeaps[k].size = strtoull(s, NULL, 10) << 20;
+}
+static void v_memory2(CPU* c) { // (with what is left of it, as VK_EXT_memory_budget says it)
+    VkPhysicalDeviceMemoryProperties2* m = P(VkPhysicalDeviceMemoryProperties2, 1);
+    HOST(vkGetPhysicalDeviceMemoryProperties2)(P(void, 0), m);
+    const char* s = getenv("NMS_CARD");
+    const uint64_t most = s ? strtoull(s, NULL, 10) << 20 : ~0ull;
+    for (uint32_t k = 0; s && k < m->memoryProperties.memoryHeapCount; k++) if (m->memoryProperties.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && m->memoryProperties.memoryHeaps[k].size > most) {
+        m->memoryProperties.memoryHeaps[k].size = most;
+        for (VkBaseOutStructure* n = m->pNext; n; n = n->pNext) if (n->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) ((VkPhysicalDeviceMemoryBudgetPropertiesEXT*)n)->heapBudget[k] = most / 10 * 9;
+    }
+}
 static void v_cards(CPU* c) { // without those that are the processor drawing, if there is another: the game took that one with a real card beside it
     VkPhysicalDevice all[16], good[16];
     uint32_t n = 16, kept = 0;
@@ -352,7 +375,7 @@ static void v_cards(CPU* c) { // without those that are the processor drawing, i
     GIVE((uint32_t)list(P(uint32_t, 1), P(void, 2), good, kept, sizeof *good));
 }
 
-static const Entry own[] = {{"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInstanceProcAddr", v_get}, {"vkGetDeviceProcAddr", v_get}, {"vkEnumerateInstanceExtensionProperties", v_instance_extensions}, {"vkCreateInstance", v_instance}, {"vkCreateDevice", v_device},
+static const Entry own[] = {{"vkGetPhysicalDeviceMemoryProperties", v_memory}, {"vkGetPhysicalDeviceMemoryProperties2", v_memory2}, {"vkGetPhysicalDeviceMemoryProperties2KHR", v_memory2}, {"vkEnumeratePhysicalDevices", v_cards}, {"vkGetInstanceProcAddr", v_get}, {"vkGetDeviceProcAddr", v_get}, {"vkEnumerateInstanceExtensionProperties", v_instance_extensions}, {"vkCreateInstance", v_instance}, {"vkCreateDevice", v_device},
     {"vkCreateWin32SurfaceKHR", v_surface}, {"vkGetPhysicalDeviceSurfaceCapabilitiesKHR", v_capabilities}, {"vkGetPhysicalDeviceWin32PresentationSupportKHR", v_one}, {"vkGetMemoryWin32HandleKHR", v_no},
     {"vkCreateDebugUtilsMessengerEXT", v_messenger}, {"vkCreateSwapchainKHR", v_swapchain}, {"vkGetSwapchainImagesKHR", v_chain_images}, {"vkDestroySwapchainKHR", v_chain_gone}, {"vkAcquireNextImageKHR", v_acquire}, {"vkDestroySurfaceKHR", v_nothing},
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},

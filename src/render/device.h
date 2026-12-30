@@ -18,7 +18,7 @@ VkDevice device();
 uint32_t queue_family();
 PFN_vkVoidFunction device_function(const char* name); // the driver's own
 // An SDL texture and the image it is, which may be used in the ways of `usage`, too.
-SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image);
+SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image, VkDeviceMemory* memory); // `memory`: its own, to be freed after it
 
 // The game's own buffer or image as one of SDL's, for drawing with. Never to be released: SDL would fill the gap by moving others.
 // An image is to be in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL whenever it is used.

@@ -133,7 +133,8 @@ static void r_vfprintf(CPU* c) { // (options, file, format, locale, args)
 
 // ---- Start and end
 static int argument_count = 1;
-static char* arguments[] = {program_path, NULL};
+static char hmd[] = "-HmdEnable", hmd_on[] = "true"; // (the game changes them where they are)
+static char* arguments[] = {program_path, hmd, hmd_on, NULL};
 static char** argument_list = arguments;
 static char* environment[] = {"OS=Windows_NT", "USERNAME=player", NULL};
 static int commit_mode;
@@ -145,7 +146,7 @@ static void r_initterm_e(CPU* c) {
     for (uint64_t at = A(0); at < to; at += 8) if (rd64(at)) { const uint32_t bad = (uint32_t)call_guest(c, rd64(at), 0, 0, 0, 0); if (bad) GIVE(bad); }
     GIVE(0);
 }
-static void r_argc(CPU* c) { GIVE(PTR(&argument_count)); }
+static void r_argc(CPU* c) { argument_count = vr_wanted() ? 3 : 1, arguments[argument_count] = NULL; GIVE(PTR(&argument_count)); }
 static void r_argv(CPU* c) { GIVE(PTR(&argument_list)); }
 static void r_environ(CPU* c) { GIVE(PTR(environment)); }
 static void r_commode(CPU* c) { GIVE(PTR(&commit_mode)); }

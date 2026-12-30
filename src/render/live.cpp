@@ -10,6 +10,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -109,7 +110,13 @@ void Live::learn(Scene& scene) {
     }
 }
 
-bool Live::wants(int kind, const char* context) const { return !failed_ && wanted({context, List::Kind(kind), {}}); }
+bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; }
+
+bool Live::wants(int kind, const char* context) const {
+    const bool w = !failed_ && wanted({context, List::Kind(kind), {}});
+    if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && frame_ == std::uint32_t(std::atoi(at))) std::fprintf(stderr, "render: not drawn: list %d %s\n", kind, context);
+    return w;
+}
 
 void Live::list(int kind, const char* context, Address call, std::span<const NmsEntry> entries) {
     const Timed timed{reading_};
@@ -123,10 +130,26 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
         add_entry(own, List::Kind(kind), e.entry, e.group, {e.vertices, e.places, e.indices, e.many.which ? std::as_bytes(std::span(&e.many, 1)) : std::span<const std::byte>{}}, there, part);
     }
     const View view = view_of(own, call);
+    if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at))) {
+        const auto &p = view.projection, &w = view.view;
+        std::fprintf(stderr, "render: list %d %s, %zu entries, call %#lx: projection %.4f %.4f, %.4f %.4f, %.4f %.4f; view %.3f %.3f %.3f | %.3f %.3f %.3f\n", kind, context, entries.size(), call, double(p[0]), double(p[5]), double(p[8]), double(p[9]), double(p[10]), double(p[14]), double(w[0]), double(w[4]), double(w[8]), double(w[12]), double(w[13]), double(w[14]));
+    }
+    const List about{context, List::Kind(kind), {}};
     const std::lock_guard hold(next_lock_);
+    if (vr() && !about.casts() && !about.around()) {
+        // The engine draws most for both eyes at once, and then its call has no camera. The rest has that of one, for its half of a picture that is both side by side: here made whole.
+        const auto& p = view.projection;
+        if (p[0] != 1 || p[5] != 1 || p[10] != 1) {
+            const int eye = p[8] < 0;
+            View whole = view;
+            whole.projection[0] *= 2, whole.projection[8] = 2 * p[8] + (eye ? 1.0f : -1.0f);
+            eyes_views_[eye] = whole, eyes_known_ |= 1 << eye;
+            if (!eye) return; // (what is drawn for each comes twice)
+        }
+    }
     sunlight_from(own, context, call, sun_);
     of_frame_ = own.get<Address>(call + kOfFrame);
-    join(next_, std::move(part), {context, List::Kind(kind), {}}, view);
+    join(next_, std::move(part), about, view);
 }
 
 void Live::space(const float* values) {
@@ -147,7 +170,38 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
 }
 
-bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
+void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the draws' numbers now, waited for; those that cannot be are said and left out
+    SDL_GPUDevice* const d = gpu()->device();
+    std::vector<Many*> all;
+    for (Many& m : scene.many) all.push_back(&m);
+    for (auto& c : scene.cascades) for (Many& m : c.many) all.push_back(&m);
+    if (all.empty()) return;
+    const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(all.size() * 20), 0};
+    SDL_GPUTransferBuffer* const to = SDL_CreateGPUTransferBuffer(d, &info);
+    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(d);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    for (std::size_t k = 0; k < all.size(); k++) if (SDL_GPUBuffer* const b = buffer(all[k]->arguments)) {
+        const SDL_GPUBufferRegion from{b, all[k]->arguments_at, 20};
+        const SDL_GPUTransferBufferLocation at{to, Uint32(k * 20)};
+        SDL_DownloadFromGPUBuffer(copy, &from, &at);
+    }
+    SDL_EndGPUCopyPass(copy);
+    SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
+    if (!fence || !SDL_WaitForGPUFences(d, true, &fence, 1)) std::fprintf(stderr, "render: frame %u: the card is lost: %s\n", frame_, SDL_GetError());
+    const auto* const v = static_cast<const std::uint32_t*>(SDL_MapGPUTransferBuffer(d, to, false));
+    static std::uint32_t most = 0;
+    for (std::size_t k = 0; v && k < all.size(); k++) {
+        const std::uint32_t* const a = v + k * 5; // triangles' corners, how many, the first corner, the places' start, the first of them
+        const bool odd = a[1] > 1u << 16 || a[0] > 1u << 22;
+        if (odd || a[1] > most) std::fprintf(stderr, "render: frame %u, plants %zu of %zu: %u corners, %u of them, from %u %u %u%s\n", frame_, k, all.size(), a[0], a[1], a[2], a[3], a[4], odd ? " CANNOT BE" : "");
+        if (odd) all[k]->arguments = 0; else most = std::max(most, a[1]);
+    }
+    if (v) SDL_UnmapGPUTransferBuffer(d, to);
+    if (fence) SDL_ReleaseGPUFence(d, fence);
+    SDL_ReleaseGPUTransferBuffer(d, to);
+}
+
+bool Live::draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
     Scene scene;
     Sunlight sun;
     Space space;
@@ -155,6 +209,9 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
     {
         const std::lock_guard hold(next_lock_);
         std::swap(scene, next_), sun = sun_, space = space_, of_frame = of_frame_;
+        if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
+        if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(); // (a menu)
+        eyes_known_ = 0;
     }
     frame_++;
     scene.time = own.get<float>(0x14724a004);
@@ -167,20 +224,29 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
         if (!renderer_ || shown_w != w_ || shown_h != h_) {
             w_ = shown_w, h_ = shown_h;
             const char *const cuts = std::getenv("NMS_CUTS"), *const eyes = std::getenv("NMS_EYES");
-            eyes_ = eyes && std::atoi(eyes) == 2 ? 2 : 1;
+            eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
             temporal_ = std::make_unique<Temporal>(*gpu(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes_, w_, h_);
             renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
             both_ = eyes_ > 1 ? SDL_CreateGPUTexture(gpu()->device(), &info) : nullptr;
         }
+        if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && last_ + 1 != frame_ && !SDL_WaitForGPUIdle(gpu()->device())) std::fprintf(stderr, "render: frame %u: the card is lost before ours: %s\n", frame_, SDL_GetError());
         if (!learned_) learned_ = std::make_unique<Learned>(gpu()->device());
         learned_->begin(cmd), learn(scene);
-        if (eyes_ > 1) scene.eyes = 2, scene.right = scene.view, scene.right.view[12] -= 0.063f; // (6.3 cm to the right)
+        if (eyes_ > 1 && !vr()) scene.eyes = 2, scene.right = scene.view, scene.right.view[12] -= 0.063f; // (6.3 cm to the right)
         temporal_->set_part(width, height, shown_w, shown_h);
         const bool first = last_ + 1 != frame_;
+        if (first) began_ = frame_;
         last_ = frame_;
         if (first) temporal_->restart();
+        if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
+            std::size_t particles = 0, bones = scene.bones.size(), cast = 0, corners = 0, most = 0;
+            for (const Emitter& e : scene.emitters) particles += e.particles.size();
+            for (const Cascade& c : scene.cascades) cast += c.meshes.size() + c.grounds.size() + c.many.size();
+            for (const auto* l : {&scene.meshes, &scene.grounds, &scene.over, &scene.around}) for (const Item& i : *l) corners += i.count, most = std::max<std::size_t>(most, i.count);
+            std::fprintf(stderr, "render: frame %u: %zu meshes, %zu ground, %zu around, %zu over, %zu plants, %zu casting, %zu lamps, %u stars, %zu emitters with %zu, %zu rows; %zu corners, the most %zu\n", frame_, scene.meshes.size(), scene.grounds.size(), scene.around.size(), scene.over.size(), scene.many.size(), cast, scene.lamps.size(), scene.stars.count, scene.emitters.size(), particles, bones, corners, most);
+        }
         const EyeViews views = SceneRenderer::views(scene);
         if (first || frame_ % 8 == 0) { // (it changes slowly)
             find_passes();
@@ -188,6 +254,18 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
             sky.nebulae = space;
             renderer_->light(sky, sun, scene);
         }
+        renderer_->part_done = nullptr;
+        if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
+            const auto part = [this](SDL_GPUCommandBuffer*& c, const char* name) {
+                SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(c);
+                if (!fence || !SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1)) std::fprintf(stderr, "render: frame %u: the card is lost after %s: %s\n", frame_, name, SDL_GetError());
+                if (fence) SDL_ReleaseGPUFence(gpu()->device(), fence);
+                c = SDL_AcquireGPUCommandBuffer(gpu()->device());
+                if (!c) throw std::runtime_error(SDL_GetError());
+            };
+            part(cmd, "what comes before the scene"), renderer_->part_done = part;
+        }
+        if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) check_counts(scene);
         const TemporalOptions how;
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
@@ -197,6 +275,7 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
             blit.source = {both_, 0, 0, 0, 0, Uint32(w_), Uint32(h_)}, blit.destination = {target, 0, 0, 0, 0, Uint32(w_), Uint32(h_)};
             blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_NEAREST;
             SDL_BlitGPUTexture(cmd, &blit);
+            if (vr()) blit.source.layer_or_depth_plane = 1, blit.destination.x = Uint32(w_), blit.load_op = SDL_GPU_LOADOP_LOAD, SDL_BlitGPUTexture(cmd, &blit); // (beside it)
         }
         learned_->read_back(cmd);
     } catch (const std::exception& e) {

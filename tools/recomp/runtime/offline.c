@@ -28,6 +28,8 @@ static const struct { const char *library, *name; Import* does; } all[] = {
     {"libHttpClient.Win32.dll", NULL, o_failed}, {"XINPUT9_1_0.dll", NULL, o_pad}, {"openvr_api.dll", "VR_InitInternal2", o_headset}, {"openvr_api.dll", NULL, o_nothing}, {"libxess.dll", NULL, o_minus}, {"sl.interposer.dll", "CreateDXGIFactory1", o_failed}, {"sl.interposer.dll", NULL, o_error},
     {"ProfanityFilter_x64_v120.dll", NULL, o_nothing}, {"IPHLPAPI.DLL", NULL, o_nothing}, {"WINHTTP.dll", NULL, o_nothing}, {"COMDLG32.dll", NULL, o_nothing}, {"dbghelp.dll", NULL, o_nothing}, {0}};
 Import* find_offline(const char* library, const char* name) {
+    if (!strcmp(library, "vr")) return find_vr(name);
+    if (vr_wanted() && !strcasecmp(library, "openvr_api.dll")) return find_openvr(name);
     for (int i = 0; all[i].library; i++) if (!strcasecmp(all[i].library, library) && (!all[i].name || !strcmp(all[i].name, name))) return all[i].does;
     return NULL;
 }

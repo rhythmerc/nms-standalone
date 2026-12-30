@@ -17,6 +17,8 @@ namespace gt3r::render { class Temporal; }
 
 namespace nms {
 
+bool vr(); // NMS_VR: the game draws for a headset
+
 class Live : Resources {
 public:
     Live();
@@ -30,7 +32,7 @@ public:
 
     // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
     // submitted, and waited for, by finish() or otherwise, and done() called: until then nothing the game has is destroyed.
-    bool draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h);
+    bool draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h);
     void finish(SDL_GPUCommandBuffer* cmd);
     void done();
 
@@ -41,7 +43,9 @@ private:
     Simpler simpler(const Item& mesh, int across) override { return learned_->simpler(mesh, across); }
     Shared shared(const Item& piece) override { return learned_->shared(piece); }
     void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
+    std::uint32_t began_ = 0; // the first frame drawn after one that was not
     void find_passes();
+    void check_counts(Scene& scene);
 
     std::mutex drawing_, things_lock_, next_lock_;
     std::unordered_map<std::uint64_t, Thing> things_;
@@ -49,6 +53,8 @@ private:
     Sunlight sun_;
     Space space_;
     Address of_frame_ = 0;
+    View eyes_views_[2]{}; // with NMS_VR
+    int eyes_known_ = 0;   // bits: which of them this frame's lists had
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
     int looked_ = 0;                        // frames until they may be looked for again
     std::unique_ptr<Learned> learned_;

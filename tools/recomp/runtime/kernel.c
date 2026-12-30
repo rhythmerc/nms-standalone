@@ -331,7 +331,7 @@ static void k_LocalFree(CPU* c) { free(P(void, 0)); GIVE(0); }
 static void k_GlobalLock(CPU* c) { GIVE(A(0)); }
 static void k_GlobalMemoryStatusEx(CPU* c) {
     uint64_t* m = P(uint64_t, 0);
-    const uint64_t all = (uint64_t)sysconf(_SC_PHYS_PAGES) * 4096, free = (uint64_t)sysconf(_SC_AVPHYS_PAGES) * 4096;
+    const uint64_t all = getenv("NMS_RAM") ? strtoull(getenv("NMS_RAM"), NULL, 10) << 20 : (uint64_t)sysconf(_SC_PHYS_PAGES) * 4096, free = getenv("NMS_RAM") ? all / 2 : (uint64_t)sysconf(_SC_AVPHYS_PAGES) * 4096;
     P(uint32_t, 0)[1] = (uint32_t)(100 - free * 100 / all);
     m[1] = all, m[2] = free, m[3] = all * 2, m[4] = all + free, m[5] = 1ull << 47, m[6] = 1ull << 46, m[7] = 0;
     GIVE(1);

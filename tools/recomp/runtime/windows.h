@@ -34,6 +34,9 @@ void frame_note(CPU* c, const char* name);
 void frame_shown(uint32_t frame);
 Import* find_offline(const char* library, const char* name);
 Import* find_slot(const char* name);
+Import* find_vr(const char* name);     // vr.c: a method of an OpenVR interface; a function of its library
+Import* find_openvr(const char* name);
+int vr_wanted(void);
 extern uint32_t steam_has[64], steam_count; // the apps Steam said yes to, from the record
 int import_now(void);               // the import that is being answered, and its name
 const char* import_name(int which);

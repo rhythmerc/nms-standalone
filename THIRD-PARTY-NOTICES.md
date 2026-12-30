@@ -13,3 +13,4 @@ Copied into this repository, on 2026-12-29; changes to them are made here. The l
 Not copied: Microsoft's C++ library source (https://github.com/microsoft/STL, Apache 2.0 with LLVM exception) was the reference for the layouts in
 `tools/recomp/runtime/cpplib.c`.
 - **Vulkan-Headers** (https://github.com/KhronosGroup/Vulkan-Headers, v1.4.312), Apache 2.0 or MIT, Copyright 2015-2023 The Khronos Group Inc.: `third_party/vulkan`, unmodified.
+- **OpenVR SDK** (https://github.com/ValveSoftware/openvr, 2.15.6), BSD 3-clause, Copyright (c) 2015 Valve Corporation: `third_party/openvr/openvr_capi.h`, unmodified; only its types are used.

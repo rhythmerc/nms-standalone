@@ -8,6 +8,8 @@
 
 #include <pthread.h>
 
+#include "../../tools/recomp/runtime/headset.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -16,6 +18,7 @@ extern "C" {
 // from then on it is in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, and `to_us` takes it back from there. Both are to be submitted to the shared queue.
 typedef struct NmsTarget {
     VkImage image;
+    VkDeviceMemory memory;
     VkCommandBuffer to_game, to_us;
     void* texture;
     uint32_t width, height;
@@ -45,6 +48,9 @@ typedef struct NmsRender {
     void (*space)(const float* values); // what the sky behind the air was drawn with: 19 vectors, Space in src/scene/sky.h
     // The game has shown `target` and `to_us` is submitted. `file`: also write our picture there (.ppm), or null.
     void (*shown)(const NmsTarget* target, uint32_t frame, const char* file);
+    // With a headset (NMS_VR=xr). `headset` waits for its next frame and gives the poses to draw it with; false: there is none, or not now. `shake`: 0..1, Hz (0: any), seconds.
+    int (*headset)(NmsHeadset* now);
+    void (*shake)(int hand, float how_much, float hz, float seconds);
 } NmsRender;
 
 __attribute__((visibility("default"))) const NmsRender* nms_render(void);

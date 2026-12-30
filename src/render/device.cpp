@@ -38,6 +38,8 @@ VkResult result = VK_ERROR_INITIALIZATION_FAILED;
 std::unique_ptr<gt3r::render::GpuContext> context;
 thread_local VkImageUsageFlags more_usage;
 thread_local VkImage last_image;
+thread_local VkDeviceMemory last_memory;
+VkImage targets[64];
 thread_local std::uint64_t borrowed; // the game's, that SDL is to take for one it makes
 
 template <class F> F instance_function(const char* name) { return reinterpret_cast<F>(loader(the_instance, name)); }
@@ -145,10 +147,18 @@ void little(VkMemoryRequirements* need) {
     need->size = 256, need->alignment = 256;
     if (need->memoryTypeBits & unused) need->memoryTypeBits &= unused;
 }
+constexpr VkDeviceSize kWhole = 64 << 20; // SDL's LARGE_ALLOCATION_INCREMENT
 void image_needs(VkDevice d, VkImage i, VkMemoryRequirements* need) {
     static const auto real = of_device<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements");
     real(d, i, need);
-    if (borrowed) little(need);
+    if (borrowed || (more_usage && last_memory)) little(need);
+    if (!borrowed && more_usage && last_memory) need->size = kWhole; // (all of an allocation: without gaps it is never moved. The others' has none while none of them is released)
+}
+VkResult allocate(VkDevice d, const VkMemoryAllocateInfo* asked, const VkAllocationCallbacks* a, VkDeviceMemory* made) {
+    static const auto real = of_device<PFN_vkAllocateMemory>("vkAllocateMemory");
+    VkMemoryAllocateInfo info = *asked;
+    if (more_usage && last_memory) info.allocationSize = 256; // (nothing is ever in it)
+    return real(d, &info, a, made);
 }
 void buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements* need) {
     static const auto real = of_device<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements");
@@ -157,7 +167,7 @@ void buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements* need) {
 }
 VkResult bind_image(VkDevice d, VkImage i, VkDeviceMemory m, VkDeviceSize at) {
     static const auto real = of_device<PFN_vkBindImageMemory>("vkBindImageMemory");
-    return borrowed ? VK_SUCCESS : real(d, i, m, at);
+    return borrowed || (more_usage && last_memory) ? VK_SUCCESS : real(d, i, m, at);
 }
 VkResult bind_buffer(VkDevice d, VkBuffer b, VkDeviceMemory m, VkDeviceSize at) {
     static const auto real = of_device<PFN_vkBindBufferMemory>("vkBindBufferMemory");
@@ -178,8 +188,27 @@ VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAlloc
     VkImageCreateInfo info = *asked;
     info.usage |= more_usage;
     const VkResult r = real(to, &info, a, made);
-    if (r == VK_SUCCESS) last_image = *made;
-    return r;
+    if (r != VK_SUCCESS || !more_usage) return r;
+    // The game's own: it keeps the image's number, so SDL may not move it to close gaps, as it does with what is in its memory. It gets memory of its own.
+    VkMemoryRequirements need;
+    of_device<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements")(to, *made, &need);
+    VkPhysicalDeviceMemoryProperties kinds;
+    instance_function<PFN_vkGetPhysicalDeviceMemoryProperties>("vkGetPhysicalDeviceMemoryProperties")(game_card, &kinds);
+    std::uint32_t kind = 0;
+    while (kind < kinds.memoryTypeCount && !(need.memoryTypeBits >> kind & 1 && kinds.memoryTypes[kind].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) kind++;
+    const VkMemoryAllocateInfo own{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, need.size, kind};
+    VkResult held = kind < kinds.memoryTypeCount ? of_device<PFN_vkAllocateMemory>("vkAllocateMemory")(to, &own, nullptr, &last_memory) : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    if (held == VK_SUCCESS) held = of_device<PFN_vkBindImageMemory>("vkBindImageMemory")(to, *made, last_memory, 0);
+    if (held != VK_SUCCESS) return of_device<PFN_vkDestroyImage>("vkDestroyImage")(to, *made, nullptr), held;
+    static int n = 0;
+    std::fprintf(stderr, "render: a screen image for the game: %#lx, %u x %u\n", reinterpret_cast<std::uint64_t>(*made), info.extent.width, info.extent.height), targets[n++ % 64] = *made;
+    return last_image = *made, VK_SUCCESS;
+}
+
+void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks* a) {
+    static const auto real = of_device<PFN_vkDestroyImage>("vkDestroyImage");
+    if (std::find(std::begin(targets), std::end(targets), i) != std::end(targets) && i) std::fprintf(stderr, "render: SDL destroys the game's screen image %#lx\n", reinterpret_cast<std::uint64_t>(i));
+    real(d, i, a);
 }
 
 struct Held {
@@ -213,7 +242,7 @@ PFN_vkVoidFunction own(const char* name) {
 #define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
     OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
     OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkDestroyDevice, destroy_device)
-    OWN(vkCreateImage, create_image) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
+    OWN(vkAllocateMemory, allocate) OWN(vkDestroyImage, destroy_image) OWN(vkCreateImage, create_image) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
     OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
 #undef OWN
@@ -283,10 +312,10 @@ VkDevice device() { return the_device; }
 uint32_t queue_family() { return the_family; }
 PFN_vkVoidFunction device_function(const char* name) { return device_loader(the_device, name); }
 
-SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image) {
-    more_usage = usage, last_image = VK_NULL_HANDLE;
+SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image, VkDeviceMemory* memory) {
+    more_usage = usage, last_image = VK_NULL_HANDLE, last_memory = VK_NULL_HANDLE;
     SDL_GPUTexture* const t = SDL_CreateGPUTexture(context->device(), &info);
-    more_usage = 0, *image = last_image;
+    more_usage = 0, *image = last_image, *memory = last_memory;
     return t;
 }
 

@@ -293,6 +293,7 @@ static void space_of(uint64_t call) { // what the sky behind the air was just dr
 WRAP(14190EF50, MESHES) // cEgMeshNode::RenderAsync
 WRAP(1419E2C60, GROUND)
 WRAP(141988F70, MANY_OF_ONE)
+WRAP(141988F80, MANY_OF_ONE) // (the same for both eyes at once)
 WRAP(14195DAF0, STARS)
 WRAP(14196F4B0, PARTICLES) // the planet's own weather ("HEAVYAIR")
 WRAP(1419C05D0, EMITTERS) // TkParticle::cTkEmitterNode::DrawParticles

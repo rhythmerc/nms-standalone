@@ -103,6 +103,13 @@ void guest_cpuid(CPU* c) {
     c->rax = a, c->rbx = b, c->rcx = x, c->rdx = d;
 }
 
+static int first_from(int i, uint64_t from) { // NMS_TRACE=<library>: its functions alone, once from each place
+    static uint64_t seen[8192];
+    if (strcasecmp(imports[i].library, getenv("NMS_TRACE"))) return 0;
+    const uint64_t key = from << 12 | (uint64_t)i;
+    for (uint64_t k = key * 0x9e3779b97f4a7c15ull >> 51, n = 0; n < 8192; k = (k + 1) & 8191, n++) if (seen[k] == key) return 0; else if (!seen[k]) { seen[k] = key; return 1; }
+    return 0;
+}
 void dispatch(CPU* c, uint64_t to) {
     if (to - BASE < SIZE) {
         const uint32_t at = (uint32_t)(to - BASE);
@@ -115,7 +122,7 @@ void dispatch(CPU* c, uint64_t to) {
     if (to - MISSING < (uint64_t)import_count) {
         const int i = (int)(to - MISSING);
         if (imports[i].does) {
-            if (trace) fprintf(stderr, "[%u] %s(%#lx, %#lx, %#lx, %#lx) from %#lx\n", thread_number, imports[i].name, c->rcx, c->rdx, c->r8, c->r9, *(uint64_t*)c->rsp);
+            if (trace && (trace == 1 || first_from(i, *(uint64_t*)c->rsp))) fprintf(stderr, "[%u] %s(%#lx, %#lx, %#lx, %#lx) from %#lx\n", thread_number, imports[i].name, c->rcx, c->rdx, c->r8, c->r9, *(uint64_t*)c->rsp);
             last[last_at++ & 15] = i;
             const uint64_t was = c->rsp;
             imports[i].does(c);
@@ -180,8 +187,9 @@ int main(int argc, char** argv) {
     const int start = argc == 4 && !strcmp(argv[2], "--start");
     if (start && !owned(argv[3])) return fprintf(stderr, "no record of a whole copy of the game: run tools/setup/owned.py\n"), 3;
     if (argc < 2 || !load(argv[1])) return fprintf(stderr, "nms_pc <Binaries/NMS.exe, build 27085133> [address ...]\n"), 2;
-    trace = getenv("NMS_TRACE") != NULL, loose = getenv("NMS_LOOSE") != NULL;
+    trace = !getenv("NMS_TRACE") ? 0 : strcmp(getenv("NMS_TRACE"), "1") ? 2 : 1, loose = getenv("NMS_LOOSE") != NULL;
     setvbuf(stdout, NULL, _IOLBF, 0);
+    if (vr_wanted()) strcat(command_line, " -HmdEnable true");
     windows_begin(argv[1], *AT(uint32_t, 0x3c));
     struct sigaction a = {0};
     a.sa_sigaction = fault, a.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
