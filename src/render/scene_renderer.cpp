@@ -389,6 +389,14 @@ void SceneRenderer::bind_perlin(SDL_GPURenderPass* pass, Resources& resources) {
     SDL_BindGPUVertexSamplers(pass, 0, &b, 1);
 }
 
+// No more of a mesh than can be seen where it is `width` pixels wide, by the cuts.
+Resources::Simpler SceneRenderer::simpler(const Item& i, const Many* many, float width, Resources& resources) const {
+    if (cuts_.detail <= 0 || width <= 0 || (many && !many->seen)) return {};
+    int across = 4;
+    while (float(across) * cuts_.detail < width) if ((across *= 2) > 128) return {};
+    return resources.simpler(i, across);
+}
+
 void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources) {
     shadowed_ = scene.cascades.size() == 3;
     if (!shadowed_) return;
@@ -407,8 +415,11 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
         frame.view_proj[0] = frame.view_proj[1] = squares_[std::size_t(k)] = square(c.view);
         SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
         SDL_GPUGraphicsPipeline* bound = nullptr;
+        const float texels = std::abs(c.view.projection[0]) * float(cuts_.shadow_size); // a ball's width in the square, over its radius
         const auto mesh = [&](const Item& i, const Many* many) {
-            SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = resources.buffer(i.mesh.indices);
+            const Resources::Simpler s = simpler(i, many, (many ? many->widest : i.radius) * texels, resources);
+            if (s.known && !s.count) return;
+            SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = s.known ? s.indices : resources.buffer(i.mesh.indices);
             SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, many ? resources.buffer(many->numbers) : nullptr};
             SDL_GPUBuffer* const arguments = many ? resources.buffer(many->arguments) : nullptr;
             if (!vertices || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) return;
@@ -421,10 +432,13 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
             ObjectBlock block{i.world, {}, {i.bones, 0, 0, 0}, {}};
             if (many) std::copy_n(many->moved.begin(), 3, block.moved), block.first[0] = many->numbers_at / 4;
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
-            if (many) SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2), SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++;
+            if (many) SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
+            if (many && s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, 0, 0, many->first), work.draws++, work.triangles += s.count / 3 * int(many->seen);
+            else if (many) SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += i.count / 3 * int(many->seen);
             else {
                 if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);
-                SDL_DrawGPUIndexedPrimitives(pass, i.count, 1, 0, 0, 0), work.draws++, work.triangles += i.count / 3;
+                const std::uint32_t count = s.known ? s.count : i.count;
+                SDL_DrawGPUIndexedPrimitives(pass, count, 1, 0, 0, 0), work.draws++, work.triangles += int(count / 3);
             }
         };
         for (const Item& i : c.meshes) mesh(i, nullptr);
@@ -744,8 +758,16 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUFragmentSamplers(pass, 0, t, count);
     };
     SDL_GPUGraphicsPipeline* bound = nullptr;
+    const float pixels = float(part.h) * scene.view.projection[5]; // a ball's width in these, over its radius over its distance
+    const auto width = [&](const Item& i) { // 0: not known; without an end where the eye is within it
+        const float far = gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) - i.radius;
+        return i.radius <= 0 ? 0 : far <= 0 ? INFINITY : i.radius * pixels / far;
+    };
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both) {
-        SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = resources.buffer(i.mesh.indices);
+        const Resources::Simpler s = simpler(i, many, many ? many->nearest * pixels : width(i), resources);
+        if (s.known && !s.count) return;
+        work.simpler += s.known && when != Depth::First;
+        SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = s.known ? s.indices : resources.buffer(i.mesh.indices);
         SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, many ? resources.buffer(many->numbers) : nullptr};
         SDL_GPUBuffer* const arguments = many ? resources.buffer(many->arguments) : nullptr;
         if (!vertices || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) { left_out += when != Depth::First; return; }
@@ -775,20 +797,20 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], 0}, {many->numbers_at / 4, 0, 0, 0}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
-            SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++;
+            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, 0, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
+            else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += int(i.count / 3 * many->seen);
         } else {
             const ObjectBlock block{i.world, {}, {i.bones, 0, 0, 0}, {}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &bones_, 1);
-            SDL_DrawGPUIndexedPrimitives(pass, i.count, 1, 0, 0, 0), work.draws++, work.triangles += i.count / 3;
+            const std::uint32_t count = s.known ? s.count : i.count;
+            SDL_DrawGPUIndexedPrimitives(pass, count, 1, 0, 0, 0), work.draws++, work.triangles += int(count / 3);
         }
         drawn += when != Depth::First;
     };
     std::vector<const Item*> seen; // of the objects, those large enough
-    const float pixels = float(part.h) * scene.view.projection[5]; // twice a ball's radius over its distance, of these
     for (const Item& i : scene.meshes) {
-        const float far = gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye);
-        if (cuts_.small > 0 && i.radius > 0 && far > i.radius && i.radius * pixels < cuts_.small * (far - i.radius)) work.small++;
+        if (const float w = width(i); cuts_.small > 0 && w > 0 && w < cuts_.small) work.small++;
         else seen.push_back(&i);
     }
     for (const Depth when : {Depth::First, Depth::After}) {

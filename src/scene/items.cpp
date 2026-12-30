@@ -31,7 +31,8 @@ bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
 
 bool wanted(const List& l) {
     if (l.casts() || l.around()) return true;
-    if (l.kind == List::Particles || l.kind == List::Emitters) return l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM"); // (the engine draws them twice: how much they cover, then their colors)
+    if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
+        || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
@@ -67,6 +68,11 @@ void add_bones(const Memory& memory, Address entry, Scene& scene, Item& item) {
     scene.bones.resize(at + 2 * count);
     if (memory.read(rows, &scene.bones[at], 32 * count)) item.bones = std::uint32_t(at), item.bone_rows = count;
     else scene.bones.resize(at);
+}
+
+static bool same_draw(const Many& a, const Many& b) {
+    return a.arguments_at == b.arguments_at && a.numbers_at == b.numbers_at && a.arguments == b.arguments && a.numbers == b.numbers && a.which == b.which && a.item.mesh.places == b.item.mesh.places
+        && a.item.mesh.indices == b.item.mesh.indices && a.item.mesh.vertices == b.item.mesh.vertices && a.item.count == b.item.count && a.item.material == b.item.material && a.item.world == b.item.world && a.moved == b.moved;
 }
 
 Many many_item(const Memory& memory, Address entry, const Mesh& mesh, std::span<const std::byte> record) {
@@ -211,6 +217,8 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
             if (b.many.empty()) return;
             const Many m2 = many_item(memory, entry, m, b.many);
             if (!m2.item.count) return;
+            // The engine's list has an entry for each patch of ground they stand on, all with the same draw; it is made once.
+            if (std::any_of(s.many.begin(), s.many.end(), [&](const Many& o) { return same_draw(o, m2); })) return;
             if (!s.materials.contains(m2.item.material)) s.materials[m2.item.material] = material_of(memory, m2.item.material);
             s.many.push_back(m2);
             return;

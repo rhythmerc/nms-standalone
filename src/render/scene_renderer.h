@@ -26,6 +26,9 @@ public:
     virtual ~Resources() = default;
     virtual SDL_GPUBuffer* buffer(std::uint64_t which) = 0;
     virtual Texture texture(std::uint64_t which) = 0;
+    // A mesh's triangles where its details closer together than its width over `across` are one; indices as wide as its own. Not `known`: only the whole mesh is there.
+    struct Simpler { SDL_GPUBuffer* indices = nullptr; std::uint32_t count = 0; bool known = false; };
+    virtual Simpler simpler(const Item&, int /*across*/) { return {}; }
 };
 
 // What a headset's own GPU leaves out or does with less (docs/QUEST.md). The first two for any number of eyes, the others for two.
@@ -36,6 +39,7 @@ struct Cuts {
     bool lean = false;          // simpler shaders (LEAN in shaders/), and nothing of what is near
     bool depth_first = false;   // with lean: the depth of plants and objects before their light, so that nothing hidden is lit
     float small = 0;            // objects that are fewer pixels across are left out
+    float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool operator==(const Cuts&) const = default;
 };
 
@@ -53,7 +57,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, simpler = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024 };
@@ -67,6 +71,7 @@ private:
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
+    Resources::Simpler simpler(const Item& i, const Many* many, float width, Resources& resources) const;
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
     // The ground on all sides now and then, for what lights and is mirrored: drawn apart from the frame, and fetched when it is done. `light`: the frame's, for the shader.

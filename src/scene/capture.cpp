@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <tuple>
 #include <fstream>
 #include <stdexcept>
 
@@ -80,25 +81,67 @@ bool Capture::read(Address at, void* to, std::size_t size) const {
 std::span<const std::byte> Capture::buffer(std::uint64_t which) const { const auto i = buffers_.find(which); return i == buffers_.end() ? std::span<const std::byte>{} : i->second; }
 Picture Capture::picture(std::uint64_t which) const { const auto i = pictures_.find(which); return i == pictures_.end() ? Picture{} : i->second; }
 
-// How far a mesh goes from its own middle: its corners are half floats, 16 bytes apart.
-float Capture::radius(const Item& i) const {
+// A mesh's corners and triangles: half floats, 16 bytes apart; empty if its triangles name corners that are not there.
+Capture::Shape Capture::shape(const Item& i) const {
     const auto indices = buffer(i.mesh.indices), places = buffer(i.mesh.places);
-    const std::size_t each = i.wide ? 4 : 2;
-    float most = 0;
-    for (std::size_t k = 0; k < i.count && (k + 1) * each <= indices.size(); k++) {
-        std::uint32_t at = 0;
-        std::memcpy(&at, &indices[k * each], each);
-        if ((at + std::size_t(1)) * 16 > places.size()) return 0;
-        std::uint16_t h[3];
-        std::memcpy(h, &places[at * std::size_t(16)], sizeof h);
-        float d = 0;
-        for (const std::uint16_t x : h) { const int e = x >> 10 & 31, m = x & 1023; const float v = e ? std::ldexp(float(m | 1024), e - 25) : std::ldexp(float(m), -24); d += v * v; }
-        most = std::max(most, d);
+    const std::size_t each = i.wide ? 4 : 2, points = places.size() / 16;
+    Shape s;
+    if (indices.size() < i.count * each) return s;
+    s.triangles.resize(i.count);
+    for (std::size_t k = 0; k < i.count; k++) {
+        std::memcpy(&s.triangles[k], &indices[k * each], each);
+        if (s.triangles[k] >= points) return {};
     }
-    const auto& w = i.world;
-    float scale = 0;
-    for (std::size_t c = 0; c < 3; c++) scale = std::max(scale, std::hypot(w[4 * c], w[4 * c + 1], w[4 * c + 2]));
-    return std::sqrt(most) * scale;
+    s.points.resize(points);
+    const auto value = [](std::uint16_t x) { const int e = x >> 10 & 31, m = x & 1023; const float v = e ? std::ldexp(float(m | 1024), e - 25) : std::ldexp(float(m), -24); return x & 0x8000 ? -v : v; };
+    for (std::size_t k = 0; k < points; k++) {
+        std::uint16_t h[3];
+        std::memcpy(h, &places[k * 16], sizeof h);
+        s.points[k] = {value(h[0]), value(h[1]), value(h[2])};
+    }
+    for (const std::uint32_t k : s.triangles) s.radius = std::max(s.radius, gt3r::render::length(s.points[k]));
+    return s;
+}
+
+// How large things are, for the renderer to draw no more of them than can be seen.
+void Capture::measure(Scene& s) const {
+    std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t>, float> radii;
+    const auto widest = [](const auto& m) { float w = 0; for (std::size_t c = 0; c < 3; c++) w = std::max(w, std::hypot(m[4 * c], m[4 * c + 1], m[4 * c + 2])); return w; };
+    const auto radius = [&](const Item& i) {
+        const auto [r, is_new] = radii.try_emplace({i.mesh.places, i.mesh.indices, i.count});
+        if (is_new) r->second = shape(i).radius;
+        return r->second * widest(i.world) * (i.bone_rows ? 1.5f : 1.f); // (moved by its bones it may reach farther)
+    };
+    const auto& w = s.view.view;
+    float eye[3];
+    for (std::size_t k = 0; k < 3; k++) eye[k] = -(w[k * 4] * w[12] + w[k * 4 + 1] * w[13] + w[k * 4 + 2] * w[14]);
+    const auto many = [&](Many& m) {
+        const auto arguments = buffer(m.arguments), numbers = buffer(m.numbers), which = buffer(m.which);
+        std::uint32_t a[5]; // indices, how many, first index, first vertex, first of them
+        if (m.arguments_at + sizeof a > arguments.size()) return;
+        std::memcpy(a, &arguments[m.arguments_at], sizeof a);
+        if (a[2] || a[3] || !a[1] || a[0] != m.item.count) return;
+        const float r = radius(m.item);
+        float wide = 0, near = 0;
+        for (std::uint32_t k = 0; k < a[1]; k++) {
+            const std::size_t at = m.numbers_at + (a[4] + std::size_t(k)) * 4;
+            std::uint32_t n;
+            if (at + 4 > numbers.size()) return;
+            std::memcpy(&n, &numbers[at], 4);
+            std::array<float, 20> one; // its three axes, 16 bytes of its own, its place
+            if (((n >> 12) + std::size_t(1)) * 176 > which.size()) return;
+            std::memcpy(one.data(), &which[(n >> 12) * std::size_t(176)], sizeof one);
+            const float mine = r * widest(one), away = std::hypot(one[16] + m.moved[0] - eye[0], one[17] + m.moved[1] - eye[1], one[18] + m.moved[2] - eye[2]);
+            wide = std::max(wide, mine), near = std::max(near, mine / std::max(away - mine, 0.05f));
+        }
+        m.seen = a[1], m.first = a[4], m.widest = wide, m.nearest = near;
+    };
+    for (Item& i : s.meshes) i.radius = radius(i);
+    for (Many& m : s.many) many(m);
+    for (Cascade& c : s.cascades) {
+        for (Item& i : c.meshes) i.radius = radius(i);
+        for (Many& m : c.many) many(m);
+    }
 }
 
 Scene Capture::scene() const {
@@ -115,7 +158,7 @@ Scene Capture::scene() const {
     }
     s.lamps = lamps_of(*this, of_frame_);
     s.time = clock_;
-    for (Item& i : s.meshes) if (!i.bone_rows) i.radius = radius(i);
+    measure(s);
     return s;
 }
 

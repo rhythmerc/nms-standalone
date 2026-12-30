@@ -74,6 +74,8 @@ struct Many {
     std::uint64_t which = 0, numbers = 0, arguments = 0; // buffers: where each is (176 bytes), the numbers of those seen, the draws' arguments
     std::uint32_t numbers_at = 0, arguments_at = 0;       // bytes
     std::array<float, 3> moved{};                         // added to their places
+    std::uint32_t seen = 0, first = 0;                    // how many the draws' arguments say, and from which number on; 0: not known here
+    float widest = 0, nearest = 0;                        // the largest one's radius, meters; the largest radius over distance. 0: not known
 };
 
 struct Ground { // what all of a planet's ground shares
