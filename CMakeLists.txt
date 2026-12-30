@@ -1,5 +1,5 @@
 # Our renderer, as a library the runtime loads (tools/recomp/runtime/vulkan.c, NMS_RENDER): cmake -S . -B out/render -G Ninja -DGT3R_XR=ON
-cmake_minimum_required(VERSION 3.24)
+cmake_minimum_required(VERSION 3.22)
 project(nms-standalone LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(GT3R_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory(engine/revisited-engine)
 
+set(DRAWS src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/capture.cpp src/render/glow.cpp src/render/scene_renderer.cpp)
+if(NOT ANDROID)
 add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/live.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp)
 target_include_directories(nms_render PRIVATE src)
 target_include_directories(nms_render SYSTEM PRIVATE third_party/vulkan)
@@ -16,7 +18,20 @@ set_target_properties(nms_render PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBIL
 target_link_options(nms_render PRIVATE -Wl,--exclude-libs,ALL -Wl,-Bsymbolic -Wl,--no-undefined)
 
 # Draws a frame written down by the runtime, without the game (src/tools/scene_view.cpp).
-add_executable(scene_view src/tools/scene_view.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/capture.cpp src/render/glow.cpp src/render/scene_renderer.cpp)
+add_executable(scene_view src/tools/scene_view.cpp ${DRAWS})
 target_include_directories(scene_view PRIVATE src)
 target_link_libraries(scene_view PRIVATE revisited::engine)
 target_compile_options(scene_view PRIVATE -Wall -Wextra)
+endif()
+
+# The same in a headset, timed (src/tools/headset_view.cpp): the Quest app's libmain.so (android/), or a program for one on a PC.
+if(ANDROID)
+  add_library(main SHARED src/tools/headset_view.cpp ${DRAWS})
+  set(HEADSET_VIEW main)
+else()
+  add_executable(headset_view src/tools/headset_view.cpp ${DRAWS})
+  set(HEADSET_VIEW headset_view)
+endif()
+target_include_directories(${HEADSET_VIEW} PRIVATE src)
+target_link_libraries(${HEADSET_VIEW} PRIVATE revisited::engine)
+target_compile_options(${HEADSET_VIEW} PRIVATE -Wall -Wextra)

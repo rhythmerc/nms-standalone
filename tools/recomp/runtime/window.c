@@ -1,10 +1,16 @@
 // USER32 and GDI32, as far as the game's window code (GLFW) needs them: one window that nobody sees, on one screen. Input comes from a script:
+//   NMS_SCREEN=<width>x<height>    the screen's size, and so the window's (1280x720)
 //   NMS_MOUSE=<frame>:<x>,<y>,<frames the left button is held>;...    frames count from the first one shown
 #define _GNU_SOURCE
 #include "windows.h"
 #include <unistd.h>
 
-enum { WIDTH = 1280, HEIGHT = 720, MESSAGES = 256, CLASSES = 16, WINDOWS = 8, PROPERTIES = 32 };
+enum { MESSAGES = 256, CLASSES = 16, WINDOWS = 8, PROPERTIES = 32 };
+int screen_size(int down) {
+    static int size[2];
+    if (!size[0]) { int w = 1280, h = 720; const char* s = getenv("NMS_SCREEN"); if (s && sscanf(s, "%dx%d", &w, &h) != 2) w = 1280, h = 720; size[1] = h, size[0] = w; }
+    return size[down];
+}
 #define SCREEN 0x5c4ull
 typedef struct { uint32_t which, _0; uint64_t w, l; uint64_t window; } Message;
 static struct { char name[64]; uint64_t proc; } classes[CLASSES];
@@ -105,8 +111,8 @@ static void w_rect(CPU* c) { rect(A(1)); GIVE(1); }
 static void w_SetRect(CPU* c) { wr32(A(0), U(1)), wr32(A(0) + 4, U(2)), wr32(A(0) + 8, U(3)), wr32(A(0) + 12, U(4)); GIVE(1); }
 static void w_PtInRect(CPU* c) { const int32_t *r = P(int32_t, 0), x = (int32_t)A(1), y = (int32_t)(A(1) >> 32); GIVE(x >= r[0] && x < r[2] && y >= r[1] && y < r[3]); }
 static void w_first(CPU* c) { for (int i = 0; i < WINDOWS; i++) if (windows[i].used && windows[i].shown) GIVE(HANDLE(i)); GIVE(0); }
-static uint32_t mouse_x = WIDTH / 2, mouse_y = HEIGHT / 2, held_until;
-static uint32_t aimed_x = WIDTH / 2, aimed_y = HEIGHT / 2; // where the game's own cursor is: it goes by how far from the window's middle each move is, and adds that up
+static uint32_t mouse_x, mouse_y, held_until;
+static uint32_t aimed_x, aimed_y; // where the game's own cursor is: it goes by how far from the window's middle each move is, and adds that up
 void window_frame(uint32_t frame) { // (when a frame is shown)
     uint64_t h = 0;
     for (int i = 0; i < WINDOWS && !h; i++) if (windows[i].used && windows[i].shown) h = HANDLE(i);
@@ -119,6 +125,7 @@ void window_frame(uint32_t frame) { // (when a frame is shown)
         if (at == frame && hold) held_until = frame + hold, post(h, 0x201, 1, x | y << 16), fprintf(stderr, "input: frame %u, the button at %u,%u for %u\n", frame, x, y, hold); // WM_LBUTTONDOWN
     }
 }
+__attribute__((constructor)) static void in_the_middle(void) { mouse_x = aimed_x = WIDTH / 2, mouse_y = aimed_y = HEIGHT / 2; }
 static void w_GetCursorPos(CPU* c) { wr32(A(0), mouse_x), wr32(A(0) + 4, mouse_y); GIVE(1); }
 static void w_GetAsyncKeyState(CPU* c) { GIVE(U(0) == 1 && held_until ? 0x8000 : 0); }
 static void w_GetSystemMetrics(CPU* c) { const int k = I(0); GIVE(k == 0 || k == 16 || k == 78 ? WIDTH : k == 1 || k == 17 || k == 79 ? HEIGHT : k == 80 ? 1 : k == 13 || k == 14 || k == 11 || k == 12 ? 32 : 0); }

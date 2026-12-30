@@ -30,7 +30,7 @@ public:
 
 class SceneRenderer {
 public:
-    SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height); // throws std::runtime_error
+    SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height, int eyes = 1); // eyes 2: Scene::eyes is, too, and both are drawn in one pass into two layers of every picture; throws std::runtime_error
     ~SceneRenderer();
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
@@ -38,12 +38,16 @@ public:
     static gt3r::render::EyeViews views(const Scene& scene); // without jitter
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
     // `part`: of `color`. `views`: what is drawn from, with jitter.
-    void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias);
+    void draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias);
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
     struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
+    // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
+    enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024 };
+    std::uint32_t without = 0;
+    std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;
 
 private:
     static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
@@ -63,7 +67,7 @@ private:
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid); // shadow: 1 with holes, 2 without
-    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false);
+    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false); // once: a picture that is not an eye's, drawn once for both
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
@@ -79,6 +83,9 @@ private:
     SDL_GPUTransferBuffer* around_back_ = nullptr;
     SDL_GPUFence* around_fence_ = nullptr; // while one is being drawn
     Around around_is_, around_next_;
+    int eyes_ = 1;
+    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth) const; // of all eyes
+    void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }
     std::uint32_t frame_ = 0, around_frame_ = 0;
     std::array<float, 3> around_eye_{}, around_sun_{}, eye_{}, ground_is_{};
     Sky sky_is_;
@@ -108,11 +115,11 @@ private:
     float bias_ = 0;
     std::unique_ptr<Glow> glow_;
     std::unique_ptr<gt3r::render::Occlusion> near_; // of the last frame
-    gt3r::render::Mat4 last_projection_, last_looks_; // and how that was seen
+    gt3r::render::Mat4 last_projection_[2], last_looks_[2]; // and how that was seen
     SDL_Rect last_part_{};
     int width_, height_;
     std::uint32_t near_frame_ = 0;
-    gt3r::render::Mat4 last_view_{};
+    gt3r::render::Mat4 last_view_[2]{};
 };
 
 } // namespace nms

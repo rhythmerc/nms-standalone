@@ -1,0 +1,105 @@
+#pragma once
+
+// A capture's buffers and pictures, made on the card as they are asked for; and a headset's two eyes in place of the game's one camera.
+
+#include "render/formats.h"
+#include "render/math3d.h"
+#include "render/scene_renderer.h"
+#include "scene/capture.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <stdexcept>
+
+namespace nms {
+
+class Loaded : public Resources {
+public:
+    Loaded(SDL_GPUDevice* device, const Capture& capture) : device_(device), capture_(capture) {}
+    // What was asked for so far, for tools/quest/pack.py: a capture has much that is not drawn.
+    void list(const char* file) const {
+        std::FILE* const out = std::fopen(file, "w");
+        if (!out) return;
+        for (const auto& [w, b] : buffers_) std::fprintf(out, "buffer %llu\n", static_cast<unsigned long long>(w));
+        for (const auto& [w, t] : textures_) std::fprintf(out, "image %llu\n", static_cast<unsigned long long>(w));
+        std::fclose(out);
+    }
+    ~Loaded() override {
+        for (const auto& [w, b] : buffers_) if (b) SDL_ReleaseGPUBuffer(device_, b);
+        for (const auto& [w, t] : textures_) if (t.texture) SDL_ReleaseGPUTexture(device_, t.texture);
+    }
+    SDL_GPUBuffer* buffer(std::uint64_t which) override {
+        const auto [i, is_new] = buffers_.try_emplace(which);
+        const auto bytes = capture_.buffer(which);
+        if (!is_new || bytes.empty()) return i->second;
+        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(bytes.size()), 0};
+        i->second = SDL_CreateGPUBuffer(device_, &info);
+        upload(bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
+            const SDL_GPUTransferBufferLocation from{up, 0};
+            const SDL_GPUBufferRegion to{i->second, 0, Uint32(bytes.size())};
+            SDL_UploadToGPUBuffer(copy, &from, &to, false);
+        });
+        return i->second;
+    }
+    Texture texture(std::uint64_t which) override {
+        const auto [i, is_new] = textures_.try_emplace(which);
+        if (!is_new || !which) return i->second;
+        const Picture p = capture_.picture(which);
+        const Format f = format_of(p.format);
+        if (p.bytes.empty() || !f.bytes) {
+            std::printf("  picture %llx is missing (format %u, %ux%u, %u layers)\n", static_cast<unsigned long long>(which), p.format, p.width, p.height, p.layers);
+            return i->second;
+        }
+        const SDL_GPUTextureCreateInfo info{p.depth > 1 ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, p.width, p.height, p.depth > 1 ? p.depth : p.layers, p.levels, SDL_GPU_SAMPLECOUNT_1, 0};
+        i->second = {SDL_CreateGPUTexture(device_, &info)};
+        upload(p.bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
+            std::size_t at = 0;
+            for (Uint32 level = 0; level < p.levels; level++) {
+                const Uint32 w = std::max(p.width >> level, 1u), h = std::max(p.height >> level, 1u), deep = std::max(p.depth >> level, 1u);
+                const std::size_t size = std::size_t((w + f.block - 1) / f.block) * ((h + f.block - 1) / f.block) * f.bytes * deep;
+                at = (at + 15) & ~std::size_t(15);
+                for (Uint32 layer = 0; layer < p.layers; layer++, at += size) {
+                    if (at + size > p.bytes.size()) return;
+                    const SDL_GPUTextureTransferInfo from{up, Uint32(at), 0, 0};
+                    const SDL_GPUTextureRegion to{i->second.texture, level, layer, 0, 0, 0, w, h, deep};
+                    SDL_UploadToGPUTexture(copy, &from, &to, false);
+                }
+            }
+        });
+        return i->second;
+    }
+
+private:
+    template <class F> void upload(std::span<const std::byte> bytes, const F& work) {
+        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(bytes.size()), 0};
+        SDL_GPUTransferBuffer* const up = SDL_CreateGPUTransferBuffer(device_, &info);
+        std::memcpy(SDL_MapGPUTransferBuffer(device_, up, false), bytes.data(), bytes.size());
+        SDL_UnmapGPUTransferBuffer(device_, up);
+        SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device_);
+        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+        work(copy, up);
+        SDL_EndGPUCopyPass(copy);
+        SDL_SubmitGPUCommandBuffer(cmd);
+        SDL_ReleaseGPUTransferBuffer(device_, up);
+    }
+    SDL_GPUDevice* device_;
+    const Capture& capture_;
+    std::unordered_map<std::uint64_t, SDL_GPUBuffer*> buffers_;
+    std::unordered_map<std::uint64_t, Texture> textures_;
+};
+
+// An eye: where it is and how it is turned, from the camera's place and turn (y up, looking along -z); how far it sees, as tangents (left and down below 0).
+struct EyeLook { gt3r::render::Mat4 pose; float left = -1.376f, right = 0.839f, down = -1.428f, up = 0.966f; }; // (about a Quest 3's left one)
+
+inline View seen_by(const View& camera, const EyeLook& e) {
+    View v;
+    v.view = (gt3r::render::inverse(e.pose) * gt3r::render::Mat4::from(camera.view)).m;
+    // As the game's: the depth reversed, without an end, and as near.
+    v.projection = {2 / (e.right - e.left), 0, 0, 0, 0, 2 / (e.up - e.down), 0, 0, (e.right + e.left) / (e.right - e.left), (e.up + e.down) / (e.up - e.down), camera.projection[10], -1, 0, 0, camera.projection[14], 0};
+    return v;
+}
+
+} // namespace nms

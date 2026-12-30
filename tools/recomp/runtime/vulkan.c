@@ -15,7 +15,7 @@ int passes_wanted(void); // passes.c
 void passes_note(CPU* c, const char* name);
 void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
 
-enum { WIDTH = 1280, HEIGHT = 720, IMAGES = 8 };
+enum { IMAGES = 8 };
 typedef uint64_t Any(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static void* library;
 static PFN_vkGetInstanceProcAddr get;

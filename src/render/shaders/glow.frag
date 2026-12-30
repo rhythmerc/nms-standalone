@@ -1,11 +1,20 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 // The glow round what is bright (render/glow.h): smaller and smaller pictures of it, then added up from the smallest.
+#ifdef EYES
+#define OF_EYES sampler2DArray
+#define SEEN_AT(uv) vec3(uv, float(gl_ViewIndex))
+#else
+#define OF_EYES sampler2D
+#define SEEN_AT(uv) (uv)
+#endif
 layout(location = 0) in vec2 v_at;
-layout(set = 2, binding = 0) uniform sampler2D from;
-layout(set = 2, binding = 1) uniform sampler2D other; // the last step: how strong
+layout(set = 2, binding = 0) uniform OF_EYES from;
+layout(set = 2, binding = 1) uniform OF_EYES other; // the last step: how strong
 layout(set = 3, binding = 0) uniform Step { vec4 part, within; vec4 how; }; // of `from`: the part used, where it begins and its size; its first and last whole texels. how.x: which step; how.y: times; how.zw: one texel
 layout(location = 0) out vec4 o_color;
-vec3 at(vec2 uv) { const vec3 c = textureLod(from, clamp(uv, within.xy, within.zw), 0.0).rgb; return any(isnan(c)) ? vec3(0.0) : min(c, 256.0); }
+vec3 at(vec2 uv) { const vec3 c = textureLod(from, SEEN_AT(clamp(uv, within.xy, within.zw)), 0.0).rgb; return any(isnan(c)) ? vec3(0.0) : min(c, 256.0); }
 void main() {
     const vec2 uv = part.xy + (v_at * 0.5 + 0.5) * part.zw;
     if (how.x == 2.0) { // how strong all of it is to be: the less, the more there is
@@ -22,7 +31,7 @@ void main() {
         c = at(uv) * 4.0 + (at(uv + how.zw * vec2(1.0, 0.0)) + at(uv - how.zw * vec2(1.0, 0.0)) + at(uv + how.zw * vec2(0.0, 1.0)) + at(uv - how.zw * vec2(0.0, 1.0))) * 2.0
           + at(uv + how.zw) + at(uv - how.zw) + at(uv + how.zw * vec2(1.0, -1.0)) + at(uv + how.zw * vec2(-1.0, 1.0));
         c /= 16.0;
-        if (how.x == 3.0) c *= textureLod(other, vec2(0.5), 0.0).r;
+        if (how.x == 3.0) c *= textureLod(other, SEEN_AT(vec2(0.5)), 0.0).r;
     }
     o_color = vec4(c * how.y, 1.0);
 }

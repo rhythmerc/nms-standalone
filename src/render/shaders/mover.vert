@@ -1,4 +1,6 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 // A mesh that moved by itself, where it is and where it was in the last frame: for the shared engine's movers.frag.
 layout(location = 0) in vec4 a_place;
 #ifdef SKINNED
@@ -6,7 +8,7 @@ layout(location = 4) in uvec4 a_joints;
 layout(location = 5) in vec4 a_weights;
 layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 rows[]; };
 #endif
-layout(set = 1, binding = 0) uniform Views { mat4 now, last; };
+layout(set = 1, binding = 0) uniform Views { mat4 now[2], last[2]; };
 layout(set = 1, binding = 1) uniform Object { mat4 world, was; uvec4 first; }; // where its bones begin, and the last frame's
 layout(location = 0) out vec4 v_now;
 layout(location = 1) out vec4 v_was;
@@ -22,7 +24,7 @@ vec4 moved(uint from) {
 vec4 moved(uint from) { return vec4(a_place.xyz, 1.0); }
 #endif
 void main() {
-    v_now = now * (world * moved(first.x)), v_was = last * (was * moved(first.y));
-    v_through = 0.0, v_view = 0;
+    v_now = now[EYE] * (world * moved(first.x)), v_was = last[EYE] * (was * moved(first.y));
+    v_through = 0.0, v_view = int(EYE);
     gl_Position = v_now;
 }

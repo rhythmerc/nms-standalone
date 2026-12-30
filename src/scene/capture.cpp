@@ -2,6 +2,8 @@
 
 #include "scene/lamps.h"
 
+#include <zlib.h>
+
 #include <algorithm>
 #include <cstring>
 #include <fstream>
@@ -14,6 +16,16 @@ Capture::Capture(const char* file) {
     if (!in) throw std::runtime_error(std::string("cannot open ") + file);
     file_.resize(std::size_t(in.tellg()));
     in.seekg(0).read(reinterpret_cast<char*>(file_.data()), std::streamsize(file_.size()));
+    if (file_.size() > 18 && file_[0] == std::byte{0x1f} && file_[1] == std::byte{0x8b}) { // packed (gzip, by tools/quest/pack.py): its size is in its last four bytes
+        std::uint32_t size;
+        std::memcpy(&size, &file_[file_.size() - 4], 4);
+        file_ = std::vector<std::byte>(size);
+        const gzFile packed = gzopen(file, "rb");
+        std::size_t at = 0;
+        for (int n = 1; packed && n > 0 && at < size; at += std::size_t(std::max(n, 0))) n = gzread(packed, &file_[at], unsigned(std::min<std::size_t>(size - at, 1u << 26)));
+        if (packed) gzclose(packed);
+        if (at != size) throw std::runtime_error(std::string("cannot unpack ") + file);
+    }
     const std::span<const std::byte> all(file_);
     // (Longer pieces of the same memory win: a mesh's is written whole, and in part where something points to it.)
     const auto keep = [&](Address at, std::span<const std::byte> b) { auto& m = memory_[at]; if (b.size() > m.size()) m = b; };

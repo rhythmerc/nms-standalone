@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 #define LAMPS
 #include "light.glsl"
 // One tile or two; of each up to four pictures: the slope's and the flat ground's, each of two kinds. Where they meet the higher one shows, by the heights in the normal

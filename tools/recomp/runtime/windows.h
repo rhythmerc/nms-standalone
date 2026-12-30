@@ -49,3 +49,6 @@ size_t widen(uint16_t* out, size_t room, const char* in, size_t length);
 void lock_enter(uint64_t section); int lock_try(uint64_t section); void lock_leave(uint64_t section); // a CRITICAL_SECTION
 uint64_t start_thread(uint64_t entry, uint64_t with, uint32_t flags, uint32_t* number);
 extern char command_line[], program_path[]; // as Windows spells them
+int screen_size(int down); // the screen's, in pixels (window.c)
+#define WIDTH screen_size(0)
+#define HEIGHT screen_size(1)

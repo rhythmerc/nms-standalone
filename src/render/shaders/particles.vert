@@ -1,6 +1,10 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 // A rectangle for each particle, turned towards the eye about the picture's upright or as its emitter says, and lit at its corners.
-layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
+layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; };
+#define view_proj view_projs[EYE]
+#define eye eyes[EYE]
 layout(set = 1, binding = 1) uniform Facing { vec4 right, top, back, to_sun, sun_color, depth, ambient[3]; }; // the eye's directions; the sun's color is Rec. 709's, without its strength; depth: from the picture's to a distance; ambient: as in light.glsl
 layout(set = 1, binding = 2) uniform Lamps { vec4 lamp_tile; vec4 lamp_at[32], lamp_along[32], lamp_color[32]; }; // as in light.glsl
 layout(location = 0) in vec4 at;    // where it is, half its width

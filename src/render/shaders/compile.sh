@@ -2,8 +2,9 @@
 # Compiles our shaders into compiled/*.h (SPIR-V, as arrays): needs glslangValidator and, for its optimizer, spirv-tools.
 cd "$(dirname "$0")"
 T=$(mktemp -d) && trap 'rm -r "$T"' EXIT
-for f in mesh.vert mesh.vert:MANY mesh.vert:SKINNED mesh.frag mover.vert mover.vert:SKINNED ground.vert ground.frag around.vert around.frag shadow.frag shadow_solid.frag clouds.vert clouds.frag space.frag glow.frag sky.vert sky.frag stars.vert stars.frag particles.vert particles.frag; do
-    n=$(echo $f | tr . _ | sed "s/:MANY/_many/; s/:SKINNED/_skinned/"); D=$(echo $f | sed -n "s/.*:/-D/p"); f=${f%:*}
+EYES='mesh.vert mesh.vert:MANY mesh.vert:SKINNED mesh.frag mover.vert mover.vert:SKINNED ground.vert ground.frag glow.frag sky.vert sky.frag stars.vert stars.frag particles.vert particles.frag' # (these for one eye, and for both in one pass)
+for f in $(for e in $EYES; do echo $e:EYES; done) mesh.vert mesh.vert:MANY mesh.vert:SKINNED mesh.frag mover.vert mover.vert:SKINNED ground.vert ground.frag around.vert around.frag shadow.frag shadow_solid.frag clouds.vert clouds.frag space.frag glow.frag sky.vert sky.frag stars.vert stars.frag particles.vert particles.frag; do
+    n=$(echo $f | tr . _ | sed "s/:MANY/_many/; s/:SKINNED/_skinned/; s/:EYES/_eyes/"); D=$(echo $f | sed "s/^[^:]*//; s/:/ -D/g"); f=${f%%:*}
     glslangValidator -V --target-env vulkan1.1 $D -Os $f -o "$T/$n.spv" >/dev/null || glslangValidator -V --target-env vulkan1.1 $D $f -o "$T/$n.spv" || exit 1
     { echo "// Made by compile.sh from $f. Do not edit."; echo "#pragma once"; echo "alignas(4) inline constexpr unsigned char ${n}_spv[] = {"; od -An -v -tx1 "$T/$n.spv" | sed 's/ \([0-9a-f][0-9a-f]\)/0x\1,/g'; echo "};"; } > compiled/$n.h
 done

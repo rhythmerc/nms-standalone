@@ -1,19 +1,29 @@
 // The light of a planet and what the frame's picture holds: the color as it is shown, but linear, and the depth in alpha (render/temporal.h).
+// Before it: eyes.glsl.
 // Colors are in ACEScg's primaries from wide() to shown().
+#ifdef EYES // a picture with a layer for each eye
+#define OF_EYES sampler2DArray
+#define SEEN_AT(uv) vec3(uv, float(gl_ViewIndex))
+#else
+#define OF_EYES sampler2D
+#define SEEN_AT(uv) (uv)
+#endif
 layout(set = 2, binding = 2) uniform sampler2D sky_map; // scene/sky.h, SkyPicture
 layout(set = 2, binding = 3) uniform sampler3D table;   // the game's color tables: the main one, and the one mixed over it
 layout(set = 2, binding = 4) uniform sampler3D table_over;
 layout(set = 2, binding = 5) uniform sampler2DShadow shadows; // three squares side by side, around the player, each about four times as wide as the one before
 layout(set = 2, binding = 6) uniform sampler2DArray cloud_cover;
 layout(set = 2, binding = 7) uniform sampler2D mirrored; // scene/sky.h, SkyPicture::mirrored
-layout(set = 2, binding = 8) uniform sampler2D glow;     // of the last frame (render/glow.h)
+layout(set = 2, binding = 8) uniform OF_EYES glow;       // of the last frame (render/glow.h)
 layout(set = 2, binding = 10) uniform sampler3D film;    // scene/film.h
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_bright;                 // what will glow
 layout(location = 2) out float o_surface;               // for the next frame's picture of what is near: the engine's render/occlusion.h
+#define eye eyes[EYE]
+#define last_view last_views[EYE]
 layout(set = 3, binding = 0) uniform Light {
     vec4 sun, sun_color;      // towards it; its color, over pi
-    vec4 up, eye, forward;    // forward: level, towards the sky's sun. eye.w: the time; forward.w: 1 when that sun is down
+    vec4 up, eyes[2], forward; // forward: level, towards the sky's sun. eye.w: the time; forward.w: 1 when that sun is down
     vec4 ambient[3], upright; // by color: dot with (n, 1); and times 1.5 (n up)^2 - 0.5
     vec4 fog, fog_color;      // by distance: per meter, the most; per meter towards the sky's color, the most
     vec4 low, low_color;      // near the ground: per meter, always, how high, the most; its color, per meter back to the other
@@ -24,7 +34,7 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 cloud_x, cloud_z;    // the clouds' level directions, and where their picture begins
     vec4 cloud_how;           // from the planet's middle; how far from one its shadow goes; how dark; are there any
     vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
-    mat4 last_view;           // the last frame's view and projection
+    mat4 last_views[2];       // the last frame's view and projection
     vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
@@ -69,7 +79,7 @@ vec3 seen(vec3 c, vec3 at, float shines) {
     c = toned(c);
     if (glow_how.x > 0.0) {
         const vec4 p = last_view * vec4(at, 1.0);
-        c += textureLod(glow, vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5, 0.0).rgb;
+        c += textureLod(glow, SEEN_AT(vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5), 0.0).rgb;
     }
     return shown(c);
 }
@@ -122,7 +132,7 @@ vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the r
     return mix(textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0) / 120.0), 0.0).rgb, textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0 + 24.0) / 120.0), 0.0).rgb, level - k);
 }
 #ifdef LAMPS
-layout(set = 2, binding = 9) uniform sampler2D near_map; // the engine's render/occlusion.h
+layout(set = 2, binding = 9) uniform OF_EYES near_map; // the engine's render/occlusion.h
 float through = 0.0; // how much light the surface lets through
 // How much of what is round a place is free, and how much of the sun something close keeps away: from the last frame, where it saw the same.
 vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's direction to where what is free lies
@@ -130,8 +140,8 @@ vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's dire
     const vec4 p = last_view * vec4(at, 1.0);
     const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
     if (p.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) return vec2(1.0, 0.0);
-    const vec2 t = uv * vec2(textureSize(near_map, 0)) - 0.5, f = fract(t);
-    const vec4 far = textureGather(near_map, uv, 2), codes = textureGather(near_map, uv, 3);
+    const vec2 t = uv * vec2(textureSize(near_map, 0).xy) - 0.5, f = fract(t);
+    const vec4 far = textureGather(near_map, SEEN_AT(uv), 2), codes = textureGather(near_map, SEEN_AT(uv), 3);
     const vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * max(1.0 - abs(far / p.w - 1.0) * 25.0, 0.0) + vec4(1e-5) * step(abs(far / p.w - 1.0), vec4(0.1));
     const float all = dot(w, vec4(1.0));
     const vec2 a = w.x > w.y ? vec2(w.x, codes.x) : vec2(w.y, codes.y), b = w.z > w.w ? vec2(w.z, codes.z) : vec2(w.w, codes.w), best = a.x > b.x ? a : b;
@@ -141,7 +151,7 @@ vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's dire
         const float z = 1.0 - abs(o.x) - abs(o.y);
         open_to = normalize(vec3(z >= 0.0 ? o : (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0), z));
     }
-    return all <= 0.0 ? vec2(1.0, 0.0) : vec2(dot(textureGather(near_map, uv, 0), w), dot(textureGather(near_map, uv, 1), w)) / all;
+    return all <= 0.0 ? vec2(1.0, 0.0) : vec2(dot(textureGather(near_map, SEEN_AT(uv), 0), w), dot(textureGather(near_map, SEEN_AT(uv), 1), w)) / all;
 }
 layout(set = 3, binding = 2) uniform Lamps { // scene/lamps.h
     vec4 lamp_tile;           // from the picture's place to a tile's: times xy, plus zw

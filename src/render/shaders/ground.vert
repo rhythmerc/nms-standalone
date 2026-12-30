@@ -1,11 +1,14 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 #include "noise.glsl"
 // A piece of a planet's ground: no indices, no texture coordinates; each corner says which tiles it is of.
 layout(location = 0) in vec4 a_place;
 layout(location = 1) in vec4 a_tile; // two tiles, how much of the second, and below 0 for water
 layout(location = 2) in vec4 a_normal; // octahedral, in zw
-layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
+layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; };
+#define view_proj view_projs[EYE]
+#define eye eyes[EYE]
 layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 middle; vec4 scales; }; // the planet's middle; of the noise that mixes the tiles
 layout(location = 0) out vec3 v_world;
 layout(location = 1) out vec3 v_normal;

@@ -15,7 +15,7 @@ class Glow {
 public:
     static constexpr int kPasses = 11; // of make()
     static constexpr SDL_GPUTextureFormat kFormat = SDL_GPU_TEXTUREFORMAT_R11G11B10_UFLOAT;
-    Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height); // throws std::runtime_error
+    Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height, int eyes = 1); // eyes 2: both in one pass, each in a layer of every picture; throws std::runtime_error
     ~Glow();
     Glow(const Glow&) = delete;
     Glow& operator=(const Glow&) = delete;
@@ -30,6 +30,7 @@ private:
     void step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep);
     SDL_GPUDevice* device_;
     Size size_;
+    int eyes_;
     bool made_ = false;
     SDL_GPUTexture *bright_ = nullptr, *strength_ = nullptr;
     std::array<SDL_GPUTexture*, kLevels + 1> pictures_{}; // the finished one, then the levels

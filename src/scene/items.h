@@ -43,7 +43,7 @@ struct Material {
     unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
     bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
-    unsigned layers = 15;                                          // the lamps that light it (Lamp::layers)
+    unsigned layers = 3;                                           // the lamps that light it (Lamp::layers)
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
     std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
@@ -140,7 +140,9 @@ struct Emitter { // of dust, smoke, sparks
 
 struct Scene {
     std::vector<Cascade> cascades; // the smallest first
-    View view{};
+    View view{}, right{}; // the eye's; with `eyes` 2 the left one's, and the right one's
+    int eyes = 1;
+    const View& eye(int k) const { return k ? right : view; }
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
     std::vector<Item> around;                // the ground on all sides, also where the view does not reach

@@ -1,6 +1,10 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 // A square for each star, wider the brighter it is, as far away as can be.
-layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
+layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; };
+#define view_proj view_projs[EYE]
+#define eye eyes[EYE]
 layout(set = 1, binding = 1) uniform Turn { mat4 turned; vec4 size; }; // size: of a square one wide, by the picture's height; how much smaller across; the least part of a pixel; the time
 layout(location = 0) in vec3 at;    // seen from the middle
 layout(location = 1) in vec4 color; // a: from 0 to 1, its own

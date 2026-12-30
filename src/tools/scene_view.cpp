@@ -1,11 +1,13 @@
 // Draws a frame the runtime wrote down (NMS_SCENE) with our renderer, without the game:
-//   scene_view <scene.bin> <picture.ppm> [width height] [frames]
+//   scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]
+// eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
+// NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
-#include "render/formats.h"
 #include "render/gpu_context.h"
 #include "render/scene_renderer.h"
 #include "render/temporal.h"
 #include "scene/capture.h"
+#include "tools/on_card.h"
 
 #include <SDL3/SDL.h>
 
@@ -21,76 +23,9 @@ using namespace gt3r::render;
 
 namespace {
 
-class Loaded : public Resources {
-public:
-    Loaded(SDL_GPUDevice* device, const Capture& capture) : device_(device), capture_(capture) {}
-    ~Loaded() override {
-        for (const auto& [w, b] : buffers_) if (b) SDL_ReleaseGPUBuffer(device_, b);
-        for (const auto& [w, t] : textures_) if (t.texture) SDL_ReleaseGPUTexture(device_, t.texture);
-    }
-    SDL_GPUBuffer* buffer(std::uint64_t which) override {
-        const auto [i, is_new] = buffers_.try_emplace(which);
-        const auto bytes = capture_.buffer(which);
-        if (!is_new || bytes.empty()) return i->second;
-        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(bytes.size()), 0};
-        i->second = SDL_CreateGPUBuffer(device_, &info);
-        upload(bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
-            const SDL_GPUTransferBufferLocation from{up, 0};
-            const SDL_GPUBufferRegion to{i->second, 0, Uint32(bytes.size())};
-            SDL_UploadToGPUBuffer(copy, &from, &to, false);
-        });
-        return i->second;
-    }
-    Texture texture(std::uint64_t which) override {
-        const auto [i, is_new] = textures_.try_emplace(which);
-        if (!is_new || !which) return i->second;
-        const Picture p = capture_.picture(which);
-        const Format f = format_of(p.format);
-        if (p.bytes.empty() || !f.bytes) {
-            std::printf("  picture %llx is missing (format %u, %ux%u, %u layers)\n", static_cast<unsigned long long>(which), p.format, p.width, p.height, p.layers);
-            return i->second;
-        }
-        const SDL_GPUTextureCreateInfo info{p.depth > 1 ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, p.width, p.height, p.depth > 1 ? p.depth : p.layers, p.levels, SDL_GPU_SAMPLECOUNT_1, 0};
-        i->second = {SDL_CreateGPUTexture(device_, &info)};
-        upload(p.bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
-            std::size_t at = 0;
-            for (Uint32 level = 0; level < p.levels; level++) {
-                const Uint32 w = std::max(p.width >> level, 1u), h = std::max(p.height >> level, 1u), deep = std::max(p.depth >> level, 1u);
-                const std::size_t size = std::size_t((w + f.block - 1) / f.block) * ((h + f.block - 1) / f.block) * f.bytes * deep;
-                at = (at + 15) & ~std::size_t(15);
-                for (Uint32 layer = 0; layer < p.layers; layer++, at += size) {
-                    if (at + size > p.bytes.size()) return;
-                    const SDL_GPUTextureTransferInfo from{up, Uint32(at), 0, 0};
-                    const SDL_GPUTextureRegion to{i->second.texture, level, layer, 0, 0, 0, w, h, deep};
-                    SDL_UploadToGPUTexture(copy, &from, &to, false);
-                }
-            }
-        });
-        return i->second;
-    }
-
-private:
-    template <class F> void upload(std::span<const std::byte> bytes, const F& work) {
-        const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(bytes.size()), 0};
-        SDL_GPUTransferBuffer* const up = SDL_CreateGPUTransferBuffer(device_, &info);
-        std::memcpy(SDL_MapGPUTransferBuffer(device_, up, false), bytes.data(), bytes.size());
-        SDL_UnmapGPUTransferBuffer(device_, up);
-        SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device_);
-        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
-        work(copy, up);
-        SDL_EndGPUCopyPass(copy);
-        SDL_SubmitGPUCommandBuffer(cmd);
-        SDL_ReleaseGPUTransferBuffer(device_, up);
-    }
-    SDL_GPUDevice* device_;
-    const Capture& capture_;
-    std::unordered_map<std::uint64_t, SDL_GPUBuffer*> buffers_;
-    std::unordered_map<std::uint64_t, Texture> textures_;
-};
-
 int run(int argc, char** argv) {
     const Capture capture(argv[1]);
-    const Scene scene = capture.scene();
+    Scene scene = capture.scene();
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
     const Sky sky = capture.sky({eye.x, eye.y, eye.z});
     const Sunlight& sun = capture.sunlight();
@@ -109,30 +44,40 @@ int run(int argc, char** argv) {
     SDL_GPUDevice* const device = gpu->device();
     // (120% a side, made from frames of 100%.)
     const int shown_w = width * 6 / 5, shown_h = height * 6 / 5;
-    Temporal temporal(*gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, 1, shown_w, shown_h);
+    const int eyes = argc > 6 ? std::clamp(std::atoi(argv[6]), 1, 2) : 1;
+    if (eyes > 1) { // (6.3 cm apart)
+        const View camera = scene.view;
+        EyeLook left, right;
+        left.pose = gt3r::render::translate({-0.0315f, 0, 0}), right.pose = gt3r::render::translate({0.0315f, 0, 0});
+        right.left = -left.right, right.right = -left.left;
+        scene.view = seen_by(camera, left), scene.right = seen_by(camera, right), scene.eyes = 2;
+    }
+    Temporal temporal(*gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes, shown_w, shown_h);
     temporal.set_part(width, height, shown_w, shown_h);
-    SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h);
+    SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes);
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();
     renderer.light(sky, sun, scene);
     std::printf("the sky's picture: %.2f ms\n", double(SDL_GetTicksNS() - before) / 1e6);
-    const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(shown_w), Uint32(shown_h), 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(shown_w), Uint32(shown_h), Uint32(eyes), 1, SDL_GPU_SAMPLECOUNT_1, 0};
     SDL_GPUTexture* const target = SDL_CreateGPUTexture(device, &ti);
-    const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4), 0};
+    const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4 * eyes), 0};
     SDL_GPUTransferBuffer* const back = SDL_CreateGPUTransferBuffer(device, &bi);
     const TemporalOptions how;
     const EyeViews views = SceneRenderer::views(scene);
     Uint64 start = 0;
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
-        SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device);
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         temporal.resolve(cmd, views, target, how);
         if (f + 1 == frames) {
             SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
-            const SDL_GPUTextureRegion from{target, 0, 0, 0, 0, 0, Uint32(shown_w), Uint32(shown_h), 1};
-            const SDL_GPUTextureTransferInfo to{back, 0, 0, 0};
-            SDL_DownloadFromGPUTexture(copy, &from, &to);
+            for (int e = 0; e < eyes; e++) {
+                const SDL_GPUTextureRegion from{target, 0, Uint32(e), 0, 0, 0, Uint32(shown_w), Uint32(shown_h), 1};
+                const SDL_GPUTextureTransferInfo to{back, Uint32(shown_w * shown_h * 4 * e), 0, 0};
+                SDL_DownloadFromGPUTexture(copy, &from, &to);
+            }
             SDL_EndGPUCopyPass(copy);
         }
         SDL_SubmitGPUCommandBuffer(cmd);
@@ -142,8 +87,9 @@ int run(int argc, char** argv) {
     const auto* const px = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
     std::FILE* const out = std::fopen(argv[2], "wb");
     if (!out) throw std::runtime_error("cannot write the picture");
-    std::fprintf(out, "P6\n%d %d\n255\n", shown_w, shown_h);
-    for (int i = 0; i < shown_w * shown_h; i++) std::fwrite(px + i * 4, 1, 3, out);
+    std::fprintf(out, "P6\n%d %d\n255\n", shown_w * eyes, shown_h);
+    for (int y = 0; y < shown_h; y++) for (int e = 0; e < eyes; e++) for (int x = 0; x < shown_w; x++) std::fwrite(px + (std::size_t(e * shown_h + y) * std::size_t(shown_w) + std::size_t(x)) * 4, 1, 3, out);
+    if (const char* const used = std::getenv("NMS_USED")) resources.list(used);
     std::fclose(out);
     SDL_UnmapGPUTransferBuffer(device, back);
     SDL_ReleaseGPUTransferBuffer(device, back), SDL_ReleaseGPUTexture(device, target);
@@ -153,6 +99,6 @@ int run(int argc, char** argv) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 3) return std::fputs("scene_view <scene.bin> <picture.ppm> [width height] [frames]\n", stderr), 2;
+    if (argc < 3) return std::fputs("scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]\n", stderr), 2;
     try { return run(argc, argv); } catch (const std::exception& e) { return std::fprintf(stderr, "scene_view: %s\n", e.what()), 1; }
 }

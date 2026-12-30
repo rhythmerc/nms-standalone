@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 #include "light.glsl"
 layout(location = 0) in vec4 v_uv;
 layout(location = 1) in vec4 v_world;
@@ -8,10 +9,15 @@ layout(location = 3) in vec3 v_lamps;
 layout(location = 4) flat in vec4 v_color;
 layout(location = 5) flat in vec4 v_how;
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
-layout(set = 2, binding = 1) uniform sampler2D solid; // the depth of what is
+#ifdef EYES
+#define AT_PIXEL ivec3(gl_FragCoord.xy, gl_ViewIndex)
+#else
+#define AT_PIXEL ivec2(gl_FragCoord.xy)
+#endif
+layout(set = 2, binding = 1) uniform OF_EYES solid; // the depth of what is
 layout(set = 3, binding = 1) uniform How { vec4 added; };
 void main() {
-    const float behind = v_how.w / max(texelFetch(solid, ivec2(gl_FragCoord.xy), 0).r + v_how.z, 1e-7) - v_world.w;
+    const float behind = v_how.w / max(texelFetch(solid, AT_PIXEL, 0).r + v_how.z, 1e-7) - v_world.w;
     if (behind <= 0.0) discard;
     const vec4 t = mix(texture(color_map, vec3(v_uv.xy, 0.0)), texture(color_map, vec3(v_uv.zw, 0.0)), v_how.x) * v_color;
     const float a = clamp(t.a * clamp(v_world.w * 0.07, 0.0, 1.0) * clamp(behind * v_how.y, 0.0, 1.0), 0.0, 1.0);

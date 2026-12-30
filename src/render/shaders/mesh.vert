@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#include "eyes.glsl"
 #ifdef MANY
 #include "noise.glsl"
 #endif
@@ -13,7 +14,9 @@ layout(location = 4) in uvec4 a_joints;
 layout(location = 5) in vec4 a_weights;
 layout(std430, set = 0, binding = 0) readonly buffer Bones { vec4 rows[]; };
 #endif
-layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
+layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; };
+#define view_proj view_projs[EYE]
+#define eye eyes[EYE]
 layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 moved; uvec4 first; vec4 scales; }; // (the last three with MANY; scales: of the noise, for grass: first.x: where in `seen` this draw's begin)
 #ifdef MANY // plants and rocks: one of many, which of them by the list the engine's compute job wrote
 struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high; float levels[4]; uint more[12]; }; // x.w, y.w: how it leans on the ground's slope

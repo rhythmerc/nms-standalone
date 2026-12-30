@@ -2,6 +2,7 @@
 
 #include "render/gpu_context.h"
 #include "render/shaders/compiled/glow_frag.h"
+#include "render/shaders/compiled/glow_frag_eyes.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -12,9 +13,9 @@ namespace {
 struct StepBlock { float part[4], within[4], how[4]; };
 }
 
-Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height) : device_(gpu.device()), size_{width, height} {
-    fragment_ = gpu.create_shader({glow_frag_spv, sizeof glow_frag_spv, nullptr, nullptr, nullptr, nullptr}, false, 2, 1, 0);
-    SDL_GPUTextureCreateInfo t{SDL_GPU_TEXTURETYPE_2D, kFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(width), Uint32(height), 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height, int eyes) : device_(gpu.device()), size_{width, height}, eyes_(eyes) {
+    fragment_ = gpu.create_shader({eyes > 1 ? glow_frag_eyes_spv : glow_frag_spv, eyes > 1 ? sizeof glow_frag_eyes_spv : sizeof glow_frag_spv, nullptr, nullptr, nullptr, nullptr}, false, 2, 1, 0);
+    SDL_GPUTextureCreateInfo t{eyes > 1 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, kFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(width), Uint32(height), Uint32(eyes), 1, SDL_GPU_SAMPLECOUNT_1, 0};
     bright_ = SDL_CreateGPUTexture(device_, &t);
     for (int k = 0; k < kLevels; k++) {
         const Size s = sizes_[std::size_t(k)] = {std::max(width >> (k + 2), 1), std::max(height >> (k + 2), 1)};
@@ -39,7 +40,9 @@ Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int 
         info.vertex_shader = vertex, info.fragment_shader = fragment_, info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.target_info.color_target_descriptions = &c, info.target_info.num_color_targets = 1;
         info.rasterizer_state.enable_depth_clip = true;
+        if (eyes > 1) info.props = SDL_CreateProperties(), SDL_SetNumberProperty(info.props, SDL_PROP_GPU_GRAPHICSPIPELINE_CREATE_VIEW_COUNT_NUMBER, eyes);
         (strong ? strong_ : mixed_) = SDL_CreateGPUGraphicsPipeline(device_, &info);
+        if (info.props) SDL_DestroyProperties(info.props);
     }
     if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin(), pictures_.end(), nullptr)) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
 }
@@ -55,7 +58,7 @@ Glow::~Glow() {
 void Glow::step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep) {
     SDL_GPUColorTargetInfo ct{};
     ct.texture = to, ct.load_op = keep > 0 ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &ct, 1, nullptr, Uint32(eyes_));
     if (!pass) throw std::runtime_error(std::string("glow pass: ") + SDL_GetError());
     const float x = 1 / float(whole.w), y = 1 / float(whole.h);
     const StepBlock b{{float(part.x) * x, float(part.y) * y, float(part.w) * x, float(part.h) * y},

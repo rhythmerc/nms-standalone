@@ -7,6 +7,8 @@ Copied into this repository, on 2026-12-29; changes to them are made here. The l
 - **open-isolation**, MIT, Copyright (c) 2026 rhythmerc (commit d5f24a9b with the register form of its branch `register-calls`):
   `tools/recomp/lifter/base.py` (its `tools/recomp/lift.py`), `tools/recomp/runtime/guest.h`, `memory.h`, `vectors.h`, `x87.h`, `mmx.h`, `unaligned.h`; `tools/recomp/harness.c`,
   `lift_test.py` and `lift_all.py` began as its files.
+  `android/` (its build files, manifest, `fetch-sdl.sh` and activity) and `tools/quest/quest.sh` began as its files too.
+- **Gradle's wrapper** (`android/gradlew`, `android/gradle/wrapper`), Apache 2.0, Copyright the original authors.
 
 Not copied: Microsoft's C++ library source (https://github.com/microsoft/STL, Apache 2.0 with LLVM exception) was the reference for the layouts in
 `tools/recomp/runtime/cpplib.c`.

@@ -141,7 +141,7 @@ the sky and ground from a small picture made with the sky's (five roughnesses), 
 let through, sorted by distance) are drawn after what is solid. Grass glows at night in waves, by the engine's clock (`0x14724a004`).
 
 **Lamps** (`src/scene/lamps.cpp`; at most 32, by tiles of the screen): the engine packs those near the player for its own light pass (a call's +0x110, then +0x13d0, then +0x310): 32 bytes of place, reach, direction, cone, way of
-falling off and layers, 16 of color. A material's `gLightLayers`, among its whole numbers at +0x230, says which light it. Their light has no shadows, as in the game's pass. 167 were packed at night in the place measured.
+falling off and layers, 16 of color. A material's `gLightLayers`, among its whole numbers at +0x230, says which light it; one without it, as the ground's, takes layers 1 and 2 (the player's own fill light, layer 4, must not reach the ground). Their light has no shadows, as in the game's pass. 167 were packed at night in the place measured.
 
 **What is all round** (`sky_picture()`, `draw_around()`): the light from everywhere and what surfaces mirror come from a picture of the sky and of the ground round the eye. The ground is the engine's own list for its reflections
 (context `REFL_DUALP_GGX`, 273 pieces, no plants or buildings), drawn 64x64 as seen upwards; again after 25 m, when the sun has turned, and every 300 frames. The engine puts its sky into that picture without turning it from Rec. 709 to ACEScg, and so do we. Its light on
@@ -187,7 +187,10 @@ Against the game's picture ours lacks:
 - contact shadows as wide as the game's: at the foot of the grass ours keep away about half as much,
 - the visor's effect, menus and the display's text.
 
-**Next**: the path at night; a frame written down for the headset, trimmed, to measure there; then what else is missing above.
+**Both eyes** are drawn in one pass (`SceneRenderer(..., eyes = 2)`; shadows, the sky's maps and the surroundings' picture once for both). `headset_view` draws a captured frame in a headset and
+times it, whole and by parts: `docs/QUEST.md`. Tried with a simulated headset on the PC only; Khronos' validation has nothing to say with one eye or two.
+
+**Next**: the times on the headset, and what to cut by them; the path at night; then what else is missing above.
 
 ## Phases
 
