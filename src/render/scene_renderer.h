@@ -3,6 +3,7 @@
 // Draws what the engine found visible (scene/items.h) with our own shaders, into a color picture that render/temporal.h of the
 // shared engine blends: linear color, the depth (reversed) in alpha.
 
+#include "render/lenses.h"
 #include "render/glow.h"
 #include "render/occlusion.h"
 #include "scene/sky.h"
@@ -40,6 +41,7 @@ struct Cuts {
     bool depth_first = false;   // with lean: the depth of plants and objects before their light, so that nothing hidden is lit
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
+    bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
     bool operator==(const Cuts&) const = default;
 };
 
@@ -62,6 +64,7 @@ public:
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024 };
     std::uint32_t without = 0;
+    gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)
     std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;
 
 private:
@@ -105,6 +108,7 @@ private:
     std::array<gt3r::render::Mat4, 3> squares_{}; // as they were drawn
     bool squared_ = false;                        // all of them were
     SDL_GPUShader *mesh_whole_frag_ = nullptr, *bake_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* hide_ = nullptr;
     SDL_GPUGraphicsPipeline* bake_ = nullptr;
     SDL_GPUTexture* baked_ = nullptr;
     SDL_GPUTexture* baked_of_[2]{};

@@ -135,6 +135,8 @@ int run(const Options& o) {
         Loaded resources(device, capture);
         GpuTimer timer;
         const TemporalOptions how;
+        gt3r::render::Lenses lenses;
+        int lens_changes = -1;
         std::vector<Setting> all{o.setting};
         if (!o.cuts.empty()) all.clear();
         for (const std::string& c : o.cuts) { Setting s = o.setting; s.cuts = cuts_of(c), s.name = o.cuts.size() > 1 || o.setting.name == "whole" ? c : o.setting.name + ", " + c, all.push_back(s); }
@@ -204,6 +206,19 @@ int run(const Options& o) {
                     renderer.light(sky, sun, scene), lit = true;
                 }
                 renderer.without = s.without;
+                if (lens_changes != session->lens_changes()) {
+                    lens_changes = session->lens_changes();
+                    for (int k = 0; k < 2; k++) lenses.eyes[k] = gt3r::render::Lenses::around(session->lens_area(k));
+                    const bool said = lenses.known();
+                    if (!said) { const auto& e = session->eye(0); lenses = gt3r::render::Lenses::measured(e.tan_left, e.tan_right, e.tan_down, e.tan_up); }
+                    const Mat4 both[2] = {Mat4::from(scene.view.projection), Mat4::from(scene.right.projection)};
+                    std::printf("the lenses' outline: %s; %.0f%% of the view\n", said ? "the runtime's" : lenses.known() ? "measured" : "not known", lenses.known() ? double(100 * gt3r::render::Lenses::share(lenses.numbers(both, 0, 0))) : 100.0);
+                }
+                const auto outline = [&](float wider, float depth) {
+                    const Mat4 both[2] = {Mat4::from(scene.view.projection), Mat4::from(scene.right.projection)};
+                    return s.cuts.lens && lenses.known() ? lenses.numbers(both, 0.04f + wider, depth) : gt3r::render::Lenses::Numbers{};
+                };
+                renderer.hidden = outline(0.02f, 1);
                 std::size_t part = 0;
                 SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
                 if (!cmd) throw std::runtime_error(SDL_GetError());
@@ -222,6 +237,7 @@ int run(const Options& o) {
                     if (const auto warp = session->space_warp_targets(std::numeric_limits<float>::infinity(), camera.projection[14]); warp.motion && warp.depth) temporal.motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
                     if (s.parts) next(cmd, "motion for the warp");
                 }
+                temporal.lenses = outline(0, 0);
                 temporal.resolve(cmd, views, target, how);
                 if (s.parts && parts.size() <= part) parts.push_back("the upscaler");
                 under_way[drawn % 2] = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);

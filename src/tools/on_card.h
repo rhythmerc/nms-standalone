@@ -129,7 +129,7 @@ inline View seen_by(const View& camera, const EyeLook& e) {
     return v;
 }
 
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, small=<pixels>, detail=<pixels>; quest: all of them.
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, small=<pixels>, detail=<pixels>, lens=0 (not in the headset's outline); quest: all of them.
 inline Cuts cuts_of(std::string names) {
     Cuts c;
     names += ",";
@@ -138,6 +138,8 @@ inline Cuts cuts_of(std::string names) {
         const bool all = n == "quest";
         if (all || n == "shadow-plants") c.shadow_plants = true;
         if (all || n == "shadow-turns") c.shadow_turns = true;
+        if (n == "lens=0") { c.lens = false; continue; }
+        if (all) c.lens = true;
         if (all || n == "lean" || n == "depth-first") c.lean = true;
         if (all || n == "depth-first") c.depth_first = true;
         if (all) c.shadow_size = 1024;

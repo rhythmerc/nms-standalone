@@ -155,6 +155,11 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     }
     const SDL_GPUVertexBufferDescription buffer{0, 24, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
     const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 16}};
+    if (cuts.lens) {
+        SDL_GPUShader* const outline = gt3r::render::Temporal::lenses_shader(gpu, eyes);
+        hide_ = make(outline, shadow_solid_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Solid, false, false, Depth::First);
+        SDL_ReleaseGPUShader(device_, outline);
+    }
     ground_ = make(ground_vert_, ground_frag_, {&buffer, 1, attributes, 3});
 
     ground_shadow_ = make(ground_vert_, shadow_solid_frag_, {&buffer, 1, attributes, 3}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
@@ -215,7 +220,7 @@ SceneRenderer::~SceneRenderer() {
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
-    SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
     for (SDL_GPUShader* s : {mesh_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_, baked_}) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
@@ -757,6 +762,12 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             {c.texture ? c.texture : none_, sampler_}, {d.texture ? d.texture : none_, sampler_}};
         SDL_BindGPUFragmentSamplers(pass, 0, t, count);
     };
+    if (hide_ && hidden.how[0] > 0) {
+        SDL_BindGPUGraphicsPipeline(pass, hide_);
+        SDL_PushGPUVertexUniformData(cmd, 0, &hidden, sizeof hidden);
+        SDL_DrawGPUPrimitives(pass, gt3r::render::Lenses::kOutside, 1, gt3r::render::Lenses::kInside, 0);
+        SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
+    }
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const float pixels = float(part.h) * scene.view.projection[5]; // a ball's width in these, over its radius over its distance
     const auto width = [&](const Item& i) { // 0: not known; without an end where the eye is within it
