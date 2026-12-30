@@ -40,20 +40,30 @@ public:
     }
     SDL_GPUBuffer* buffer(std::uint64_t which) override {
         const auto [i, is_new] = buffers_.try_emplace(which);
+        if (!is_new) return i->second;
         const auto bytes = capture_.buffer(which);
-        if (!is_new || bytes.empty()) return i->second;
+        if (bytes.empty()) return nullptr;
         return i->second = make(bytes);
     }
     Shared shared(const Item& i) override {
         const auto [s, is_new] = shared_.try_emplace({i.mesh.vertices, i.count});
+        if (!is_new) return s->second;
         const auto bytes = capture_.buffer(i.mesh.vertices);
-        if (!is_new || bytes.size() < std::size_t(i.count) * 24) return s->second;
+        if (bytes.size() < std::size_t(i.count) * 24) return s->second;
         const auto w = gt3r::render::welded(bytes.first(std::size_t(i.count) * 24), 24, 16, 20);
-        s->second.wide = w.vertices.size() / 24 > 65535;
+        const bool wide = s->second.wide = w.vertices.size() / 24 > 65535;
         const std::vector<std::uint16_t> narrow(w.indices.begin(), w.indices.end());
-        const std::uint64_t name = ~(std::uint64_t(1) << 40) - 2 * shared_.size(); // (no buffers of the game's)
-        buffers_[name] = s->second.vertices = make(w.vertices);
-        buffers_[name - 1] = s->second.indices = make(s->second.wide ? std::as_bytes(std::span(w.indices)) : std::as_bytes(std::span(narrow)));
+        const auto indices = wide ? std::as_bytes(std::span(w.indices)) : std::as_bytes(std::span(narrow));
+        Pool& p = pools_[wide];
+        if (p.vertices_used + w.vertices.size() > p.room || p.indices_used + indices.size() > p.room || !p.vertices) {
+            p = {nullptr, nullptr, std::max({std::size_t(1) << 24, w.vertices.size(), indices.size()}), 0, 0};
+            const std::uint64_t name = ~(std::uint64_t(1) << 40) - 2 * shared_.size(); // (no buffers of the game's)
+            buffers_[name] = p.vertices = make({}, p.room), buffers_[name - 1] = p.indices = make({}, p.room);
+        }
+        s->second.vertices = p.vertices, s->second.indices = p.indices;
+        s->second.first_vertex = std::int32_t(p.vertices_used / 24), s->second.first_index = std::uint32_t(p.indices_used / (wide ? 4 : 2));
+        write(p.vertices, p.vertices_used, w.vertices), write(p.indices, p.indices_used, indices);
+        p.vertices_used += w.vertices.size(), p.indices_used += (indices.size() + 3) & ~std::size_t(3);
         return s->second;
     }
     Simpler simpler(const Item& i, int across) override {
@@ -102,16 +112,19 @@ public:
     }
 
 private:
-    SDL_GPUBuffer* make(std::span<const std::byte> bytes) {
-        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(bytes.size()), 0};
+    SDL_GPUBuffer* make(std::span<const std::byte> bytes, std::size_t room = 0) {
+        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(std::max(bytes.size(), room)), 0};
         SDL_GPUBuffer* const b = SDL_CreateGPUBuffer(device_, &info);
         if (!b) throw std::runtime_error(std::string("cannot make a buffer: ") + SDL_GetError());
+        if (!bytes.empty()) write(b, 0, bytes);
+        return b;
+    }
+    void write(SDL_GPUBuffer* b, std::size_t at, std::span<const std::byte> bytes) {
         upload(bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
             const SDL_GPUTransferBufferLocation from{up, 0};
-            const SDL_GPUBufferRegion to{b, 0, Uint32(bytes.size())};
+            const SDL_GPUBufferRegion to{b, Uint32(at), Uint32(bytes.size())};
             SDL_UploadToGPUBuffer(copy, &from, &to, false);
         });
-        return b;
     }
     template <class F> void upload(std::span<const std::byte> bytes, const F& work) {
         const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, Uint32(bytes.size()), 0};
@@ -125,6 +138,7 @@ private:
         SDL_SubmitGPUCommandBuffer(cmd);
         SDL_ReleaseGPUTransferBuffer(device_, up);
     }
+    struct Pool { SDL_GPUBuffer *vertices = nullptr, *indices = nullptr; std::size_t room = 0, vertices_used = 0, indices_used = 0; } pools_[2]; // the ground's, with short indices and with wide ones
     SDL_GPUDevice* device_;
     const Capture& capture_;
     std::unordered_map<std::uint64_t, SDL_GPUBuffer*> buffers_;
@@ -159,6 +173,7 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
         if (all || n == "dark") c.lean = c.dark = true;
         if (n == "dark=0") { c.dark = false; continue; }
+        if (n == "combine=0") { c.combine = false; continue; }
         if (n == "moving-parts=0") { c.moving_parts = false; continue; }
         if (n == "nearest-first=0") { c.nearest_first = false; continue; }
         if (n == "shadow-turns=0") { c.shadow_turns = false; continue; }

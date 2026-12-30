@@ -32,7 +32,8 @@ public:
     struct Simpler { SDL_GPUBuffer* indices = nullptr; std::uint32_t count = 0; bool known = false; };
     virtual Simpler simpler(const Item&, int /*across*/) { return {}; }
     // A piece of ground with its corners shared (the engine's render/weld.h; bytes 16 to 19 of each are not read by our shaders); none: it is drawn as it is.
-    struct Shared { SDL_GPUBuffer *vertices = nullptr, *indices = nullptr; bool wide = false; };
+    // Many pieces may be in the same two buffers: what is there is then drawn at once.
+    struct Shared { SDL_GPUBuffer *vertices = nullptr, *indices = nullptr; std::uint32_t first_index = 0; std::int32_t first_vertex = 0; bool wide = false; };
     virtual Shared shared(const Item&) { return {}; }
 };
 
@@ -49,6 +50,7 @@ struct Cuts {
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
+    bool combine = true;        // copies of a mesh in one draw
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
@@ -85,7 +87,24 @@ private:
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
-    Resources::Simpler simpler(const Item& i, const Many* many, float width, Resources& resources) const;
+    // Copies of a mesh that are drawn at once; where they are: rows_, four rows each, from `first` on.
+    struct Copies { const Item* item = nullptr; int across = 0; std::uint32_t lit_by = 0; bool solid = false; std::uint32_t first = 0, count = 0; std::vector<const Item*> all; };
+    using Plan = std::vector<Copies>;
+    enum class By { Look, Shape, Order }; // what one draw's copies share: all; for shadows, the shape, and the color's holes if it has any; as Look, but only one after another
+    struct Wanted { const Item* item; int across; std::uint32_t lit_by; };
+    struct Stretch { const Item* item = nullptr; bool dark = false; Resources::Shared in; std::uint32_t first = 0, count = 0; }; // of the ground: draws in commands_, or if it shares no buffers one piece, `first` where it is
+    std::vector<Stretch> plan_ground(const std::vector<std::pair<const Item*, bool>>& items, bool alike, Resources& resources); // with `dark`; alike: whatever their materials are
+    void draw_ground(SDL_GPURenderPass* pass, const Stretch& pieces, Resources& resources);
+    std::vector<SDL_GPUIndexedIndirectDrawCommand> commands_;
+    std::vector<Stretch> shadow_ground_[3];
+    // A buffer written anew each frame.
+    struct Fresh { SDL_GPUBuffer* buffer = nullptr; SDL_GPUTransferBuffer* up = nullptr; std::uint32_t room = 0; };
+    void upload(SDL_GPUCommandBuffer* cmd, Fresh& to, std::span<const std::byte> bytes, SDL_GPUBufferUsageFlags usage);
+    Fresh rows_there_, commands_there_;
+    Plan plan(const std::vector<Wanted>& items, By by, const Scene& scene, Resources& resources);
+    void plan_shadows(const Scene& scene, Resources& resources);
+    bool turn(int square) const { return !cuts_.shadow_turns || !squared_ || !square || square == 1 + int(frame_ & 1); } // it is drawn in this frame
+    int across(float width) const; // how finely what is so many pixels wide is to be drawn (Resources::simpler); 0: whole
     void draw_piece(SDL_GPURenderPass* pass, const Item& i, SDL_GPUBuffer* vertices, Resources& resources);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
@@ -96,7 +115,6 @@ private:
     void draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time);
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
-    void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both, bool dark = false); // shadow: 1 with holes, 2 without
     void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one
     SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false, Depth when = Depth::Both); // once: a picture that is not an eye's, drawn once for both
@@ -104,7 +122,7 @@ private:
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_frag_ = nullptr;
+    SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
     SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr; // Cuts::dark
     SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
@@ -145,9 +163,8 @@ private:
     std::uint32_t nebula_frame_ = 0; // the same of the nebulae's; and of which system it is
     float nebula_of_ = 0;
     std::uint32_t cloud_frame_ = 0; // since the map was begun
-    SDL_GPUBuffer* bones_ = nullptr;
-    SDL_GPUTransferBuffer* bones_up_ = nullptr;
-    std::uint32_t bones_room_ = 0; // bytes
+    std::vector<std::array<float, 4>> rows_; // the scene's bones, then where the copies are
+    Plan shadow_plans_[3];
     SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* particles_ = nullptr;
     SDL_GPUBuffer* particle_buffer_ = nullptr;

@@ -128,6 +128,18 @@ filtering (the ground blurs far off), 0.2 with the plain history filter where th
 
 What is left of the scene is mostly not light: 8.3 of about 12.8 ms go with no lighting at all (sorting into tiles 2.2, the tiles' loading and storing 1, the ground's pictures 1.5). The upscaler takes 4.5 ms, of which reading one sample and writing the results are 2.3.
 
+**Fewer draws** (`combine`, on for every renderer): the usual spot at 0.5 from about 1900 draws a frame to 940, the processor's time from 8.05 to 6.0 ms (15.4 to 10.5 million cycles), the GPU's from 22.3 to 21.95, all of it in the shadows. The picture is the same, but for
+a level of 255 where two things touch.
+
+- Copies of a mesh with the same material, lamps and detail are one draw; for shadows the material does not count where its texture has no holes. A buffer written each frame (`rows_`) has where each is, read as a vertex attribute by instance: read as a storage buffer
+  by the instance's number it cost the ground's draws 0.6 ms of the GPU.
+- The ground's pieces are in two shared buffers and drawn by one indirect call for each material (284 pieces, and 350 more in the shadows' squares).
+- What casts a shadow, or has its depth drawn first, reads the places' buffer alone.
+- Sorting the triangles into tiles did not get cheaper: that goes with the triangles and their corners, not with the draws.
+- `combine=0` is not how it was before (each thing goes the new way alone, and that is slower than either).
+
+What is left of the processor's time is mostly the driver's: about 450 different objects, each with twelve textures to be told of.
+
 The first setting of a run is always a little faster than the later ones, so repeat it at the end.
 
 To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene
