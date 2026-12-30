@@ -28,7 +28,12 @@ static pthread_mutex_t queues = PTHREAD_MUTEX_INITIALIZER; // (we submit too, so
 static void open_render(void) {
     const char* file = getenv("NMS_RENDER");
     if (!file || render) return;
-    void* l = dlopen(strchr(file, '/') ? file : "out/render/libnms_render.so", RTLD_NOW | RTLD_LOCAL);
+#ifdef __ANDROID__
+    const char* const usual = "libmain.so"; // (the app this runs in)
+#else
+    const char* const usual = "out/render/libnms_render.so";
+#endif
+    void* l = dlopen(strchr(file, '/') ? file : usual, RTLD_NOW | RTLD_LOCAL);
     const NmsRender* (*of)(void) = l ? (const NmsRender* (*)(void))dlsym(l, "nms_render") : NULL;
     if (of) render = of(), scene_render(render); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
 }
@@ -38,7 +43,11 @@ uint32_t vulkan_frame(void) { return frames; }
 
 static void* host(const char* name) {
     if (!library) {
+#ifdef __ANDROID__
+        library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#else
         library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
         if (!library) return NULL;
         get = (PFN_vkGetInstanceProcAddr)dlsym(library, "vkGetInstanceProcAddr");
     }

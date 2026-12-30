@@ -12,11 +12,13 @@
 #include <unistd.h>
 
 static char game[PATH_MAX], home[PATH_MAX], here[600] = "C:\\nms\\Binaries";
+void quality_begin(const char* game); // quality.c
 void files_begin(const char* program) {
     char at[PATH_MAX];
     if (!realpath(program, at)) abort();
     for (int i = 0; i < 2; i++) *strrchr(at, '/') = 0;
     strcpy(game, at);
+    quality_begin(game);
     const char* h = getenv("NMS_HOME");
     mkdir(h ? h : "nms-home", 0755);
     if (!realpath(h ? h : "nms-home", home)) abort();

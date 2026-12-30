@@ -252,9 +252,11 @@ More is to be had from the icons and the sheets at half size, made when they are
 - The package is not needed: each of its 28,550 sounds is there as a file too, and neither a start to the menu nor one to a planet reads any of it (`NMS_READS=<file>` writes down what is read: 1.09 GB to the menu, 2.03 GB with the planet).
 - With no texture level above 2048: 21.8 GB in all; above 1024: 13.6 (13.8 with the sheets below kept whole); above 512: 8.3 (all without the package). In captured daylight scenes at the headset's size 1024 cannot be told from the full ones; 512 blurs the ground (`NMS_TEXELS=<n>` for `scene_view`).
 - **How** (`tools/setup/slim.py <game folder> <record> <out folder>`, 40 s): 33.5 GB become 14.1. The levels are filled with zeros, and the files keep their size and header: textures made smaller outright were loaded, but the ground came out wrong and they stayed at their smallest.
-  With TextureQuality Low the game asks for nothing above 1024, but for sheets of one size (interface, effects), which stay whole. The package of sounds goes, and so do the libraries, which the runtime does not load.
+  Sheets of one size (interface, effects) stay whole. The package of sounds goes, and so do the libraries, which the runtime does not load.
 - **Checked**: all 197,028 files against the full copy (the same but for the 5,818 with levels left out); three planets in VR from the small copy alone, where no texture was loaded in a size that is left out. Not tried: a station, space, a freighter.
-- Open: with a higher TextureQuality, which the game's own menu offers, the levels left out would show as black. The runtime does not hold it at Low yet.
+- **The cap**: TextureQuality is a number of levels to leave out (Low 2, Medium 1, High 0, Ultra -10), asked for in one place, `142C58D30`. `slim.py` leaves a note in the copy (`slim`: `most 1024`), and `runtime/quality.c` never lets that number fall below what the note needs. With the settings at Ultra
+  nothing was loaded that is not there. Which copy to offer as the usual one, 1024, 2048 (about 22 GB) or whole, is to be decided by memory and looks on the headset.
+- Low leaves out two levels of every texture: one of 2048 comes out at 512, though the small copy has 1024. Going by the size of each instead would use what is there. Not tried.
 - Archives: a chunk that does not get smaller has to be stored as it is; a larger one runs over the game's buffer. Stronger zstd saves 3 to 7% more.
 - The game fills a texture's small levels first and the larger ones once it is asked for; until then they hold what was in that memory. So we show an image from the largest level on that was copied into (`Live::filled`), and ask for the pictures of a full-eye effect while it shows (`Live::asks`).
   Before, a hazard's haze was noise with TextureQuality Low.
@@ -271,7 +273,7 @@ The small eyes are the default with our renderer. With all of the game's drawing
 |---|---|---|
 | 0. Feasibility | Lifter (above); the PC game measured in VR: memory, CPU a frame, draws, terrain's compute; the cut between engine and renderer | Lifted code matches on the Quest; the numbers fit 8 GB and 27.8 ms, or it is known what must give |
 | 1. Scene viewer | The game's models, materials and one captured patch of planet in our renderer; motion pass with the TAA | Walked in the headset at 36/72, 120% |
-| 2. Headless | All of it lifted; on the PC, then on ARM64; renderer, network and audio stubbed | A save loads and ticks on the Quest |
+| 2. Headless | All of it lifted; on the PC, then on ARM64; renderer, network and audio stubbed | A save loads and ticks on the Quest. **ARM64 so far**: linked, and starts in an emulator up to Vulkan (docs/QUEST.md, "The game itself") |
 | 3. Joined | Live scene, terrain, UI; OpenVR answered from OpenXR | On foot on one planet in VR |
 | 4. The game | Ships, space, stations, bases, weather; saves | An evening's play without a crash |
 

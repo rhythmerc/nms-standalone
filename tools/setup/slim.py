@@ -1,7 +1,7 @@
 """A smaller copy of the player's game, for the headset: python slim.py <game folder> <record> <out folder> [--most 1024] [--jobs 6] [--only NAME ...]
 
 Left out: levels of textures wider or higher than --most (docs/PLAN.md, "Files"), the package of sounds that are there as files too, and what
-the runtime does not read (libraries, Steam's, caches). The game must run with TextureQuality Low: it then asks for none of those levels.
+the runtime does not read (libraries, Steam's, caches). A note in the copy, `slim`, says so to the runtime, which then has the game ask for none of them.
 
 A texture keeps its size and header, as the game goes by them; the levels are zeros, which take next to no room. So everything stays where it was
 in an archive, and chunks without a change are copied as they are. The record (owned.py) says that the copy this is made from is whole and the
@@ -100,5 +100,6 @@ if __name__ == '__main__':
     for _, to, _ in jobs: os.makedirs(os.path.dirname(to), exist_ok=True)
     jobs.sort(key=lambda j: -os.path.getsize(j[0]))
     with concurrent.futures.ProcessPoolExecutor(a.jobs) as pool: done = list(pool.map(one, jobs))
+    with open(os.path.join(a.out, 'slim'), 'w') as f: f.write('most %d\n' % a.most)  # (the runtime goes by it: quality.c)
     for name, was, now in done[:8]: print('%-36s %6d -> %5d MB' % (name, was / 1e6, now / 1e6))
     print('%d files, %.2f -> %.2f GB, %.0f s' % (len(done), sum(d[1] for d in done) / 1e9, sum(d[2] for d in done) / 1e9, time.time() - began))

@@ -25,6 +25,7 @@
 
 #include <SDL3/SDL.h>
 #ifdef SDL_PLATFORM_ANDROID
+#include "tools/game_host.h"
 #include <SDL3/SDL_main.h>
 #include <unistd.h>
 #endif
@@ -371,6 +372,9 @@ int main(int argc, char** argv) {
 #endif
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
     int status = 1;
+#ifdef SDL_PLATFORM_ANDROID
+    if (!args.empty() && args[0] == "game") return nms::host_game(files, args);
+#endif
     try { status = run(read(args)); } catch (const std::exception& e) { std::printf("headset_view: %s\n", e.what()); }
     std::fflush(stdout);
     SDL_Quit();

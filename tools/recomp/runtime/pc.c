@@ -1,14 +1,12 @@
-// The lifted NMS.exe on a PC (Linux), as far as it goes: the player's image at its own address (data only: none of its code can run), calls to
+// The lifted NMS.exe on a PC (Linux) and on the headset, as far as it goes: the player's image at its own address (data only: none of its code can run), calls to
 // any address, imports that say their names, and a cpuid without AVX.
 //   nms_pc <Binaries/NMS.exe> --start <record>        the game, from its own start; the record is tools/setup/owned.py's, which wants a whole copy
 //   nms_pc <Binaries/NMS.exe> [address in hex ...]    each address: that function called with nothing, and what it gave
 #define _GNU_SOURCE
 #include "nms.h"
 #include "windows.h"
-#include <cpuid.h>
-#include <execinfo.h>
-#include <signal.h>
-#include <ucontext.h>
+#include "machine.h"
+#include "unaligned.h"
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/mman.h>
@@ -29,21 +27,23 @@ __thread uint16_t guest_x87_control = 0x27F;
 // The lifted functions this thread is in: names.sh turns them into the game's addresses.
 static void where(void) {
     void* at[48];
-    extern const char __executable_start;
-    const int n = backtrace(at, 48);
+    const int n = stack_up(at, 48);
     fprintf(stderr, "[%u] frames:", thread_number);
-    for (int i = 0; i < n; i++) fprintf(stderr, " +%#lx", (uintptr_t)at[i] - (uintptr_t)&__executable_start);
+    for (int i = 0; i < n; i++) fprintf(stderr, " +%#lx", (uintptr_t)at[i] - code_start());
     fprintf(stderr, "\n");
 }
 static pthread_mutex_t reporting = PTHREAD_MUTEX_INITIALIZER; // (the first to stop is the one that says why)
 static __thread int faulted;
 static void fault(int number, siginfo_t* info, void* context) {
+#ifdef __aarch64__
+    const uint64_t was = fault_at(context);
+    if (number == SIGBUS && finish_unaligned(info, context)) { settle_unaligned(was); return; }
+#endif
     if (faulted++) { fprintf(stderr, "(and again while saying so)\n"); _exit(139); }
     pthread_mutex_lock(&reporting);
     fprintf(stderr, "[%u] signal %d, address %p\n", thread_number, number, info->si_addr);
-    const uint64_t pc = (uint64_t)((ucontext_t*)context)->uc_mcontext.gregs[REG_RIP];
-    extern const char __executable_start;
-    fprintf(stderr, "[%u] frames: +%#lx\n", thread_number, pc - (uintptr_t)&__executable_start);
+    const uint64_t pc = fault_at(context);
+    fprintf(stderr, "[%u] frames: +%#lx\n", thread_number, pc - code_start());
     fprintf(stderr, "imports called before it, the last one first:");
     for (int i = 1; i <= 16 && i <= last_at; i++) fprintf(stderr, " %s", imports[last[(last_at - i) & 15]].name);
     fprintf(stderr, "\n");
@@ -66,10 +66,7 @@ __attribute__((noreturn)) void stop(const CPU* c, const char* what, uint64_t at)
     _exit(134);
 }
 void guest_trap(CPU* c, uint64_t at, const char* what) { stop(c, what, at); }
-void guest_pause(void) { __builtin_ia32_pause(); }
 void guest_syscall(CPU* c) { stop(c, "a system call", 0); }
-uint32_t guest_getcsr(void) { return __builtin_ia32_stmxcsr(); }
-void guest_mxcsr(CPU* c) { __builtin_ia32_ldmxcsr(c->mxcsr); }
 GuestJump* guest_jump(CPU* c) { stop(c, "setjmp", 0); }
 __attribute__((noinline)) uint64_t guest_gs(const CPU* c) { (void)c; return (uint64_t)(uintptr_t)thread_block; }
 
@@ -89,18 +86,6 @@ uint64_t import_named(const char* library, const char* name, int known) {
     }
     pthread_mutex_unlock(&adding);
     return MISSING + (uint64_t)i;
-}
-
-// What the lifter translates and no more: SSE4.2, no AVX, FMA, F16C or BMI, nor what AMD has beside them.
-void guest_cpuid(CPU* c) {
-    const uint32_t leaf = (uint32_t)c->rax;
-    uint32_t a = 0, b = 0, x = 0, d = 0;
-    __cpuid_count(leaf, (uint32_t)c->rcx, a, b, x, d);
-    if (leaf == 1) x &= ~(1u << 12 | 1u << 25 | 1u << 26 | 1u << 27 | 1u << 28 | 1u << 29 | 1u << 1); // FMA AES XSAVE OSXSAVE AVX F16C PCLMUL
-    if (leaf == 7) b = x = d = 0;
-    if (leaf == 0xd) a = b = x = d = 0;
-    if (leaf == 0x80000001) x &= ~(1u << 5 | 1u << 11 | 1u << 16 | 1u << 21); // LZCNT XOP FMA4 TBM
-    c->rax = a, c->rbx = b, c->rcx = x, c->rdx = d;
 }
 
 static int first_from(int i, uint64_t from) { // NMS_TRACE=<library>: its functions alone, once from each place
@@ -183,7 +168,13 @@ static int owned(const char* record) {
     return 1;
 }
 
-int main(int argc, char** argv) {
+#ifdef __ANDROID__
+#include <malloc.h>
+#endif
+__attribute__((visibility("default"))) int nms_run(int argc, char** argv) {
+#ifdef __ANDROID__
+    mallopt(M_BIONIC_SET_HEAP_TAGGING_LEVEL, M_HEAP_TAGGING_LEVEL_NONE); // (the game keeps things of its own in addresses' upper bits)
+#endif
     const int start = argc == 4 && !strcmp(argv[2], "--start");
     if (start && !owned(argv[3])) return fprintf(stderr, "no record of a whole copy of the game: run tools/setup/owned.py\n"), 3;
     if (argc < 2 || !load(argv[1])) return fprintf(stderr, "nms_pc <Binaries/NMS.exe, build 27085133> [address ...]\n"), 2;
@@ -195,7 +186,7 @@ int main(int argc, char** argv) {
     a.sa_sigaction = fault, a.sa_flags = SA_SIGINFO | SA_NODEFER | SA_ONSTACK;
     for (int k = 0; k < 5; k++) sigaction((int[]){SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT}[k], &a, NULL);
     void* warm[1];
-    backtrace(warm, 1); // (its first call loads a library)
+    stack_up(warm, 1); // (its first call may load a library)
     uint8_t* stack = thread_begin(STACK);
     printf("loaded: %u functions, %d imports\n", guest_count, import_count);
     for (int i = 2; i < argc; i++) {
@@ -211,3 +202,6 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+#ifndef NMS_LIBRARY
+int main(int argc, char** argv) { return nms_run(argc, argv); }
+#endif

@@ -26,7 +26,9 @@ endif()
 
 # The same in a headset, timed (src/tools/headset_view.cpp): the Quest app's libmain.so (android/), or a program for one on a PC.
 if(ANDROID)
-  add_library(main SHARED src/tools/headset_view.cpp ${DRAWS})
+  # With what the recompiled game needs of ours when the app hosts it (src/tools/game_host.cpp).
+  add_library(main SHARED src/tools/headset_view.cpp src/tools/game_host.cpp src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/live.cpp src/render/galaxy.cpp src/render/panels.cpp src/render/learned.cpp ${DRAWS})
+  target_include_directories(main SYSTEM PRIVATE third_party/vulkan)
   set(HEADSET_VIEW main)
 else()
   add_executable(headset_view src/tools/headset_view.cpp ${DRAWS})

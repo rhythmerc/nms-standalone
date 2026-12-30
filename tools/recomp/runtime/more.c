@@ -6,7 +6,7 @@
 #include <sys/random.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <ucontext.h>
+#include "machine.h"
 #include <unistd.h>
 
 static void fail(uint32_t error) { *(uint32_t*)(thread_block + 0x68) = error; }
@@ -15,7 +15,7 @@ static void m_one(CPU* c) { GIVE(1); }
 static void m_not_there(CPU* c) { fail(2); GIVE(0); }
 
 // ---- Fibers: each has a stack here, one for the game's code, and registers of its own
-typedef struct Fiber { uint64_t with; ucontext_t at; CPU cpu; uint8_t *stack, *game; uint64_t top, end, entry; } Fiber; // (`with` is first: GetFiberData reads it there)
+typedef struct Fiber { uint64_t with; Stack at; CPU cpu; uint8_t *stack, *game; uint64_t top, end, entry; } Fiber; // (`with` is first: GetFiberData reads it there)
 enum { FIBER_STACK = 2 << 20 };
 static __thread Fiber* running;
 __attribute__((noinline)) static void now(Fiber* f) {
@@ -23,8 +23,9 @@ __attribute__((noinline)) static void now(Fiber* f) {
     wr64(PTR(thread_block) + 0x20, PTR(f)), wr64(PTR(thread_block) + 8, f->top), wr64(PTR(thread_block) + 16, f->end);
 }
 __attribute__((noinline)) static Fiber* current(void) { return running; }
-static void fiber_main(uint32_t lo, uint32_t hi) {
-    Fiber* f = (Fiber*)((uint64_t)hi << 32 | lo);
+static void fiber_main(uint64_t with) {
+    Fiber* f = (Fiber*)with;
+    guest_mxcsr(&f->cpu);
     call_guest(&f->cpu, f->entry, f->with, 0, 0, 0);
     stop(&f->cpu, "a fiber's function that returns", f->entry);
 }
@@ -44,12 +45,10 @@ static void m_CreateFiberEx(CPU* c) { // (commit, reserve, flags, entry, with)
     if (f->stack == MAP_FAILED || f->game == MAP_FAILED) { fail(8); GIVE(0); }
     f->with = A(4), f->entry = A(3), f->end = PTR(f->game), f->top = f->end + room;
     f->cpu.mxcsr = c->mxcsr, f->cpu.rsp = f->top - 256 - 8;
-    getcontext(&f->at);
-    f->at.uc_stack.ss_sp = f->stack, f->at.uc_stack.ss_size = FIBER_STACK, f->at.uc_link = NULL;
-    makecontext(&f->at, (void (*)(void))fiber_main, 2, (uint32_t)PTR(f), (uint32_t)(PTR(f) >> 32));
+    stack_make(&f->at, f->stack, FIBER_STACK, fiber_main, PTR(f));
     GIVE(PTR(f));
 }
-static void m_SwitchToFiber(CPU* c) { Fiber *was = current(), *to = P(Fiber, 0); now(to); swapcontext(&was->at, &to->at); }
+static void m_SwitchToFiber(CPU* c) { Fiber *was = current(), *to = P(Fiber, 0); now(to); stack_switch(&was->at, &to->at); guest_mxcsr(c); }
 static void m_DeleteFiber(CPU* c) { Fiber* f = P(Fiber, 0); if (f->stack) munmap(f->stack, FIBER_STACK), munmap(f->game, f->top - f->end); free(f); }
 
 // ---- The processor and the system

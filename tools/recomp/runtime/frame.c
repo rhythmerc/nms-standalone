@@ -6,7 +6,7 @@
 #include "windows.h"
 #define VK_NO_PROTOTYPES
 #include <stdarg.h>
-#include <execinfo.h>
+#include "machine.h"
 #include <vulkan/vulkan_core.h>
 
 typedef struct { uint64_t of; char* text; size_t size, room; uint64_t bound; uint32_t w, h; } Buffer;
@@ -50,7 +50,7 @@ typedef struct { void* at[24]; int depth; uint32_t times, indirect; } Way;
 static Way ways[512];
 static void way(uint32_t indirect) {
     void* at[26];
-    const int n = backtrace(at, 26) - 2; // (without this and frame_note)
+    const int n = stack_up(at, 26) - 2; // (without this and frame_note)
     for (int i = 0; i < 512 && n > 0; i++) {
         if (ways[i].times && (ways[i].depth != n || memcmp(ways[i].at, at + 2, (size_t)n * sizeof *at))) continue;
         if (!ways[i].times) memcpy(ways[i].at, at + 2, (size_t)n * sizeof *at), ways[i].depth = n;
@@ -59,10 +59,9 @@ static void way(uint32_t indirect) {
     }
 }
 static void say_ways(void) {
-    extern const char __executable_start;
     for (int i = 0; i < 512 && ways[i].times; i++) {
         fprintf(stderr, "%u draws, %u of them indirect, frames:", ways[i].times, ways[i].indirect);
-        for (int k = 0; k < ways[i].depth; k++) fprintf(stderr, " +%#lx", (uintptr_t)ways[i].at[k] - (uintptr_t)&__executable_start);
+        for (int k = 0; k < ways[i].depth; k++) fprintf(stderr, " +%#lx", (uintptr_t)ways[i].at[k] - code_start());
         fprintf(stderr, "\n");
     }
 }

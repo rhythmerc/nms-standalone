@@ -1,7 +1,7 @@
 # On the headset
 
 `src/tools/headset_view.cpp` draws one captured frame of the game in a headset, over and over, both eyes in one pass, and says what it costs. It is there to choose
-what to cut for the Quest: the game itself does not run in it.
+what to cut for the Quest. The same app hosts the game itself: see the end.
 
 ## What it needs
 
@@ -171,3 +171,20 @@ To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto -
 has only what the game's camera saw, so write one down with a wide camera (`FoVOnFoot` 321 is 150 degrees); beyond that the ground ends. Everything stands still: it is one frame. "Up" is away from the planet's middle, not the world's y.
 
 **Planets differ**: scenes of six more were written down, each where a new game begins; of these only planet 4 has been timed.
+
+## The game itself
+
+**Not run on a headset yet.** What there is:
+
+- `tools/recomp/arm.sh out/all` compiles the lifted code (188 MB of objects), `tools/recomp/quest.sh out/all` links it with the runtime: `out/all/quest/libnms.so`, 157 MB. It is made from the game: it goes to your own headset beside the game's files, never into the app or the repository.
+- What a PC and the headset do differently is in `runtime/machine.c`: the processor's identity (SSE4.2, no more), rounding, the way up the stack, fibers. Reads and writes across 16 bytes: `unaligned.h`.
+- `src/tools/game_host.cpp`: the app copies `libnms.so` to its own storage (code does not run from anywhere else), and runs it on a thread of its own. The renderer is in the app's library, where the runtime finds it.
+- What the card lacks of the features and extensions the game asks for is named in the log and left out (`keep_what_is_there` in `device.cpp`).
+
+To put it there (`game` sends only what is missing, so it can be run again after a lost connection):
+
+    tools/quest/quest.sh game out/slim out/record out/all/quest/libnms.so <a settings folder, as NMS_HOME>
+    tools/quest/quest.sh play [NMS_FILES=1 ...]
+    tools/quest/quest.sh log
+
+**On a PC**: `qemu-aarch64-static out/all/quest/nms_static out/slim/Binaries/NMS.exe --start out/record` runs the same ARM64 code. It has no Vulkan, so the game ends with its own message that it wants Vulkan 1.1; what it says up to there is what the PC build says.

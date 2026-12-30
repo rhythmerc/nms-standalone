@@ -57,6 +57,25 @@ void add_features(VkPhysicalDeviceFeatures& to, const VkPhysicalDeviceFeatures& 
     for (size_t k = 0; k < sizeof to / sizeof *a; k++) a[k] |= b[k];
 }
 
+// What the card does not have is named and left out: the game's own drawing, which would want it, is mostly not done.
+void keep_what_is_there(VkPhysicalDevice card, VkPhysicalDeviceFeatures& features, std::vector<const char*>& extensions) {
+    VkPhysicalDeviceFeatures has{};
+    instance_function<PFN_vkGetPhysicalDeviceFeatures>("vkGetPhysicalDeviceFeatures")(card, &has);
+    auto* const want = reinterpret_cast<VkBool32*>(&features);
+    const auto* const can = reinterpret_cast<const VkBool32*>(&has);
+    for (size_t k = 0; k < sizeof has / sizeof *can; k++) if (want[k] && !can[k]) want[k] = VK_FALSE, std::fprintf(stderr, "render: the card is without feature %zu of VkPhysicalDeviceFeatures\n", k);
+    const auto list = instance_function<PFN_vkEnumerateDeviceExtensionProperties>("vkEnumerateDeviceExtensionProperties");
+    uint32_t n = 0;
+    list(card, nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> all(n);
+    list(card, nullptr, &n, all.data());
+    std::erase_if(extensions, [&](const char* name) {
+        const bool gone = std::none_of(all.begin(), all.end(), [&](const VkExtensionProperties& e) { return !std::strcmp(e.extensionName, name); });
+        if (gone) std::fprintf(stderr, "render: the card is without %s\n", name);
+        return gone;
+    });
+}
+
 // ---- What SDL gets in place of the driver's own
 
 VkResult create_instance(const VkInstanceCreateInfo* asked, const VkAllocationCallbacks*, VkInstance* made) {
@@ -120,6 +139,7 @@ VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, c
     }
     std::vector<const char*> extensions;
     for (const VkDeviceCreateInfo* i : {game_device, asked}) add(extensions, i->ppEnabledExtensionNames, i->enabledExtensionCount);
+    keep_what_is_there(card, features, extensions);
     info.enabledExtensionCount = uint32_t(extensions.size()), info.ppEnabledExtensionNames = extensions.data();
     info.pEnabledFeatures = &features;
     // The queues: the first of its family is SDL's, and the game's.
@@ -267,7 +287,9 @@ void open() {
     dladdr(reinterpret_cast<void*>(&open), &about);
     SDL_SetHint(SDL_HINT_VULKAN_LIBRARY, about.dli_fname);
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#ifndef SDL_PLATFORM_ANDROID
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen"); // (no window yet, on the PC)
+#endif
     std::unique_ptr<gt3r::render::GpuContext> made;
     if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         gt3r::render::GpuOptions options;
@@ -288,7 +310,11 @@ void open() {
 VkResult make_instance(const VkInstanceCreateInfo* asked, pthread_mutex_t* queue, VkInstance* made) {
     std::unique_lock hold(lock);
     if (the_instance) return *made = the_instance, VK_SUCCESS;
+#ifdef SDL_PLATFORM_ANDROID
+    void* const library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#else
     void* const library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
     loader = library ? reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr")) : nullptr;
     if (!loader) return VK_ERROR_INITIALIZATION_FAILED;
     game_instance = asked, queue_lock = queue;

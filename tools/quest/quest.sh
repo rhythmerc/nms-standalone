@@ -4,6 +4,8 @@
 #   tools/quest/quest.sh install                puts it on the headset
 #   tools/quest/quest.sh push <packed scene> [name]  a scene of your own copy (pack.py), into the app's own storage; SCENE=<name> before `run` picks it (scene)
 #   tools/quest/quest.sh run [options...]       starts it; the options are headset_view's
+#   tools/quest/quest.sh game <slim copy> <record> <libnms.so> <settings>  your own game (docs/QUEST.md) into the app's own storage: only what is new; `code <libnms.so>` that alone
+#   tools/quest/quest.sh play [NAME=value...]  starts the game; the values are the runtime's and the renderer's
 #   tools/quest/quest.sh log | stop
 set -e
 cd "$(dirname "$0")/../.."
@@ -35,7 +37,35 @@ run)
   rm -f "$args"
   adb shell am start -n $PKG/.ViewerActivity
   ;;
+game|code)
+  if [ "$1" = code ]; then [ -f "$2" ] || { echo "usage: tools/quest/quest.sh code <libnms.so>" >&2; exit 2; }
+  else
+    [ -f "$2/Binaries/NMS.exe" ] && [ -f "$2/slim" ] && [ -f "$3" ] && [ -f "$4" ] && [ -d "$5" ] || { echo "usage: tools/quest/quest.sh game <slim copy> <record> <libnms.so> <settings>" >&2; exit 2; }
+    # (adb push cannot make folders in the app's storage; the shell can.)
+    (cd "$2" && find . -type d) | sed "s|^\.|$DIR/game|" | while read -r d; do adb shell "mkdir -p '$d'" < /dev/null; done
+    (cd "$2" && find . -type f -printf '%s %P\n') | sort -n | while read -r size name; do
+      [ "$(adb shell "stat -c %s '$DIR/game/$name' 2>/dev/null" < /dev/null)" = "$size" ] && continue
+      adb push "$2/$name" "$DIR/game/$name.part" < /dev/null && adb shell "mv '$DIR/game/$name.part' '$DIR/game/$name'" < /dev/null || exit 1
+    done || { echo "it did not all arrive: run this again to go on" >&2; exit 1; }
+    adb push "$3" "$DIR/record"
+    # (Settings and saves only the first time: what was played there stays.)
+    adb shell "[ -d '$DIR/home' ]" || (cd "$5" && find . -type d | sed "s|^\.|$DIR/home|" | while read -r d; do adb shell "mkdir -p '$d'" < /dev/null; done
+      find . -type f | while read -r name; do adb push "$name" "$DIR/home/${name#./}" < /dev/null; done)
+    set -- code "$4"
+  fi
+  adb push "$2" "$DIR/libnms.so.part" && adb shell "mv '$DIR/libnms.so.part' '$DIR/libnms.so' && chmod -R a+rwX '$DIR'"
+  ;;
+play)
+  shift
+  args=$(mktemp)
+  printf '%s\n' game "$@" > "$args"
+  adb shell am force-stop $PKG
+  adb shell "rm -f '$DIR/viewer.log'"
+  adb push "$args" "$DIR/args.txt" > /dev/null
+  rm -f "$args"
+  adb shell am start -n $PKG/.ViewerActivity
+  ;;
 log) adb shell cat "$DIR/viewer.log" ;;
 stop) adb shell am force-stop $PKG ;;
-*) sed -n '2,8p' "$0"; exit 2 ;;
+*) sed -n '2,10p' "$0"; exit 2 ;;
 esac
