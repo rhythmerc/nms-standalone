@@ -20,11 +20,12 @@ void main() {
     const float behind = v_how.w / max(texelFetch(solid, AT_PIXEL, 0).r + v_how.z, 1e-7) - v_world.w;
     if (behind <= 0.0) discard;
     const vec4 t = mix(texture(color_map, vec3(v_uv.xy, 0.0)), texture(color_map, vec3(v_uv.zw, 0.0)), v_how.x) * v_color;
-    const float a = clamp(t.a * clamp(v_world.w * 0.07, 0.0, 1.0) * clamp(behind * v_how.y, 0.0, 1.0), 0.0, 1.0);
+    const float a = clamp(t.a * (v_how.y < 0.0 ? clamp(v_world.w * 0.07, 0.0, 1.0) : 1.0) * clamp(behind * abs(v_how.y), 0.0, 1.0), 0.0, 1.0);
     if (a < 0.0026) discard;
     const vec3 c = t.rgb * (v_sun + v_lamps); // (the game takes their Rec. 709 for what the picture has)
     if (added.x > 0.0) {
         glows(c * a, 0.0);
-        o_color = vec4(max(shown(toned(c * a)) - shown(vec3(0.0)), 0.0), 0.0), o_bright.a = 0.0;
+        o_color = vec4(laid_over(c * a), 0.0), o_bright.a = 0.0;
+        o_color.a = laid_depth(o_color.rgb, texelFetch(solid, AT_PIXEL, 0).r);
     } else o_color = vec4(seen(hazed(c, v_world.xyz), v_world.xyz, 0.0) * a, a), o_bright *= a;
 }

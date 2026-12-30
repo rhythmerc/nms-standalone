@@ -296,7 +296,8 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
             part(cmd, "what comes before the scene"), renderer_->part_done = part;
         }
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) check_counts(scene);
-        const TemporalOptions how;
+        TemporalOptions how;
+        how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
         temporal_->resolve(cmd, views, both_ ? both_ : target, how);

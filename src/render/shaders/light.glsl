@@ -266,3 +266,11 @@ vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
 #endif
     return c;
 }
+// What light adds to the picture, laid over what is not known here: taken to be a ground of middling brightness under the light there is. (Over
+// black it would come out too bright, and in another hue: the game adds it before its last passes.)
+vec3 laid_over(vec3 c) {
+    const vec3 under = 0.2 * (all_round(up.xyz, 0.0) + sun_color.rgb * max(dot(sun.xyz, up.xyz), 0.0));
+    return max(shown(toned(under + c)) - shown(toned(under)), 0.0);
+}
+// The alpha of what does so, for a pipeline that keeps the least: the depth of what is behind, below 0, by which the upscaler (shaders/temporal.frag) knows not to trust its history.
+float laid_depth(vec3 c, float behind) { return max(c.r, max(c.g, c.b)) > 0.02 ? -max(behind, 1e-6) : 6e4; }

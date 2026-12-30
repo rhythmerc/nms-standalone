@@ -1,6 +1,6 @@
 // OpenVR for the lifted game: the five interfaces it asks for (SDK 2.15.6), answered here. What it draws for the headset is not used: our renderer draws the eyes.
 //   NMS_VR=sim   a headset and controllers made up here; NMS_VR=xr: those of an OpenXR runtime, by way of our renderer (NMS_RENDER=1)
-//   NMS_HANDS=<frame>:<left|right>.<trigger|grip|lower|upper|stick|x|y|up|left>=<value>,<frames>;...    the made-up controllers' input (up, left: turned by degrees); frames as of NMS_MOUSE
+//   NMS_HANDS=<frame>:<left|right>.<trigger|grip|lower|upper|stick|x|y|up|left|px|py|pz>=<value>,<frames>;...    the made-up controllers' input (up, left: turned by degrees; px, py, pz: moved right, up and back by meters); frames as of NMS_MOUSE
 //   NMS_HEAD=<degrees a frame>   the made-up head turns
 #define _GNU_SOURCE
 #include "windows.h"
@@ -33,9 +33,11 @@ static TrackedDevicePose_t poses[3];
 static pthread_mutex_t posing = PTHREAD_MUTEX_INITIALIZER;
 static const float kWhole[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
 static void made_up(NmsHeadset* h) {
-    static const struct { const char* name; int at; } all[] = {{"trigger", 0}, {"grip", 1}, {"x", 2}, {"y", 3}, {"lower", 4}, {"upper", 5}, {"stick", 6}, {"up", 7}, {"left", 8}};
+    static const struct { const char* name; int at; } all[] = {{"trigger", 0}, {"grip", 1}, {"x", 2}, {"y", 3}, {"lower", 4}, {"upper", 5}, {"stick", 6}, {"up", 7}, {"left", 8}, {"px", 9}, {"py", 10}, {"pz", 11}};
     const uint32_t frame = vulkan_frame();
     float turns[2][2];
+    static const struct { float x, y, z; } kShoulders = {0.2f, 1.3f, -0.35f}; // (a little below them, ahead)
+    float places[2][3] = {{-kShoulders.x, kShoulders.y, kShoulders.z}, {kShoulders.x, kShoulders.y, kShoulders.z}};
     const char* turn = getenv("NMS_HEAD");
     const float a = turn ? (float)(atof(turn) * frame * M_PI / 180) : 0;
     h->on = 1;
@@ -45,9 +47,6 @@ static void made_up(NmsHeadset* h) {
         memset(d, 0, sizeof *d);
         d->here = 1;
         turns[k][0] = turns[k][1] = 0;
-        const float x = k ? 0.2f : -0.2f, z = -0.35f; // (a little below the shoulders, ahead)
-        memcpy(d->hold, (float[12]){cosf(a), 0, sinf(a), cosf(a) * x + sinf(a) * z, 0, 1, 0, 1.3f, -sinf(a), 0, cosf(a), -sinf(a) * x + cosf(a) * z}, sizeof d->hold);
-        memcpy(d->aim, d->hold, sizeof d->aim);
     }
     for (const char* s = getenv("NMS_HANDS"); s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
         unsigned at, hold; char side[8], name[12]; float v;
@@ -58,12 +57,13 @@ static void made_up(NmsHeadset* h) {
             if (all[k].at < 2) (&d->trigger)[all[k].at] = v;
             else if (all[k].at < 4) d->stick[all[k].at - 2] = v;
             else if (all[k].at < 7) { if (v > 0) d->pressed |= 1u << (all[k].at - 4); }
-            else turns[side[0] == 'r'][all[k].at - 7] = v * (float)M_PI / 180;
+            else if (all[k].at < 9) turns[side[0] == 'r'][all[k].at - 7] = v * (float)M_PI / 180;
+            else places[side[0] == 'r'][all[k].at - 9] += v;
         }
     }
     for (int k = 0; k < 2; k++) {
-        const float u = turns[k][0], l = turns[k][1] - a, su = sinf(u), cu = cosf(u), sl = sinf(l), cl = cosf(l);
-        for (float* m = h->hand[k].hold; m; m = m == h->hand[k].hold ? h->hand[k].aim : NULL) m[0] = cl, m[1] = sl * su, m[2] = sl * cu, m[4] = 0, m[5] = cu, m[6] = -su, m[8] = -sl, m[9] = cl * su, m[10] = cl * cu;
+        const float u = turns[k][0], l = turns[k][1] - a, su = sinf(u), cu = cosf(u), sl = sinf(l), cl = cosf(l), *p = places[k];
+        for (float* m = h->hand[k].hold; m; m = m == h->hand[k].hold ? h->hand[k].aim : NULL) m[0] = cl, m[1] = sl * su, m[2] = sl * cu, m[4] = 0, m[5] = cu, m[6] = -su, m[8] = -sl, m[9] = cl * su, m[10] = cl * cu, m[3] = cosf(a) * p[0] + sinf(a) * p[2], m[7] = p[1], m[11] = -sinf(a) * p[0] + cosf(a) * p[2];
     }
 }
 static void quest(NmsHeadset* h) { // (until a real one says otherwise: about what a Quest 3 has)

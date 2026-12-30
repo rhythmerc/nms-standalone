@@ -42,6 +42,7 @@ bool wanted(const List& l) {
     if (l.casts() || l.around() || l.panel()) return true;
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
+    if (l.kind == List::Lines) return l.context == "LIGHTING";
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
@@ -135,7 +136,7 @@ static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
         all[k].resize(count);
         if (!from || !memory.read(from, all[k].data(), count * sizeof all[k][0])) return e;
     }
-    e.material = memory.get<Address>(at + 0xe0);
+    e.material = memory.get<Address>(at + 0xe0), e.air = true;
     if (!s.materials.contains(e.material)) s.materials[e.material] = material_of(memory, e.material);
     const Material& m = s.materials.at(e.material);
     if (const auto more = memory.get<Address>(at + 0xd0)) e.soft = memory.get<float>(more + 0xd4);
@@ -197,6 +198,32 @@ static Emitter emitter_node(const Memory& memory, Address entry, Address at, con
     return e;
 }
 
+// A beam's node: its material at +0x40; at +0x80 eight corners, 48 bytes each: where the end is and the beam's length, where the other end is and its width,
+// and the color, where the signs say which corner it is; at +0x210 where its places are seen from.
+static Line line_node(const Memory& memory, Address at, const float* moved) {
+    Line l;
+    std::array<float, 12> c{};
+    std::array<float, 3> origin{};
+    if (!memory.read(at + 0x80, c.data(), sizeof c) || !memory.read(at + 0x210, origin.data(), sizeof origin)) return l;
+    const bool last = std::signbit(c[9]);
+    for (std::size_t k = 0; k < 3; k++) (last ? l.to : l.from)[k] = c[k] - origin[k] + moved[k], (last ? l.from : l.to)[k] = c[4 + k] - origin[k] + moved[k];
+    l.length = c[3], l.width = c[7];
+    for (std::size_t k = 0; k < 4; k++) l.color[k] = std::abs(c[8 + k]) - 1;
+    l.shakes = memory.get<float>(at + 0x228);
+    const auto material = memory.get<Address>(at + 0x40);
+    each_value(memory, material, [&](std::uint64_t, std::string_view n, const std::array<float, 4>& v) {
+        if (n == "gLaserParamsVec4") l.how = v;
+        if (n == "gTextureParamsVec4") l.bolt = v;
+        if (n == "gAdditionalParamsVec4") l.more = v;
+    });
+    each_picture(memory, material, [&](std::string_view n, std::uint64_t image) {
+        if (n == "gDiffuseMap") l.picture = image;
+        if (n == "gEffectMap") l.lightning = image;
+        if (n == "gNoiseMap") l.noise = image;
+    });
+    return l;
+}
+
 void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& b, std::uint32_t there, Scene& s) {
     if (kind == List::Stars) {
         s.stars = {b.vertices, memory.get<std::uint16_t>(group + 0x5c), memory.get<std::uint32_t>(group + 0x94), {}};
@@ -213,6 +240,13 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
         if (b.many.size() < 44) return;
         std::memcpy(moved, &b.many[32], sizeof moved);
         if (Emitter e = emitter_node(memory, entry, group, moved, s); !e.particles.empty()) s.emitters.push_back(std::move(e));
+        return;
+    }
+    if (kind == List::Lines) {
+        float moved[3];
+        if (b.many.size() < 44) return;
+        std::memcpy(moved, &b.many[32], sizeof moved);
+        if (const Line l = line_node(memory, group, moved); l.length > 0 && l.width > 0 && l.picture) s.lines.push_back(l);
         return;
     }
     Item i;
@@ -246,7 +280,8 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     f.materials.merge(part.materials);
     if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
-    if (list.kind == List::Particles || list.kind == List::Emitters) return;
+    f.lines.insert(f.lines.end(), part.lines.begin(), part.lines.end());
+    if (list.kind == List::Particles || list.kind == List::Emitters || list.kind == List::Lines) return;
     if (list.panel() || list.body()) {
         auto& to = list.panel() ? f.panels : f.body;
         to.insert(to.end(), part.meshes.begin(), part.meshes.end());

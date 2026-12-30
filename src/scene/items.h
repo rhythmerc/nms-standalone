@@ -96,7 +96,7 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters } kind = Meshes;
+    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines } kind = Meshes;
     std::vector<Address> entries;
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
     bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
@@ -141,11 +141,21 @@ struct Emitter { // of dust, smoke, sparks
     Address material = 0;
     float soft = 0;     // how fast it fades in, a meter, from where it meets something
     bool added = false; // to what is behind it
+    bool air = false;   // of the weather: gone near the eye
     std::array<float, 2> off{};        // where its middle is on the square, in halves of a side
     enum { Facing, Fixed, Turning } stands = Facing; // Turning: about `up`, towards the eye
     std::array<float, 3> across{}, up{}; // unless it faces the eye
     float edge = 0;                    // seen from the side it fades out: the sine under which it is gone
     std::vector<Particle> particles;
+};
+
+struct Line { // a beam
+    std::array<float, 3> from{}, to{};
+    float width = 0, length = 0;
+    std::array<float, 4> color{};
+    float shakes = 0;             // of its lightning, as the tool has it now
+    std::uint64_t picture = 0, lightning = 0, noise = 0; // images
+    std::array<float, 4> how{}, bolt{}, more{}; // gLaserParams, gTextureParams, gAdditionalParams
 };
 
 struct Scene {
@@ -161,6 +171,7 @@ struct Scene {
     std::vector<Lamp> lamps;
     Stars stars;
     std::vector<Emitter> emitters;
+    std::vector<Line> lines;
     std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
     std::unordered_map<Address, Material> materials;
 };

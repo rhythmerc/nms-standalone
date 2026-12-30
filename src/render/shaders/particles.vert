@@ -9,7 +9,7 @@ layout(set = 1, binding = 1) uniform Facing { vec4 right, top, back, to_sun, sun
 layout(set = 1, binding = 2) uniform Lamps { vec4 lamp_tile; vec4 lamp_at[32], lamp_along[32], lamp_color[32]; }; // as in light.glsl
 layout(location = 0) in vec4 at;    // where it is, half its width
 layout(location = 1) in vec4 color; // Rec. 709's, linear
-layout(location = 2) in vec4 how;   // turned by, which of its pictures and how far to the next, how soft it is where it meets something, its material's lamps, and 16 times 32nds of how much what is all round lights it; less than 0: not lit
+layout(location = 2) in vec4 how;   // turned by, which of its pictures and how far to the next, how soft it is where it meets something (less than 0: of the weather), its material's lamps, and 16 times 32nds of how much what is all round lights it; less than 0: not lit
 layout(location = 3) in vec4 step_; // of its pictures' coordinates from one to the next; its middle, from where it is
 layout(location = 4) in vec4 across; // where its width goes, half its height
 layout(location = 5) in vec4 up;     // w 0: neither, it faces the eye
