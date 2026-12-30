@@ -56,7 +56,7 @@ struct Options {
     std::vector<std::string> cuts; // for each a setting
 };
 constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants},
-    {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}};
+    {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}, {"player", SceneRenderer::Player}};
 
 Options read(const std::vector<std::string>& args) {
     Options o;

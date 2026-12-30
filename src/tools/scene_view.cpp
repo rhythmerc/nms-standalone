@@ -70,6 +70,7 @@ int run(int argc, char** argv) {
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
+        if (std::getenv("NMS_FIRST")) renderer.without = SceneRenderer::Player; // as in a headset: without the player
         if (const char* const lens = std::getenv("NMS_LENS")) { // the headset's outline as a circle this wide, a tangent
             const gt3r::render::Lenses l{{gt3r::render::Lenses::round(std::stof(lens)), gt3r::render::Lenses::round(std::stof(lens))}};
             const Mat4 both[2] = {Mat4::from(scene.view.projection), Mat4::from(scene.eye(scene.eyes - 1).projection)};

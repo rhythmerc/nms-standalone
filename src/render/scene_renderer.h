@@ -62,7 +62,7 @@ public:
     struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, simpler = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
-    enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024 };
+    enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
     std::uint32_t without = 0;
     gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)
     std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;

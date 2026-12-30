@@ -821,6 +821,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     };
     std::vector<const Item*> seen; // of the objects, those large enough
     for (const Item& i : scene.meshes) {
+        if (without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) < 6) continue;
         if (const float w = width(i); cuts_.small > 0 && w > 0 && w < cuts_.small) work.small++;
         else seen.push_back(&i);
     }

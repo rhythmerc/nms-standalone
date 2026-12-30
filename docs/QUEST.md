@@ -53,23 +53,29 @@ whole frame took 238.2 ms at its start and 238.5 at its end. The target is 27.8.
 
 ## Cut (2026-12-29)
 
-`--cut quest` turns all of the headset's cuts on (`src/tools/on_card.h` lists them). The same spot, whole frame:
+`--cut quest` turns the headset's cuts on (`src/tools/on_card.h` lists them; `--cut quest,<name>=0` without one). Whole frame, both eyes, GPU at 599 MHz, shown at 2016 x 2112; `--without player`, as one is in the
+player's body in a headset (it costs about 1.3 ms). Target: 27.8.
 
-| | ms |
-|---|---|
-| nothing cut | 238 |
-| all cuts, drawn at 1.0 of the headset's own size | 98 |
-| the same, drawn at 0.6 | 72 |
-| and objects under 8 / 16 pixels across left out | 70 / 64 to 69 |
-| and captured with the game's own settings at Low | 43.8 |
+| Scene | the game's settings | drawn at 0.6 | at 0.5 |
+|---|---|---|---|
+| the usual spot | Low | 30.7 | 26.7, 36.0 frames/s |
+| the usual spot | High | 39.4 | 35.0 |
+| planet 4 (the most plants) | Low | 26.3, 36.0 frames/s | 23.4, 36.0 frames/s |
 
-- **The game's settings**: captures are at High unless said. At Low the view has 0.25 million plant triangles for 0.60, ground 0.10 for 0.32, and a packed scene of 40 MB for 234; it looks much the
-  same but for softer ground. Medium has High's triangles. In the captures at Low and Medium our renderer finds no particles, though the game shows its haze: their times are a few ms too low.
-- **Pixels, at Low**: 43.8 ms at 0.6, 52.3 at 0.8, 62 at 1.0: about 29 go with the pixels at full size, 33 do not. Below 0.6 there is little left to win; the fixed part has to shrink.
-- **Where it goes** (High, 0.6, the headset's own `ovrgpuprofiler -t -v`): of the scene pass's 52 ms, 12 are sorting triangles into tiles; the tiles along the horizon take up to 6.4 ms each, those with
-  the large plants close by about 1. Small, far triangles are the cost, not the grass at one's feet.
-- **What did not help**: lighting plants at their corners instead of in each pixel (98 ms for 98), in one pass or with their depth first. Depth first for everything pays at 0.6 too (scene 49 ms, 60 without).
-- **Upscaler** 5.4 ms and **shadows** 3.8 (Low) to 5.7 (High) are the largest fixed parts besides the scene's triangles.
+What brought it there from 238 (each measured when it was made, at 0.6 of the size from the third line on):
 
-**Planets differ**: triangles of plants in view, at High, where each new game begins (millions): usual spot 0.60, planet 2 0.34, 3 3.25, 4 5.00, 5 0.94, 6 1.41. The usual spot is one of the lighter ones.
-Only the usual spot has been timed on the headset.
+- 238 to 98: simpler shaders with fewer lookups, nothing of what is near, depth before light, smaller shadows drawn in turns.
+- 98 to 72: 0.6 of the size.
+- 70 to 40.8 (High), 43.2 to 31.9 (Low): **each batch of plants is drawn once**. The engine's list has an entry for every patch of ground a batch stands on, and the engine draws it once; we drew it for each, 5 to 50
+  times over. All times above this section, and what they say of plants and their shadows, were taken with that mistake.
+- 72 to 44: the game's settings at Low (with the repeats; without them 40.8 to 31.9). Medium has High's triangles.
+- 1 to 3 ms: meshes without details finer than a pixel (`detail`; the engine's `render/simplify.h`). Of the objects' triangles three quarters were smaller than a quarter of a pixel. At Low 0.82 million become 0.20.
+- 0.5 ms: nothing is worked out where no lens shows it (`lens`), 11% of the view.
+
+What did not help, so that it is not tried again without a reason: plants lit at their corners, half precision in the lighting (31.6 for 31.7), leaving out parts under 32 pixels (about 1 to 2 ms for a visible loss).
+Depth first was tested again without the repeats: 30.4 with, 36.6 without. The far plants' shadows cost 0.3 ms, so they are back.
+
+Where the rest is, at Low and 0.6: scene 20 (sorting into tiles about 4), upscaler 5.1, shadows 2.1, particles 1.4, sky's maps 0.9, glow 0.6, motion 0.3. About 23 ms go with the pixels at full size.
+The processor takes 8 to 10 ms a frame to record it (4 on planet 4), without the game.
+
+**Planets differ**: scenes of six more were written down, each where a new game begins; of these only planet 4 has been timed.
