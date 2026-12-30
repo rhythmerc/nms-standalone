@@ -152,8 +152,8 @@ static void write_passes(void) { // the materials that hold the sky's colors and
     }
 }
 
-enum { MESHES = NMS_MESHES, GROUND = NMS_GROUND, MANY_OF_ONE = NMS_MANY_OF_ONE, STARS = NMS_STARS, PARTICLES = NMS_PARTICLES, EMITTERS = NMS_EMITTERS, LINES = NMS_LINES };
-static int no_mesh(int kind) { return kind == GROUND || kind == STARS || kind == PARTICLES || kind == EMITTERS || kind == LINES; }
+enum { MESHES = NMS_MESHES, GROUND = NMS_GROUND, MANY_OF_ONE = NMS_MANY_OF_ONE, STARS = NMS_STARS, PARTICLES = NMS_PARTICLES, EMITTERS = NMS_EMITTERS, LINES = NMS_LINES, PATHS = NMS_PATHS };
+static int no_mesh(int kind) { return kind == GROUND || kind == STARS || kind == PARTICLES || kind == EMITTERS || kind == LINES || kind == PATHS; }
 static int has_many(uint64_t e) { return rd8(e + 0xf8) && rd32(e + 0xf0) < 0x2000 && rd32(e + 0xf4) != ~0u; }
 static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_t piece) { // (geometry 0: the ground)
     Geometry g = {0};
@@ -168,7 +168,7 @@ static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_
     g.stride = rd32(PTR(ours) + 0x84c), g.second_stride = rd32(PTR(ours) + 0x86c);
     return g;
 }
-static Geometry stars_of(uint64_t node) { return (Geometry){.vertices = buffer_of(rd32(node + 0x50)), .stride = rd32(0x145193e94), .found = 1}; } // (an entry's node keeps their buffer, and at +0x5c how many)
+static Geometry stars_of(uint64_t node) { return (Geometry){.vertices = buffer_of(rd32(node + 0x50)), .second = buffer_of(rd32(node + 0x54)), .indices = buffer_of(rd32(node + 0x58)), .stride = rd32(0x145193e94), .found = 1}; } // (an entry's node keeps their buffer, and at +0x5c how many; the galaxy's two more)
 static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that draws the list
     static __thread NmsEntry* entries;
     static __thread uint32_t room;
@@ -183,10 +183,10 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
         const uint32_t k = order ? rd32(order + 4 * i) : i;
         const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = no_mesh(kind) ? 0 : rd64(e + 0xc0);
         if (!no_mesh(kind) && !geometry) continue;
-        const Geometry g = kind == PARTICLES || kind == EMITTERS || kind == LINES ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
+        const Geometry g = kind == PARTICLES || kind == EMITTERS || kind == LINES || kind == PATHS ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
         entries[n] = (NmsEntry){e, more, g.vertices, g.second, g.indices, {0}};
         if (kind == MANY_OF_ONE) { if (!has_many(e)) continue; entries[n].many = many_of(e, more, call); }
-        if (kind == EMITTERS || kind == LINES) entries[n].many = moved_by(call);
+        if (kind == EMITTERS || kind == LINES || kind == PATHS) entries[n].many = moved_by(call);
         n++;
     }
     render->list(kind, context, call, entries, n);
@@ -243,6 +243,7 @@ static void take(CPU* c, uint64_t function, int kind) {
         else if (kind == PARTICLES) write_particles(more);
         else if (kind == EMITTERS) write_emitter(more);
         else if (kind == LINES) write_material(rd64(more + 0x40)), put("memory\0", more, (void*)more, 0x260);
+        else if (kind == PATHS) write_material(rd64(more + 0x40)), put("memory\0", more, (void*)more, 0x100);
         else if (!ground && rd64(e + 0xc8) && rd16(e + 0xdc)) { // its bones, three rows each; and the last frame's
             uint8_t bones[0x8000];
             const int got = here(rd64(e + 0xc8), bones, rd16(e + 0xdc) > 0x400 ? sizeof bones : 32u * rd16(e + 0xdc));
@@ -257,7 +258,7 @@ static void take(CPU* c, uint64_t function, int kind) {
         if (kind == STARS) g = stars_of(more);
         for (int k = 0; k < 3; k++) { Made* m = find(k == 0 ? g.vertices : k == 1 ? g.second : g.indices, 0); if (m && !m->is_image && m->used >= 0) m->used = 1; }
         put("buffers", e, &g, sizeof g);
-        if (kind == EMITTERS || kind == LINES) { const Many m = moved_by(call); put("many\0\0\0", e, &m, sizeof m); }
+        if (kind == EMITTERS || kind == LINES || kind == PATHS) { const Many m = moved_by(call); put("many\0\0\0", e, &m, sizeof m); }
         if (kind == MANY_OF_ONE && has_many(e)) {
             const Many m = many_of(e, more, call);
             const uint64_t all[] = {m.which, m.numbers, m.arguments};
@@ -298,6 +299,7 @@ WRAP(141988F80, MANY_OF_ONE) // (the same for both eyes at once)
 WRAP(14195DAF0, STARS)
 WRAP(14196F4B0, PARTICLES) // the planet's own weather ("HEAVYAIR")
 WRAP(1419DF790, LINES) // beams
+WRAP(141994FC0, PATHS) // the galaxy's
 WRAP(1419C05D0, EMITTERS) // TkParticle::cTkEmitterNode::DrawParticles
 
 // ---- The meshes and textures themselves, read back once the frame is submitted; everything is waited for

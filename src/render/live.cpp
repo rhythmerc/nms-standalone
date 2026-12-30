@@ -116,7 +116,6 @@ bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; 
 
 bool Live::wants(int kind, const char* context, Address call) const {
     const List l{context, List::Kind(kind), {}};
-    if (l.kind == List::Stars && l.context == "PSTREAM_STARS") galaxy_ = true;
     const bool w = !failed_ && (wanted(l) || (l.body() && of_panels(own, call)));
     if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && frame_ == std::uint32_t(std::atoi(at))) std::fprintf(stderr, "render: not drawn: list %d %s\n", kind, context);
     return w;
@@ -140,8 +139,8 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     }
     const List about{context, List::Kind(kind), {}};
     const std::lock_guard hold(next_lock_);
-    if (vr() && about.panel()) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
-    if (vr() && !about.casts() && !about.around() && !about.panel() && !about.body()) { // (those have none, or not an eye's)
+    if (vr() && (about.panel() || about.galaxy())) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
+    if (vr() && !about.casts() && !about.around() && !about.panel() && !about.body() && !about.galaxy()) { // (those have none, or not an eye's)
         // The engine draws most for both eyes at once, and then its call has no camera. The rest has that of one, for its half of a picture that is both side by side: here made whole.
         const auto& p = view.projection;
         if (p[0] != 1 || p[5] != 1 || p[10] != 1) {
@@ -173,6 +172,19 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     std::vector<Address> resources(count < 1u << 20 ? count : 0);
     if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n)) passes_[n] = r;
     std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
+}
+
+void Live::color_galaxy(Galaxy& galaxy) { // its colors are among the numbers of one of the engine's shaders
+    if (!graded_ || !of_galaxy(own, graded_)) {
+        graded_ = 0;
+        Address all = 0, table = 0;
+        std::uint32_t count = 0;
+        careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
+        std::vector<Address> resources(count < 1u << 20 ? count : 0);
+        if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (std::uint32_t kind = 0; r && !(r & 7) && careful(r + 8, &kind, sizeof kind) && kind == 6 && of_galaxy(own, r)) { graded_ = r; break; }
+        if (!graded_) return;
+    }
+    galaxy_colors(own, graded_, galaxy);
 }
 
 void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the draws' numbers now, waited for; those that cannot be are said and left out
@@ -232,22 +244,28 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     }
     frame_++;
     scene.time = own.get<float>(0x14724a004);
-    over_ = {};
-    const bool galaxy = galaxy_.exchange(false);
     if (failed_) return false;
     if (scene.meshes.empty() && scene.grounds.empty()) { // a menu, or loading
-        if (!vr() || scene.panels.empty()) return false;
+        const bool galaxy = scene.galaxy.stars.buffer;
+        if (!vr() || (scene.panels.empty() && !galaxy)) return false;
         scene.view = there[0], scene.right = there[1], scene.eyes = 2;
-        if (galaxy) return over_ = std::move(scene), false;
         if (headset) headset->place(scene.view, scene.right);
         drawing_.lock();
-        try { draw_panels(cmd, scene, goal, true); }
+        if (times) SDL_TimeGPUCommandBuffer(cmd, frame_);
+        try {
+            if (galaxy) {
+                if (!galaxy_ || shown_w != galaxy_w_ || shown_h != galaxy_h_) galaxy_ = std::make_unique<GalaxyPicture>(*gpu(), format, is_srgb(format), galaxy_w_ = shown_w, galaxy_h_ = shown_h);
+                color_galaxy(scene.galaxy);
+            }
+            draw_panels(cmd, scene, goal, !galaxy || !galaxy_->draw(cmd, scene, *this, SceneRenderer::views(scene), target));
+        }
         catch (const std::exception& e) { std::fprintf(stderr, "render: %s; no more of ours\n", e.what()), failed_ = true; }
         return true;
     }
     if (headset) headset->place(scene.view, scene.right);
     drawing_.lock();
     const Timed timed{drawing_time_};
+    galaxy_.reset(); // (its pictures are large)
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
     if (times) SDL_TimeGPUCommandBuffer(cmd, frame_); // (from here to its end)
     try {
@@ -320,22 +338,14 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     return true;
 }
 
-bool Live::draw_over(SDL_GPUCommandBuffer* cmd, const Goal& goal) {
-    if (failed_ || over_.panels.empty()) return false;
-    drawing_.lock();
-    try { draw_panels(cmd, over_, goal, false); } // (from the engine's own eyes, as that picture is)
-    catch (const std::exception& e) { std::fprintf(stderr, "render: %s; no more of ours\n", e.what()), failed_ = true; }
-    return true;
-}
-
 void Live::finish(SDL_GPUCommandBuffer* cmd) {
     const Timed timed{waited_};
     if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
         SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1);
         SDL_ReleaseGPUFence(gpu()->device(), fence);
         for (Uint64 tag, begin, end; times && SDL_GetGPUCommandBufferTime(gpu()->device(), &tag, &begin, &end);) card_ += end - begin, card_count_++;
-        if (times && frame_ % 100 == 0 && card_count_ && renderer_) {
-            const auto& w = renderer_->work;
+        if (times && frame_ % 100 == 0 && card_count_) {
+            const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
             card_ = 0, card_count_ = 0;
             if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,

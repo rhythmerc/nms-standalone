@@ -162,13 +162,8 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
             else live().finish(cmd);
             live().done();
         } else {
-            if (two) {
-                show_theirs(cmd, target, w, h);
-                if (SDL_GPUCommandBuffer* const over = SDL_AcquireGPUCommandBuffer(d)) {
-                    if (live().draw_over(over, goal)) live().finish(over), live().done();
-                    else SDL_SubmitGPUCommandBuffer(over);
-                }
-            } else {
+            if (two) show_theirs(cmd, target, w, h);
+            else {
                 SDL_GPUBlitInfo blit{};
                 blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height}, blit.destination = {ours, 0, 0, 0, 0, w, h};
                 blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;

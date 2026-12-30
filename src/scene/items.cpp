@@ -43,6 +43,7 @@ bool wanted(const List& l) {
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
     if (l.kind == List::Lines) return l.context == "LIGHTING";
+    if (l.galaxy()) return true;
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
@@ -224,8 +225,84 @@ static Line line_node(const Memory& memory, Address at, const float* moved) {
     return l;
 }
 
+// The node of the galaxy's points: how many of the stars, the haze and the dark clouds at +0x5c, 16 bits each; at +0x70 the drift and the time, at +0x80 the fade.
+static Galaxy galaxy_node(const Memory& memory, Address at, const Buffers& b) {
+    Galaxy g;
+    const auto many = memory.get<std::array<std::uint16_t, 3>>(at + 0x5c);
+    g.stars = {b.vertices, many[0]}, g.haze = {b.places, many[1]}, g.dark = {b.indices, many[2]};
+    const auto now = memory.get<std::array<float, 6>>(at + 0x70);
+    g.drift = {now[0], now[1], now[2]}, g.time = now[3], g.fade = {now[4], now[5]};
+    each_picture(memory, memory.get<Address>(at + 0x40), [&](std::string_view n, std::uint64_t image) {
+        if (n == "gDistortMap") g.wave = image;
+        if (n == "gFieldMap") g.spot = image;
+        if (n == "gPlasmaMap") g.plasma = image;
+        if (n == "gStarSparkleMap") g.sparkle = image;
+        if (n == "gFlareMap") g.flare = image;
+        if (n == "gStarBirthMap") g.birth = image;
+    });
+    return g;
+}
+
+// A shader's numbers by name: in the resource at +0x1c8 where they begin and end, 0x60 bytes each: at +0x34 how many, at +0x38 where, at +0x50 the name's hash.
+static bool number_of(const Memory& memory, Address resource, std::string_view name, std::array<float, 4>* to, std::uint32_t count) {
+    std::uint64_t hash = 0x1505;
+    for (const char c : name.substr(0, 31)) hash = hash * 33 + std::uint64_t(c);
+    const auto from = memory.get<Address>(resource + 0x1c8), end = memory.get<Address>(resource + 0x1d0);
+    if (end - from < 0x60 * 256) for (Address u = from; u < end; u += 0x60)
+        if (memory.get<std::uint64_t>(u + 0x50) == hash) return memory.get<std::uint32_t>(u + 0x34) >= count && memory.read(memory.get<Address>(u + 0x38), to, count * sizeof *to);
+    return false;
+}
+bool of_galaxy(const Memory& memory, Address r) {
+    std::array<float, 4> any{};
+    return r && !(r & 7) && memory.get<std::uint32_t>(r + 8) == 6 && number_of(memory, r, "gBGColourScales", &any, 1);
+}
+void galaxy_colors(const Memory& memory, Address r, Galaxy& g) {
+    const auto one = [&](std::string_view name, std::array<float, 4>& to) { return number_of(memory, r, name, &to, 1); };
+    g.graded = one("gGalacticScale", g.scale) && one("gBGCellConfig", g.cells) && one("gBGColourScales", g.colors) && one("gBGColourConfig", g.air)
+        && one("gCompositeControlBVCG", g.grade) && one("gVignetteLensFlareConfig", g.edge) && number_of(memory, r, "gLargeAreaPrimaryLUT", g.palette.data(), 10);
+}
+
+// A node of lines: its material at +0x40; two lists of them, the second kept twice, in turns (+0x54, unless +0x58): how many and where, at +0x84 and +0x88, 16 bytes each.
+// A line, 64 bytes: its points, or in pairs that are to be added; its points' colors, or none; a color; how many points; its width; is it seen.
+static void path_node(const Memory& memory, Address at, const float* moved, Scene& s) {
+    std::uint64_t picture = 0;
+    each_picture(memory, memory.get<Address>(at + 0x40), [&](std::string_view n, std::uint64_t image) { if (n == "gDiffuseMap") picture = image; });
+    const auto turn = memory.get<std::uint8_t>(at + 0x58) ? 0u : (memory.get<std::uint32_t>(at + 0x54) - 1) & 1;
+    for (const Address k : {0u, 1 + 2 * turn}) {
+        const auto count = memory.get<std::uint32_t>(at + 0x84 + 16 * k);
+        const auto lines = memory.get<Address>(at + 0x88 + 16 * k);
+        if (count < 4096) for (std::uint32_t i = 0; i < count; i++) {
+            const Address l = lines + 0x40 * i;
+            const auto n = memory.get<std::uint32_t>(l + 0x30);
+            if (!memory.get<std::uint8_t>(l + 0x38) || n < 2 || n > 4096) continue;
+            Path p;
+            p.width = memory.get<float>(l + 0x34) * 0.5f, p.picture = picture;
+            const auto points = memory.get<Address>(l), pairs = memory.get<Address>(l + 8), colors = memory.get<Address>(l + 0x10);
+            const auto color = memory.get<std::array<float, 4>>(l + 0x20);
+            p.points.resize(n), p.colors.assign(n, color);
+            bool there = true;
+            if (points) there = memory.read(points, p.points.data(), n * 16);
+            else {
+                std::vector<std::array<float, 4>> two(2 * n);
+                there = pairs && memory.read(pairs, two.data(), n * 32);
+                for (std::uint32_t j = 0; j < n; j++) for (std::size_t c = 0; c < 3; c++) p.points[j][c] = two[2 * j][c] + two[2 * j + 1][c];
+            }
+            if (colors && memory.read(colors, p.colors.data(), n * 16)) for (auto& c : p.colors) for (std::size_t j = 0; j < 4; j++) c[j] *= color[j];
+            for (auto& q : p.points) for (std::size_t c = 0; c < 3; c++) q[c] += moved[c];
+            if (there) s.paths.push_back(std::move(p));
+        }
+    }
+}
+
 void add_entry(const Memory& memory, List::Kind kind, Address entry, Address group, const Buffers& b, std::uint32_t there, Scene& s) {
+    if (kind == List::Paths) {
+        float moved[3];
+        if (b.many.size() < 44) return;
+        std::memcpy(moved, &b.many[32], sizeof moved);
+        return path_node(memory, group, moved, s);
+    }
     if (kind == List::Stars) {
+        if (b.indices) s.galaxy = galaxy_node(memory, group, b); // (else those of a system)
         s.stars = {b.vertices, memory.get<std::uint16_t>(group + 0x5c), memory.get<std::uint32_t>(group + 0x94), {}};
         memory.read(entry, s.stars.turned.data(), sizeof s.stars.turned);
         for (std::size_t k = 0; k < 16; k++) if (k % 4 == 3 || k > 11) s.stars.turned[k] = k == 15;
@@ -278,6 +355,11 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     for (Item& i : part.meshes) i.bones += bones;
     f.bones.insert(f.bones.end(), part.bones.begin(), part.bones.end());
     f.materials.merge(part.materials);
+    if (list.galaxy()) {
+        if (list.kind == List::Stars) f.galaxy = part.galaxy;
+        for (Path& p : part.paths) f.paths.push_back(std::move(p));
+        return;
+    }
     if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
     f.lines.insert(f.lines.end(), part.lines.begin(), part.lines.end());

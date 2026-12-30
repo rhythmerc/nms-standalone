@@ -2,6 +2,7 @@
 
 // The engine's frame as it draws it: its lists read on its own threads, then drawn by our renderer from the game's own buffers and images.
 
+#include "render/galaxy.h"
 #include "render/learned.h"
 #include "render/panels.h"
 #include "render/render.h"
@@ -41,8 +42,6 @@ public:
         Headset* headset;                    // or null: the eyes are the game's
     };
     bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal);
-    // Where draw() did nothing as the game shows its galaxy (the map, and loading), which is not ours yet: the display over the game's own picture in `target`. As draw().
-    bool draw_over(SDL_GPUCommandBuffer* cmd, const Goal& goal);
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
     void finish(SDL_GPUCommandBuffer* cmd);
     void done();
@@ -69,8 +68,10 @@ private:
     int eyes_known_ = 0;   // bits: which of them this frame's lists had
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
-    mutable std::atomic<bool> galaxy_{false}; // it is asked for in this frame
-    Scene over_;                              // its display
+    void color_galaxy(Galaxy& galaxy);
+    std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown
+    int galaxy_w_ = 0, galaxy_h_ = 0;
+    Address graded_ = 0;
     int panels_w_ = 0, panels_h_ = 0, panels_said_ = -1;
     SDL_GPUTextureFormat panels_format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name

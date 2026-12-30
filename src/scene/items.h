@@ -96,10 +96,11 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines } kind = Meshes;
+    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines, Paths } kind = Meshes;
     std::vector<Address> entries;
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
     bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
+    bool galaxy() const { return (kind == Stars && context == "PSTREAM_STARS") || kind == Paths; }
     bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD"; } // what can hide those, where of_panels() says so of its call
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
 };
@@ -128,6 +129,23 @@ struct Stars {
     std::uint64_t places = 0; // buffer
     std::uint32_t count = 0, side = 0;
     std::array<float, 16> turned{};
+};
+
+// The galaxy, as it is shown on its map and while a system is loaded: three buffers of points, 48 bytes each (render/shaders/galaxy.glsl).
+struct Galaxy {
+    struct Points { std::uint64_t buffer = 0; std::uint32_t count = 0; } stars, haze, dark;
+    std::array<float, 2> fade{};  // from which distance on, over one over how much
+    std::array<float, 3> drift{}; // of the noise in its haze
+    float time = 0;
+    std::uint64_t wave = 0, spot = 0, plasma = 0, sparkle = 0, flare = 0, birth = 0; // images
+    bool graded = false; // what follows is known (galaxy_colors)
+    std::array<std::array<float, 4>, 10> palette{};
+    std::array<float, 4> scale{}, cells{}, colors{}, air{}, grade{}, edge{};
+};
+struct Path { // a line of some pixels' width
+    std::vector<std::array<float, 4>> points, colors;
+    float width = 0;
+    std::uint64_t picture = 0;
 };
 
 struct Particle {
@@ -170,6 +188,8 @@ struct Scene {
     std::vector<Many> many;
     std::vector<Lamp> lamps;
     Stars stars;
+    Galaxy galaxy;
+    std::vector<Path> paths;
     std::vector<Emitter> emitters;
     std::vector<Line> lines;
     std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
@@ -192,6 +212,8 @@ View view_of(const Memory& memory, Address call);
 bool of_panels(const Memory& memory, Address call); // it is made while the display and the menus are drawn
 std::array<View, 2> eyes_of(const Memory& memory, Address frame); // both eyes', from what a call's memory points to; also where no list has them, as in the menus
 Material material_of(const Memory& memory, Address material);
+bool of_galaxy(const Memory& memory, Address resource); // it holds the numbers galaxy_colors() reads
+void galaxy_colors(const Memory& memory, Address resource, Galaxy& to);
 Ground ground_of(const Memory& memory, Address material); // from its atmosphere's
 // A material's numbers (its hash and name for each), and its pictures: Vulkan's numbers for the images, 0 for none.
 void each_value(const Memory& memory, Address material, const std::function<void(std::uint64_t, std::string_view, const std::array<float, 4>&)>& tell);

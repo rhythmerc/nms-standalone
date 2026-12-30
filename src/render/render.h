@@ -25,12 +25,12 @@ typedef struct NmsTarget {
 } NmsTarget;
 
 // What the engine hands to a draw function, an entry of its list (tools/recomp/runtime/scene.c); src/scene/items.h reads the rest from its memory.
-enum { NMS_MESHES, NMS_GROUND, NMS_MANY_OF_ONE, NMS_STARS, NMS_PARTICLES, NMS_EMITTERS, NMS_LINES };
+enum { NMS_MESHES, NMS_GROUND, NMS_MANY_OF_ONE, NMS_STARS, NMS_PARTICLES, NMS_EMITTERS, NMS_LINES, NMS_PATHS };
 typedef struct NmsMany { uint64_t which, numbers, arguments; uint32_t numbers_at, arguments_at; float moved[3]; uint32_t flags; } NmsMany; // flags: 1 a flat picture, 2 its matrix is not used
 typedef struct NmsEntry {
     uint64_t entry, group;                // addresses; of the ground its piece
     uint64_t vertices, places, indices;   // Vulkan's buffers
-    NmsMany many;                         // which 0: none; of an emitter or a line only `moved`
+    NmsMany many;                         // which 0: none; of an emitter, a beam or a line only `moved`
 } NmsEntry;
 
 typedef struct NmsRender {
