@@ -8,7 +8,7 @@
 //   --still           the head does not count: always the same picture, to compare times
 //   --seconds 10      how long each setting is measured, after 2 seconds that are not
 //   --without a,b     leaves parts of the frame out: shadows sky-maps near meshes plants ground heaven over particles glow lamps
-//   --cut a,b         does with less: tools/on_card.h, cuts_of(). Again for another setting to measure after it: --cut lean --cut quest
+//   --cut a,b         does with less: tools/on_card.h, cuts_of(). Again for another setting to measure after it: --cut lean --cut quest; -plants there leaves a part out
 //   --parts           each part of the frame in a command buffer of its own, timed by itself (more in all: they cannot overlap)
 //   --sweep           measures the frame whole, by its parts, without each of them in turn, with only one of the scene's, and at smaller sizes; then ends
 //   --once            measures what the other options say, then ends
@@ -28,6 +28,7 @@
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -176,7 +177,14 @@ int run(const Options& o) {
         int lens_changes = -1;
         std::vector<Setting> all{o.setting};
         if (!o.cuts.empty()) all.clear();
-        for (const std::string& c : o.cuts) { Setting s = o.setting; s.cuts = cuts_of(c), s.name = o.cuts.size() > 1 || o.setting.name == "whole" ? c : o.setting.name + ", " + c, all.push_back(s); }
+        for (const std::string& c : o.cuts) { Setting s = o.setting;
+            std::string cut; // without the parts left out
+            for (std::string rest = c + ","; !rest.empty(); rest.erase(0, rest.find(',') + 1)) {
+                const std::string one = rest.substr(0, rest.find(','));
+                const auto p = std::ranges::find_if(kParts, [&](const auto& k) { return one == std::string("-") + k.name; });
+                if (p != std::end(kParts)) s.without |= p->part; else cut += (cut.empty() ? "" : ",") + one;
+            }
+            s.cuts = cuts_of(cut), s.name = o.cuts.size() > 1 || o.setting.name == "whole" ? c : o.setting.name + ", " + c, all.push_back(s); }
         Cuts cuts = all[0].cuts;
         auto held = std::make_unique<SceneRenderer>(*gpu, Temporal::kColor, shown_w, shown_h, 2, cuts);
         if (o.sweep) {

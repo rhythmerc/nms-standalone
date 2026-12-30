@@ -95,14 +95,28 @@ with half the fragments for one of their eyes: their time is triangles. What the
 
 `--drawn auto` draws as large as keeps up, from `--shown` down to `--least` (0.5), by each frame's own time (the engine's `render/dynamic_resolution.h`). With `--cut quest`:
 
-| Scene | drawn at | GPU ms | frames/s |
-|---|---|---|---|
-| the usual spot, Low, `--still --without player` | 0.50 (the least) | 26.7 | 35.9 |
-| the same place seen 150 degrees wide, looking at the ground | 0.65 | 25.5 | 36.0 |
-| the same worn, looking ahead over the plants | 0.50 (the least) | 29.2 to 29.7 | 26.6 to 33.0 |
-| and with `--without player --cut quest,small=16` | 0.50 (the least) | 26.3 to 27.2 | 35.5 to 36.0 |
+| Scene | drawn at | before the cuts below | GPU ms | CPU ms | frames/s |
+|---|---|---|---|---|---|
+| the usual spot, Low, `--still --without player` | 0.575 | 0.50 (the least) | 25.8 | 7.6 | 36.0 |
+| the same place 150 degrees wide, over the plants, `--without player` | 0.525 | 0.50, with `small=16` | 25.9 | 8.7 | 36.0 |
+| planet 4, Low, `--still --without player` | 0.650 | | 25.8 | 4.1 | 36.0 |
 
-To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest,small=16`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene
+What raised it, the usual spot at 0.5 (all in `quest`):
+
+- 1.6 to 2 ms: **the nearest first** (`nearest-first`): the ground before all else, then the objects whose textures have no holes, each once; only what has holes has its depth drawn first. More than 9 in 10 of the objects'
+  textures have none (`scene/holes.h`). Either half alone gains nothing, or loses.
+- 0.4 to 0.5 ms: the ground with an index buffer (the engine's `render/weld.h`); the game's has none.
+- The scene's part 0.6 ms, the frame hardly: no stars where the air hides them on all sides.
+- What is drawn over the solid things (`over`) is left out by `small`, as the objects are.
+- What no eye sees is left out: 179 of the wide scene's items, 683 draws and 0.4 ms of the processor's time; no gain on the GPU that can be measured. The pictures are the same to the bit with and without in six scenes.
+
+What did not help: the part drawn at the picture's corner instead of its middle, a framebuffer of just the part's size (all 49 tiles are visited still; an empty one costs about 0.04 ms), the far ground without its
+colors, plants drawn once without their depth first, `detail=2`.
+
+At 0.5 the scene takes 14.5 ms, the upscaler 5.2, shadows 1.8, particles 1.0, glow 0.8, the sky's maps 0.7, motion 0.3. Three tiles along the horizon take 6.3 of the scene's 9.7 ms of drawing, and sorting into tiles 2.6 to 2.9.
+The first setting of a run is always a little faster than the later ones, so repeat it at the end.
+
+To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene
 has only what the game's camera saw, so write one down with a wide camera (`FoVOnFoot` 321 is 150 degrees); beyond that the ground ends. Everything stands still: it is one frame. "Up" is away from the planet's middle, not the world's y.
 
 **Planets differ**: scenes of six more were written down, each where a new game begins; of these only planet 4 has been timed.

@@ -24,13 +24,16 @@ namespace nms {
 // Where the game's buffers and pictures are, by its numbers for them. A picture is an array, of one layer or more.
 class Resources {
 public:
-    struct Texture { SDL_GPUTexture* texture = nullptr; };
+    struct Texture { SDL_GPUTexture* texture = nullptr; bool solid = false; }; // solid: it is known to have no holes (scene/holes.h)
     virtual ~Resources() = default;
     virtual SDL_GPUBuffer* buffer(std::uint64_t which) = 0;
     virtual Texture texture(std::uint64_t which) = 0;
     // A mesh's triangles where its details closer together than its width over `across` are one; indices as wide as its own. Not `known`: only the whole mesh is there.
     struct Simpler { SDL_GPUBuffer* indices = nullptr; std::uint32_t count = 0; bool known = false; };
     virtual Simpler simpler(const Item&, int /*across*/) { return {}; }
+    // A piece of ground with its corners shared (the engine's render/weld.h; bytes 16 to 19 of each are not read by our shaders); none: it is drawn as it is.
+    struct Shared { SDL_GPUBuffer *vertices = nullptr, *indices = nullptr; bool wide = false; };
+    virtual Shared shared(const Item&) { return {}; }
 };
 
 // What a headset's own GPU leaves out or does with less (docs/QUEST.md). The first two for any number of eyes, the others for two.
@@ -43,6 +46,7 @@ struct Cuts {
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
+    bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
@@ -62,7 +66,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, simpler = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
@@ -75,11 +79,12 @@ public:
 private:
     static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
-    enum class Depth { Both, First, After }; // what a pipeline is for: with its color, before it, or once it is there
+    enum class Depth { Both, First, After, Once }; // what a pipeline is for: with its color, before it, once it is there, or with its color and no holes
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
     Resources::Simpler simpler(const Item& i, const Many* many, float width, Resources& resources) const;
+    void draw_piece(SDL_GPURenderPass* pass, const Item& i, SDL_GPUBuffer* vertices, Resources& resources);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
     // The ground on all sides now and then, for what lights and is mirrored: drawn apart from the frame, and fetched when it is done. `light`: the frame's, for the shader.
@@ -119,14 +124,14 @@ private:
     SDL_GPUTexture* baked_ = nullptr;
     SDL_GPUTexture* baked_of_[2]{};
     float baked_over_ = -1;
-    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth) const; // of all eyes
+    SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth, const SDL_Rect& part) const; // of all eyes; nothing outside `part`, where it begins at the top left
     void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }
     std::uint32_t frame_ = 0, around_frame_ = 0;
     std::array<float, 3> around_eye_{}, around_sun_{}, eye_{}, ground_is_{};
     Sky sky_is_;
     Sunlight sun_is_;
     SkyPicture picture_;
-    bool sky_new_ = false;
+    bool sky_new_ = false, starry_ = true;
     SDL_GPUTexture *sky_map_ = nullptr, *mirrored_ = nullptr, *no_table_ = nullptr, *film_ = nullptr;
     bool filmed_ = false; // film_ is made
     SDL_GPUTransferBuffer* sky_up_ = nullptr;

@@ -82,6 +82,13 @@ std::span<const std::byte> Capture::buffer(std::uint64_t which) const { const au
 Picture Capture::picture(std::uint64_t which) const { const auto i = pictures_.find(which); return i == pictures_.end() ? Picture{} : i->second; }
 
 // A mesh's corners and triangles: half floats, 16 bytes apart; empty if its triangles name corners that are not there.
+static gt3r::render::Vec3 place(const std::byte* at) { // three half floats
+    const auto value = [](std::uint16_t x) { const int e = x >> 10 & 31, m = x & 1023; const float v = e ? std::ldexp(float(m | 1024), e - 25) : std::ldexp(float(m), -24); return x & 0x8000 ? -v : v; };
+    std::uint16_t h[3];
+    std::memcpy(h, at, sizeof h);
+    return {value(h[0]), value(h[1]), value(h[2])};
+}
+
 Capture::Shape Capture::shape(const Item& i) const {
     const auto indices = buffer(i.mesh.indices), places = buffer(i.mesh.places);
     const std::size_t each = i.wide ? 4 : 2, points = places.size() / 16;
@@ -93,12 +100,7 @@ Capture::Shape Capture::shape(const Item& i) const {
         if (s.triangles[k] >= points) return {};
     }
     s.points.resize(points);
-    const auto value = [](std::uint16_t x) { const int e = x >> 10 & 31, m = x & 1023; const float v = e ? std::ldexp(float(m | 1024), e - 25) : std::ldexp(float(m), -24); return x & 0x8000 ? -v : v; };
-    for (std::size_t k = 0; k < points; k++) {
-        std::uint16_t h[3];
-        std::memcpy(h, &places[k * 16], sizeof h);
-        s.points[k] = {value(h[0]), value(h[1]), value(h[2])};
-    }
+    for (std::size_t k = 0; k < points; k++) s.points[k] = place(&places[k * 16]);
     for (const std::uint32_t k : s.triangles) s.radius = std::max(s.radius, gt3r::render::length(s.points[k]));
     return s;
 }
@@ -137,6 +139,11 @@ void Capture::measure(Scene& s) const {
         m.seen = a[1], m.first = a[4], m.widest = wide, m.nearest = near;
     };
     for (Item& i : s.meshes) i.radius = radius(i);
+    for (Item& i : s.over) i.radius = radius(i);
+    for (Item& i : s.grounds) { // (24 bytes a corner, its place first)
+        const auto corners = buffer(i.mesh.vertices);
+        for (std::size_t k = 0; k < i.count && (k + 1) * 24 <= corners.size(); k++) i.radius = std::max(i.radius, gt3r::render::length(place(&corners[k * 24])));
+    }
     for (Many& m : s.many) many(m);
     for (Cascade& c : s.cascades) {
         for (Item& i : c.meshes) i.radius = radius(i);

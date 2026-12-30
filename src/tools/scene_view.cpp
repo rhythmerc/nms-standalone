@@ -1,6 +1,7 @@
 // Draws a frame the runtime wrote down (NMS_SCENE) with our renderer, without the game:
 //   scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]
 // eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
+// NMS_PARTS=1: what each part of the frame draws.
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
@@ -55,6 +56,7 @@ int run(int argc, char** argv) {
     }
     Temporal temporal(*gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes, shown_w, shown_h);
     temporal.set_part(width, height, shown_w, shown_h);
+    int frame_said = 0;
     SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes, cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : ""));
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();
@@ -76,6 +78,12 @@ int run(int argc, char** argv) {
             const Mat4 both[2] = {Mat4::from(scene.view.projection), Mat4::from(scene.eye(scene.eyes - 1).projection)};
             renderer.hidden = l.numbers(both, 0.02f, 1), temporal.lenses = l.numbers(both, 0, 0);
         }
+        if (std::getenv("NMS_PARTS") && frame_said++ < 2) {
+            renderer.part_done = [&, was = SceneRenderer::Work{}](SDL_GPUCommandBuffer*&, const char* part) mutable {
+                const auto& w = renderer.work;
+                std::printf("  %-14s %4d draws, %3d indirect, %.3f M triangles\n", part, w.draws - was.draws, w.indirect - was.indirect, double(w.triangles - was.triangles) / 1e6), was = w;
+            };
+        } else renderer.part_done = nullptr;
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         temporal.resolve(cmd, views, target, how);
         if (f + 1 == frames) {

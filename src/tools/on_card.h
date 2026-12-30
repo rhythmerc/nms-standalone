@@ -6,6 +6,8 @@
 #include "render/math3d.h"
 #include "render/scene_renderer.h"
 #include "render/simplify.h"
+#include "scene/holes.h"
+#include "render/weld.h"
 #include "scene/capture.h"
 
 #include <SDL3/SDL.h>
@@ -41,6 +43,18 @@ public:
         if (!is_new || bytes.empty()) return i->second;
         return i->second = make(bytes);
     }
+    Shared shared(const Item& i) override {
+        const auto [s, is_new] = shared_.try_emplace({i.mesh.vertices, i.count});
+        const auto bytes = capture_.buffer(i.mesh.vertices);
+        if (!is_new || bytes.size() < std::size_t(i.count) * 24) return s->second;
+        const auto w = gt3r::render::welded(bytes.first(std::size_t(i.count) * 24), 24, 16, 20);
+        s->second.wide = w.vertices.size() / 24 > 65535;
+        const std::vector<std::uint16_t> narrow(w.indices.begin(), w.indices.end());
+        const std::uint64_t name = ~(std::uint64_t(1) << 40) - 2 * shared_.size(); // (no buffers of the game's)
+        buffers_[name] = s->second.vertices = make(w.vertices);
+        buffers_[name - 1] = s->second.indices = make(s->second.wide ? std::as_bytes(std::span(w.indices)) : std::as_bytes(std::span(narrow)));
+        return s->second;
+    }
     Simpler simpler(const Item& i, int across) override {
         const auto [s, is_new] = simpler_.try_emplace({i.mesh.places, i.mesh.indices, i.count, across});
         if (!is_new) return s->second;
@@ -67,7 +81,7 @@ public:
             return i->second;
         }
         const SDL_GPUTextureCreateInfo info{p.depth > 1 ? SDL_GPU_TEXTURETYPE_3D : SDL_GPU_TEXTURETYPE_2D_ARRAY, f.format, SDL_GPU_TEXTUREUSAGE_SAMPLER, p.width, p.height, p.depth > 1 ? p.depth : p.layers, p.levels, SDL_GPU_SAMPLECOUNT_1, 0};
-        i->second = {SDL_CreateGPUTexture(device_, &info)};
+        i->second = {SDL_CreateGPUTexture(device_, &info), !has_holes(p.format, p.width, p.height, p.bytes)};
         if (!i->second.texture) throw std::runtime_error(std::string("cannot make a picture: ") + SDL_GetError()); // (the card's memory, most likely)
         upload(p.bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
             std::size_t at = 0;
@@ -116,6 +130,7 @@ private:
     std::unordered_map<std::uint64_t, Texture> textures_;
     std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t, int>, Simpler> simpler_;
     std::map<std::tuple<std::uint64_t, std::uint64_t, std::uint32_t>, Capture::Shape> shapes_;
+    std::map<std::pair<std::uint64_t, std::uint32_t>, Shared> shared_;
 };
 
 // An eye: where it is and how it is turned, from the camera's place and turn (y up, looking along -z); how far it sees, as tangents (left and down below 0).
@@ -129,7 +144,7 @@ inline View seen_by(const View& camera, const EyeLook& e) {
     return v;
 }
 
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first, nearest-first, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
 inline Cuts cuts_of(std::string names) {
     Cuts c;
     names += ",";
@@ -140,6 +155,8 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "shadow-turns") c.shadow_turns = true;
         if (n == "lens=0") { c.lens = false; continue; }
         if (n == "depth-first=0") { c.depth_first = false; continue; }
+        if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
+        if (n == "nearest-first=0") { c.nearest_first = false; continue; }
         if (n == "shadow-turns=0") { c.shadow_turns = false; continue; }
         if (all) c.lens = true;
         if (all || n == "lean" || n == "depth-first") c.lean = true;
@@ -151,7 +168,7 @@ inline Cuts cuts_of(std::string names) {
         if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
         if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
         else if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);
-        else if (!n.empty() && !all && n != "shadow-plants" && n != "shadow-turns" && n != "lean" && n != "depth-first") throw std::runtime_error("no such cut: " + n);
+        else if (!n.empty() && !all && n != "shadow-plants" && n != "shadow-turns" && n != "lean" && n != "depth-first" && n != "nearest-first") throw std::runtime_error("no such cut: " + n);
     }
     return c;
 }
