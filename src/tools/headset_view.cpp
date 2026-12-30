@@ -7,6 +7,7 @@
 //   (without --still the head looks around in it, from where the game's camera was: centred when it is put on, and by a controller's trigger)
 //   --still           the head does not count: always the same picture, to compare times
 //   --seconds 10      how long each setting is measured, after 2 seconds that are not
+//   --sway 5          so many of its things sway, to try what moves by itself
 //   --without a,b     leaves parts of the frame out: shadows sky-maps near meshes plants ground heaven over particles glow lamps
 //   --cut a,b         does with less: tools/on_card.h, cuts_of(). Again for another setting to measure after it: --cut lean --cut quest; -plants there leaves a part out
 //   --parts           each part of the frame in a command buffer of its own, timed by itself (more in all: they cannot overlap)
@@ -56,6 +57,7 @@ struct Options {
     std::string scene;
     float shown = 1.2f, least = 0.5f, hz = 72, seconds = 10;
     bool warp = true, still = false, sweep = false, once = false;
+    int sway = 0;
     Setting setting;
     std::vector<std::string> cuts; // for each a setting
 };
@@ -74,6 +76,7 @@ Options read(const std::vector<std::string>& args) {
         else if (a == "--seconds") o.seconds = std::stof(value());
         else if (a == "--no-warp") o.warp = false;
         else if (a == "--still") o.still = true;
+        else if (a == "--sway") o.sway = std::stoi(value());
         else if (a == "--parts") o.setting.parts = true, o.setting.name = "by its parts";
         else if (a == "--sweep") o.sweep = o.still = true;
         else if (a == "--once") o.once = true;
@@ -129,6 +132,7 @@ int run(const Options& o) {
     const Capture capture(o.scene.c_str());
     Scene scene = capture.scene();
     View camera = scene.view;
+    Swaying swaying(scene, o.sway);
     const Mat4 v = Mat4::from(camera.view);
     const auto back = [&](int c) { return -(v.at(0, c) * v.at(0, 3) + v.at(1, c) * v.at(1, 3) + v.at(2, c) * v.at(2, 3)); };
     Sky sky = capture.sky({back(0), back(1), back(2)});
@@ -307,7 +311,9 @@ int run(const Options& o) {
                 };
                 renderer.part_done = s.parts ? std::function<void(SDL_GPUCommandBuffer*&, const char*)>(next) : nullptr;
                 const EyeViews views = SceneRenderer::views(scene);
+                if (o.sway) swaying.step(scene, int(drawn));
                 renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
+                if (o.sway) renderer.movers(cmd, scene, resources, temporal, views);
                 if (session->space_warp()) {
                     if (const auto warp = session->space_warp_targets(std::numeric_limits<float>::infinity(), camera.projection[14]); warp.motion && warp.depth) temporal.motion(cmd, views, warp.motion, warp.depth, warp.motion_format, warp.depth_format, warp.width, warp.height);
                     if (s.parts) next(cmd, "motion for the warp");

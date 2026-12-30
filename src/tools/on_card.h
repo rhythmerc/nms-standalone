@@ -13,6 +13,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -158,6 +159,7 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
         if (all || n == "dark") c.lean = c.dark = true;
         if (n == "dark=0") { c.dark = false; continue; }
+        if (n == "moving-parts=0") { c.moving_parts = false; continue; }
         if (n == "nearest-first=0") { c.nearest_first = false; continue; }
         if (n == "shadow-turns=0") { c.shadow_turns = false; continue; }
         if (all) c.lens = true;
@@ -174,5 +176,32 @@ inline Cuts cuts_of(std::string names) {
     }
     return c;
 }
+
+// Some of a still scene's things made to sway, to try what moves by itself: the largest on the screen of those neither tiny nor wide.
+class Swaying {
+public:
+    Swaying(nms::Scene& scene, int how_many) {
+        const auto eye = nms::SceneRenderer::views(scene).eye[0];
+        std::vector<std::pair<float, std::size_t>> all;
+        for (std::size_t k = 0; k < scene.meshes.size(); k++) {
+            const nms::Item& i = scene.meshes[k];
+            const float x = i.world[12] - eye.x, y = i.world[13] - eye.y, z = i.world[14] - eye.z, away = std::sqrt(x * x + y * y + z * z);
+            const auto& v = scene.view.view;
+            if (i.way == nms::Item::Solid && !i.bone_rows && i.radius > 0.3f && i.radius < 6 && away > 4 && -(v[2] * x + v[6] * y + v[10] * z) > 0.75f * away) all.push_back({-i.radius / away, k});
+        }
+        std::ranges::sort(all);
+        for (std::size_t k = 0; k < all.size() && k < std::size_t(how_many); k++) which_.push_back({all[k].second, scene.meshes[all[k].second].world});
+    }
+    void step(nms::Scene& scene, int frame) {
+        for (const auto& [k, at] : which_) for (const int before : {1, 0}) {
+            auto& to = before ? scene.meshes[k].was : scene.meshes[k].world;
+            to = at;
+            for (std::size_t c = 0; c < 3; c++) to[12 + c] += scene.meshes[k].radius * 0.5f * std::sin(float(frame - before) * 0.2f + float(c));
+        }
+    }
+    std::size_t count() const { return which_.size(); }
+private:
+    std::vector<std::pair<std::size_t, std::array<float, 16>>> which_;
+};
 
 } // namespace nms

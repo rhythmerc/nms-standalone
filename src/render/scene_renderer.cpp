@@ -1015,8 +1015,12 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mover_pipeline(const Mesh& mesh, bool sk
 
 void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const EyeViews& views) {
     std::vector<const Item*> all;
-    for (const Item& i : scene.meshes) if (i.count && moved(i, scene) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
+    const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)
+    for (const Item& i : scene.meshes) if (i.count && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
     moving = int(all.size());
+    std::vector<gt3r::render::Ball> where;
+    for (const Item* i : all) if (i->radius > 0) where.push_back({{i->world[12], i->world[13], i->world[14]}, i->radius});
+    if (where.size() < all.size() || !cuts_.moving_parts) where.clear(); // (of one it is not known: then it may be anywhere)
     if (all.empty()) return;
     work.passes++;
     temporal.movers(cmd, views, [&](SDL_GPURenderPass* pass, const EyeViews& now, const EyeViews& last) {
@@ -1033,7 +1037,7 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             SDL_BindGPUIndexBuffer(pass, &x, i->wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
             SDL_DrawGPUIndexedPrimitives(pass, i->count, 1, 0, 0, 0), work.draws++, work.triangles += i->count / 3;
         }
-    });
+    }, where);
 }
 
 } // namespace nms

@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 
 using namespace nms;
@@ -47,8 +48,8 @@ int run(int argc, char** argv) {
     // (120% a side, made from frames of 100%.)
     const int shown_w = width * 6 / 5, shown_h = height * 6 / 5;
     const int eyes = argc > 6 ? std::clamp(std::atoi(argv[6]), 1, 2) : 1;
+    const View camera = scene.view;
     if (eyes > 1) { // (6.3 cm apart)
-        const View camera = scene.view;
         EyeLook left, right;
         left.pose = gt3r::render::translate({-0.0315f, 0, 0}), right.pose = gt3r::render::translate({0.0315f, 0, 0});
         right.left = -left.right, right.right = -left.left;
@@ -67,7 +68,9 @@ int run(int argc, char** argv) {
     const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4 * eyes), 0};
     SDL_GPUTransferBuffer* const back = SDL_CreateGPUTransferBuffer(device, &bi);
     const TemporalOptions how;
-    const EyeViews views = SceneRenderer::views(scene);
+    const float turn = std::getenv("NMS_TURN") ? std::stof(std::getenv("NMS_TURN")) : 0; // degrees a frame
+    std::optional<Swaying> swaying; // so many things
+    if (const char* const n = std::getenv("NMS_SWAY")) swaying.emplace(scene, std::atoi(n));
     Uint64 start = 0;
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
@@ -84,8 +87,20 @@ int run(int argc, char** argv) {
                 std::printf("  %-14s %4d draws, %3d indirect, %.3f M triangles\n", part, w.draws - was.draws, w.indirect - was.indirect, double(w.triangles - was.triangles) / 1e6), was = w;
             };
         } else renderer.part_done = nullptr;
+        if (swaying) swaying->step(scene, f);
+        if (turn != 0 && f) { // and the head turns and moves
+            const Mat4 pose = gt3r::render::translate({turn * 0.02f * float(f), 0, 0}) * gt3r::render::rotate_y(turn * 0.0174533f * float(f));
+            EyeLook left, right;
+            left.pose = pose * gt3r::render::translate({eyes > 1 ? -0.0315f : 0, 0, 0}), right.pose = pose * gt3r::render::translate({0.0315f, 0, 0});
+            if (eyes > 1) right.left = -left.right, right.right = -left.left;
+            scene.view = seen_by(camera, left);
+            if (eyes > 1) scene.right = seen_by(camera, right);
+        }
+        const EyeViews views = SceneRenderer::views(scene);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
+        if (swaying) renderer.movers(cmd, scene, resources, temporal, views);
         temporal.resolve(cmd, views, target, how);
+        if (swaying && f + 1 == frames) std::printf("%zu things sway: %.0f%% of the view has the dearer shader\n", swaying->count(), double(temporal.moving_share() * 100));
         if (f + 1 == frames) {
             SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
             for (int e = 0; e < eyes; e++) {

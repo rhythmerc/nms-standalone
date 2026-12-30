@@ -119,7 +119,9 @@ The second round, from 24.1 to 22.3 ms at 0.5, by leaving out parts of the shade
 
 - About 1 ms: **lamps only where one reaches.** The suit's lamps, which light the player alone, were in every tile, and the ship's in all the tiles behind it: each pixel there went through them to find that none reached it. Now each draw has a mask
   of the lamps that reach it, a pixel looks only at those at its own distance (`LampDepths`), and what no lamp reaches has shaders without them (`dark`; that last part alone, now, 0.1 to 0.3 ms). The picture is the same, to a level of 255.
-- 0.8 ms: **the upscaler without what is for moving things**, when nothing moves (`STILL` in the engine's temporal.frag): that code cost as much where it was skipped. With something moving it is all there, and costs it.
+- 0.8 ms: **the upscaler without what is for moving things**, when nothing moves (`STILL` in the engine's temporal.frag): that code cost as much where it was skipped.
+  With something moving it is only where that is, and where it was a frame before (`moving-parts`, the engine's `render/moving_parts.h`): 5.0 ms, against 6.4 with it in all of the view, as its lookups are then really done; 4.65 with nothing moving. The head's
+  turning and walking are not moving: that way back is by the depth. Above 70% of the view all of it has the full shader. To try it: `--sway 5` in the viewer; `NMS_SWAY`, `NMS_TURN` (degrees a frame) on the PC, where the pictures are the same both ways.
 
 What did not help: plants' lamps at their corners, the lamps by the draw's mask alone (slower), the lamps' sum first or in half precision, a history of 10 bits a color with its depth apart. What helps and was not taken: 0.6 ms without anisotropic
 filtering (the ground blurs far off), 0.2 with the plain history filter where the picture is even (thin things there would blur). Gloss, clouds, shadows' lookup and haze take 0.3 to 0.6 ms each.

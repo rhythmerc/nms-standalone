@@ -47,6 +47,7 @@ struct Cuts {
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
+    bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
