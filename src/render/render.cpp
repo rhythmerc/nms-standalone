@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 
@@ -111,6 +112,16 @@ void submit(VkCommandBuffer b) {
     with_queue([&] { vkQueueSubmit(queue, 1, &i, VK_NULL_HANDLE); });
 }
 void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Uint32 h) { // both eyes, into two layers; submits `cmd`
+    static const bool there = std::getenv("NMS_GAME_DRAWS"); // (else it did not draw them: tools/recomp/runtime/vulkan.c)
+    if (!there) {
+        for (Uint32 k = 0; k < 2; k++) {
+            SDL_GPUColorTargetInfo c{};
+            c.texture = target, c.layer_or_depth_plane = k, c.clear_color = {0, 0, 0, 1}, c.load_op = SDL_GPU_LOADOP_CLEAR, c.store_op = SDL_GPU_STOREOP_STORE;
+            SDL_EndGPURenderPass(SDL_BeginGPURenderPass(cmd, &c, 1, nullptr));
+        }
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return;
+    }
     static std::map<std::uint64_t, std::pair<VkCommandBuffer, VkCommandBuffer>> turns; // to where SDL has what it reads, and back
     const std::uint64_t image = theirs[0].image;
     SDL_GPUTexture* const from = image && image == theirs[1].image ? live().picture(image) : nullptr;

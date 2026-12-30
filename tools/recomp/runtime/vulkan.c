@@ -197,17 +197,99 @@ static void v_buffer(CPU* c) {
     if (!r && render) render->made(rd64(A(3)), &i, NULL);
     GIVE((uint32_t)r);
 }
+// ---- What nobody sees: with our renderer in VR, what only the game's own view of the world is made of. Its pictures (both eyes beside each other, also at half and a quarter of the size;
+// shadows; the fog's volume) share one piece of memory, all from its start, and the passes that draw into them alone are empty. NMS_GAME_DRAWS=1: as the game has it.
+enum { UNSEEN = 1 << 16 };
+static struct { _Atomic uint64_t of; _Atomic uint8_t is; } unseen[UNSEEN]; // images, their views, framebuffers; command buffers while such a pass is in them
+static pthread_mutex_t unseeing = PTHREAD_MUTEX_INITIALIZER;
+static int is_unseen(uint64_t h) {
+    for (uint32_t i = (uint32_t)((h ^ h >> 21) * 2654435761u) >> 16;; i = (i + 1) % UNSEEN) { const uint64_t of = unseen[i].of; if (of == h) return unseen[i].is; if (!of) return 0; }
+}
+static void set_unseen(uint64_t h, int is) {
+    if (!is && !is_unseen(h)) return;
+    pthread_mutex_lock(&unseeing);
+    uint32_t i = (uint32_t)((h ^ h >> 21) * 2654435761u) >> 16;
+    while (unseen[i].of && unseen[i].of != h) i = (i + 1) % UNSEEN;
+    unseen[i].is = (uint8_t)is, unseen[i].of = h;
+    pthread_mutex_unlock(&unseeing);
+}
+extern void vr_game_eye(uint32_t* w, uint32_t* h); // vr.c: how large it draws one, 0 before it asked
+static int nobody_sees(const VkImageCreateInfo* i) {
+    static int on = -1;
+    if (on < 0) on = render && getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS");
+    if (!on || !(i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    const VkExtent3D e = i->extent;
+    uint32_t w, h;
+    vr_game_eye(&w, &h);
+    for (int k = 0; w && k < 3; k++) if (e.depth == 1 && e.width == 2 * w >> k && e.height == h >> k) return 1;
+    if (e.width == 1920 && e.height == 1080 && i->format != VK_FORMAT_R8G8B8A8_UNORM) return 1; // (the display is as large, but has that format)
+    return (e.width == 6144 && e.height == 2048) || (e.width == 320 && e.height == 90 && e.depth == 128);
+}
+static struct { VkDeviceMemory memory; uint32_t kinds; } shared[8]; // one for each set of the kinds of memory they may be in
+enum { SHARED = 64 << 20 };
+static void small(VkImage m, VkMemoryRequirements* r) { if (is_unseen((uint64_t)m) && r->size <= SHARED) r->size = r->alignment; }
+static void v_needs(CPU* c) { HOST(vkGetImageMemoryRequirements)(P(void, 0), P(void, 1), P(VkMemoryRequirements, 2)); small(P(void, 1), P(VkMemoryRequirements, 2)); }
+static void v_needs2(CPU* c) { HOST(vkGetImageMemoryRequirements2)(P(void, 0), P(void, 1), P(void, 2)); small(P(VkImageMemoryRequirementsInfo2, 1)->image, &P(VkMemoryRequirements2, 2)->memoryRequirements); }
+static int bind_shared(VkDevice d, VkImage m, VkResult* r) {
+    VkMemoryRequirements need;
+    if (!is_unseen((uint64_t)m)) return 0;
+    HOST(vkGetImageMemoryRequirements)(d, m, &need);
+    if (need.size > SHARED) return 0;
+    pthread_mutex_lock(&unseeing);
+    int k = 0;
+    while (k < 7 && shared[k].memory && shared[k].kinds != need.memoryTypeBits) k++;
+    *r = VK_SUCCESS;
+    if (!shared[k].memory) {
+        VkPhysicalDeviceMemoryProperties p;
+        HOST(vkGetPhysicalDeviceMemoryProperties)(card, &p);
+        uint32_t type = 0;
+        while (type < p.memoryTypeCount && !(need.memoryTypeBits >> type & 1 && p.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) type++;
+        *r = HOST(vkAllocateMemory)(d, &(VkMemoryAllocateInfo){VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, SHARED, type}, NULL, &shared[k].memory), shared[k].kinds = need.memoryTypeBits;
+    }
+    if (!*r) *r = HOST(vkBindImageMemory)(d, m, shared[k].memory, 0);
+    pthread_mutex_unlock(&unseeing);
+    return 1;
+}
+static void v_bind(CPU* c) { VkResult r; if (bind_shared(P(void, 0), P(void, 1), &r)) GIVE((uint32_t)r); v_any(c); }
+static void v_bind2(CPU* c) {
+    const VkBindImageMemoryInfo* all = P(VkBindImageMemoryInfo, 2);
+    VkResult r = VK_SUCCESS;
+    for (uint32_t k = 0; !r && k < (uint32_t)A(1); k++) if (!bind_shared(P(void, 0), all[k].image, &r)) r = HOST(vkBindImageMemory2)(P(void, 0), 1, &all[k]);
+    GIVE((uint32_t)r);
+}
+static void v_view(CPU* c) { const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
+static void v_framebuffer(CPU* c) {
+    const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
+    const uint64_t to = A(3);
+    int all = i->attachmentCount > 0 && !(i->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT);
+    for (uint32_t k = 0; all && k < i->attachmentCount; k++) all = is_unseen((uint64_t)i->pAttachments[k]);
+    v_any(c);
+    if (!(uint32_t)c->rax) set_unseen(rd64(to), all);
+}
+static void v_begin(CPU* c) { // (one that is to be part of a pass)
+    const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
+    set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && is_unseen((uint64_t)i->pInheritanceInfo->framebuffer));
+    v_any(c);
+}
+static void v_pass(CPU* c) { set_unseen(A(0), is_unseen((uint64_t)P(VkRenderPassBeginInfo, 1)->framebuffer)); v_any(c); }
+static void v_pass_end(CPU* c) { const uint64_t to = A(0); v_any(c); set_unseen(to, 0); }
+// (Only draws: the buffers that are part of such a pass must still be executed. In them the game begins and ends the queries it counts pixels with, and reading one that never began hangs the card.)
+static void v_draw(CPU* c) { if (!is_unseen(A(0))) v_any(c); }
+
 static void v_image(CPU* c) {
     if (!scene_wanted() && !render && !passes_wanted() && !memory_wanted()) { v_any(c); return; }
     VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
     i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    const int hidden = nobody_sees(&i);
+    if (hidden) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
-    if (!r && memory_wanted()) count_image(*P(VkImage, 3), &i);
+    if (!r) set_unseen(rd64(A(3)), hidden);
+    if (!r && !hidden && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
     if (!r && render) render->made(rd64(A(3)), NULL, &i);
     GIVE((uint32_t)r);
 }
-static void v_gone(CPU* c) { if (memory_wanted() && A(1)) thing_gone(A(1)); if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
+static void v_gone(CPU* c) { set_unseen(A(1), 0); if (memory_wanted() && A(1)) thing_gone(A(1)); if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
 static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)
@@ -301,7 +383,8 @@ static int times_ready(void) {
         const VkCommandBuffer b = end ? times.end[k] : times.begin[k];
         HOST(vkBeginCommandBuffer)(b, &(VkCommandBufferBeginInfo){VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO});
         if (!end) HOST(vkCmdResetQueryPool)(b, times.pool, 2 * k, 2);
-        HOST(vkCmdWriteTimestamp)(b, end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, times.pool, 2 * k + (uint32_t)end);
+        // (Both at the end of the pipe: at its top the first would count the wait for what is before it, as our own last frame.)
+        HOST(vkCmdWriteTimestamp)(b, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, times.pool, 2 * k + (uint32_t)end);
         HOST(vkEndCommandBuffer)(b);
     }
     return 1;
@@ -464,7 +547,9 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkCreateDebugUtilsMessengerEXT", v_messenger}, {"vkCreateSwapchainKHR", v_swapchain}, {"vkGetSwapchainImagesKHR", v_chain_images}, {"vkDestroySwapchainKHR", v_chain_gone}, {"vkAcquireNextImageKHR", v_acquire}, {"vkDestroySurfaceKHR", v_nothing},
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
-    {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkCmdSetLineWidth", v_line},
+    {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
+    {"vkCreateImageView", v_view}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
+    {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {

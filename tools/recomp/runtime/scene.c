@@ -170,13 +170,15 @@ static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_
     return g;
 }
 static Geometry stars_of(uint64_t node) { return (Geometry){.vertices = buffer_of(rd32(node + 0x50)), .second = buffer_of(rd32(node + 0x54)), .indices = buffer_of(rd32(node + 0x58)), .stride = rd32(0x145193e94), .found = 1}; } // (an entry's node keeps their buffer, and at +0x5c how many; the galaxy's two more)
+static int dropping(void) { static int on = -1; if (on < 0) on = getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS"); return on && render; } // the game's own drawing of the world: unseen(), below
+
 // The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card. So for what we draw in its place we ask: the textures of a list's materials
 // are noted here, and asked for with the game's own function (141885130: which one, how many pixels, which size, -1 as the settings have it) when a frame is shown, on the thread that
 // draws, as the game's own round does (1418DB0D0).
 enum { NOTED = 4096, NUMBERS = 1 << 18 };
 static struct { _Atomic uint64_t materials[NOTED]; _Atomic uint8_t is[NUMBERS]; uint32_t textures[NOTED], count; pthread_mutex_t lock; } noted = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static void note_textures(uint64_t material) {
-    if (!material || atomic_exchange(&noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED], material) == material) return; // (or another took its place: then it is only looked at again)
+    if (!dropping() || !material || atomic_exchange(&noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED], material) == material) return; // (or another took its place: then it is only looked at again)
     const uint64_t from = rd64(material + 0x268), end = rd64(material + 0x270);
     if (end - from > 0x68 * 32) return;
     for (uint64_t s = from; s < end; s += 0x68) {
@@ -329,9 +331,7 @@ static void space_of(uint64_t call) { // what the sky behind the air was just dr
 // With our renderer in VR nobody sees what the game itself would draw of the world: its large lists are read and then not drawn, which spares the processor most.
 // What other pictures are made from (the ground's cache, what is seen from above) it still draws, and all that is small. NMS_GAME_DRAWS=1: all of it, for comparing.
 static int unseen(CPU* c) {
-    static int on = -1;
-    if (on < 0) on = getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS");
-    if (!on || !render) return 0;
+    if (!dropping()) return 0;
     static const char* const lists[] = {"LIT_DEFER", "LIT_DEFER_ZE", "LIT_DEFER_INSTANCE", "LIT_DEFER_ZE_INSTANCE", "LIT_DEFER_N_FACING", "LIT_DEFER_STC_T_SPLIT", "LIT_DEF_F_STC_T_SPLIT", "SHADOW_FADE", "SHADOW_INSTANCE_FADE",
         "DEPTHONLY_DEFER", "DEPTHONLY_DEFER_INSTANCE", "DEPTHONLY_FRWRD", "LIT_FORWARD", "LIT_FRWD_REFR", "LIT_FRWD_NS_NP", "REFL_DUALP_GGX", "HEAVYAIR_SOFT", "TRANSLUCENT_SOFT", "TRNSLCNT_ADDITIVE"};
     for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) if (!strncmp(P(char, 1), lists[i], 32)) return 1;

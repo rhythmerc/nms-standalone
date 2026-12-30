@@ -205,12 +205,19 @@ would translate the calls but present the game's own picture, which we replace; 
 - **Display and menus** (`src/render/panels.cpp`): the game draws them with NanoVG into pictures of their own, whose size does not follow the eye's, and hangs those in the world as meshes. We take its pictures and draw the meshes over the
   finished image, after the upscaler, with four samples a pixel, so the text is as sharp as the headset's image allows. The player's body is drawn into their depth, to hide what is behind it; no picture had a hand before one yet. Seen right in both eyes, with the made-up headset and with Monado: main
   menu, compass, planet's name and weather, messages, markers, pause menu (log, options).
-- The flight through the galaxy while loading is the game's own picture, coarse as its eyes are small, with our names of stars over it.
+- **The galaxy** (`src/render/galaxy.cpp`), as it is flown through while loading: its haze into a small picture that is softened, then background, dark clouds, stars and their tails, all added up as a display shows them, without tone mapping, as
+  the game does. The map draws from the same lists, but was not looked at yet.
+- **Beams and sparks** of the multi-tool: the beam is drawn as in flat mode. In VR the game's own is some eight times fainter here; why is not known. Added light is laid over the finished ground, and the upscaler is told where, or sparks leave
+  long trails.
+- **The game's own view is not drawn in VR**: its large lists are read and then dropped (`unseen()` in `scene.c`). Its pictures for the eyes, shadows and fog share one piece of memory, and passes into them alone are empty (`vulkan.c`): only draws are left out, as the game's pixel queries are begun and ended in the same command buffers, and reading one that never began hangs the card. It still draws the
+  display, the ground's cache, reflections of the sky, procedural textures. `NMS_GAME_DRAWS=1`: everything, for comparing. On the PC, on the planet with the multi-tool firing: 29.7 ms a frame against 32.1, the game's card time 3.9 ms against 5.5, processor 84 ms on all threads against 95.
+- **Textures are asked for by us.** The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card (a query for each texture). Without its drawing we ask for those of the materials in our lists, with its own
+  function, each frame. For some seconds after landing a few are still small. Those no longer used are not given back yet: the game drops only ones it counts.
 - Not seen yet: the wrist display (turning the made-up hand did not bring it up), the quick menu, the galaxy map, a ship's cockpit. Not drawn: the game's effects over the whole eye (damage, low health, fades to a color).
 - When the display first comes up, a few of its pieces (13 of 204) are missing for one frame, until they are read.
 - On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
 
-Input for tests: `NMS_HANDS` (controllers), `NMS_KEYS=<frame>:<key>,<frames>;...` (keyboard, flat mode), `NMS_MOUSE`. Walking and the jetpack work with the keyboard, walking also with the left stick in VR.
+Input for tests: `NMS_HANDS` (controllers; `px`, `py`, `pz` move one), `NMS_KEYS=<frame>:<key>,<frames>;...` (keyboard, flat mode), `NMS_MOUSE`. Walking and the jetpack work with the keyboard, walking also with the left stick in VR.
 
 ## Memory (2026-12-30)
 
@@ -222,7 +229,7 @@ Standing on the planet in VR, all settings Low, MB (`NMS_MEMORY=<file>` lists th
 
 | | As it is | Now | How |
 |---|---|---|---|
-| What the game draws into | 1772 | 561 | It is told of eyes of 420x440: our renderer uses them only for the galaxy. On the Quest its drawing is dropped, so most of the rest should go too |
+| What the game draws into | 1772 | 476-517 | It is told of eyes of 420x440, and what only its own view needs shares one piece of 64 MB (counted here). 702 with `NMS_GAME_DRAWS=1` |
 | Its small blocks | 876 | 570 | `runtime/pools.c`: the game links every free block at its start, which touches them all; now shortly before they are used |
 | Its other pools | 1100 | 1100 | |
 | Textures | 1306 | 1327 | Medium: 1745. 28 pictures of 4096x4096 are 315 of it |
@@ -234,7 +241,7 @@ Without the driver, our renderer and the runtime, that is some 3.4 GB for the ga
 
 If more must go: the 4096 pictures at half size (some 240 MB), and other sizes in the pool table, which our runtime could change in memory.
 
-The small eyes are the default with our renderer. With it running, what is drawn into takes 645 MB, against 1878 with eyes of the headset's size (`NMS_GAME_EYE=0x0`, or `<width>x<height>` for another).
+The small eyes are the default with our renderer. With all of the game's drawing on, what is drawn into takes 645-740 MB with them, against 1878 with eyes of the headset's size (`NMS_GAME_EYE=0x0`, or `<width>x<height>` for another).
 
 ## Phases
 
