@@ -11,6 +11,9 @@
 #include <vulkan/vulkan_core.h>
 #include "../../../src/render/render.h"
 #include "scene.h"
+int passes_wanted(void); // passes.c
+void passes_note(CPU* c, const char* name);
+void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
 
 enum { WIDTH = 1280, HEIGHT = 720, IMAGES = 8 };
 typedef uint64_t Any(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -110,7 +113,7 @@ static void v_buffer(CPU* c) {
     GIVE((uint32_t)r);
 }
 static void v_image(CPU* c) {
-    if (!scene_wanted() && !render) { v_any(c); return; }
+    if (!scene_wanted() && !render && !passes_wanted()) { v_any(c); return; }
     VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
     i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
@@ -323,6 +326,7 @@ static void v_present(CPU* c) {
         if (render) HOST(vkQueueSubmit)(P(void, 0), 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &n->ours[which].to_us}, VK_NULL_HANDLE);
     }
     if (timing()) times_shown(frame);
+    if (!r) passes_shown(frame, device, memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     if (!r && scene_wanted()) scene_shown(frame, device, P(void, 0), memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     pthread_mutex_unlock(&queues);
     if (!r && render) {
@@ -360,11 +364,11 @@ static void v_noted(CPU* c) {
     const char* name = import_name(import_now());
     Import* does = own_of(name);
     (does ? does : v_any)(c);
-    frame_note(c, name);
+    frame_note(c, name), passes_note(c, name);
 }
 Import* find_vulkan(const char* name) {
     if (strncmp(name, "vk", 2)) return NULL;
     Import* does = own_of(name);
     if (!does && host(name)) does = v_any;
-    return does && frame_recording() ? v_noted : does;
+    return does && (frame_recording() || passes_wanted()) ? v_noted : does;
 }

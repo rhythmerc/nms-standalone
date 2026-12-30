@@ -33,11 +33,18 @@ struct Material {
     bool skinned() const { return variant >> 1 & 1 && !hashed(); }
     bool hashed() const;
     bool unlit() const { return variant >> 6 & 1 && !hashed(); }
+    float around() const { return variant >> 25 & 1 && !hashed() ? how[1] / 3.14159265f : 0; } // of a particle: how much what is all round lights it
     bool shines = false; // of the class that is drawn over everything as a light
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> how{1, 0.5f, 0, 0}, more{};               // rough, how much it mirrors, metal, how much light goes through; how much it glows
+    // What its masks' second channel is, metal or how much light goes through (plants, crystals), and whether its normals are drawn towards its upright (grass).
+    enum Flags : unsigned { kMetal = 2, kThrough = 4 };
+    unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
+    bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
+    int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
     unsigned layers = 15;                                          // the lamps that light it (Lamp::layers)
+    float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
     std::array<float, 4> scroll{};                                 // its picture's coordinates, a second
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
@@ -81,8 +88,9 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles } kind = Meshes;
+    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters } kind = Meshes;
     std::vector<Address> entries;
+    bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
 };
 
@@ -117,11 +125,16 @@ struct Particle {
     float size = 0;               // half its side
     std::array<float, 4> color{}; // Rec. 709, linear
     float turned = 0, picture = 0; // radians; which of its material's pictures, one after another
+    float tall = 0;                // as `size`, upwards; less than 0 for either: mirrored
 };
 struct Emitter { // of dust, smoke, sparks
     Address material = 0;
     float soft = 0;     // how fast it fades in, a meter, from where it meets something
     bool added = false; // to what is behind it
+    std::array<float, 2> off{};        // where its middle is on the square, in halves of a side
+    enum { Facing, Fixed, Turning } stands = Facing; // Turning: about `up`, towards the eye
+    std::array<float, 3> across{}, up{}; // unless it faces the eye
+    float edge = 0;                    // seen from the side it fades out: the sine under which it is gone
     std::vector<Particle> particles;
 };
 
@@ -130,6 +143,7 @@ struct Scene {
     View view{};
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
+    std::vector<Item> around;                // the ground on all sides, also where the view does not reach
     std::vector<Many> many;
     std::vector<Lamp> lamps;
     Stars stars;

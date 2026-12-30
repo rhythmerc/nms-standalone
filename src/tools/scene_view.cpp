@@ -102,7 +102,8 @@ int run(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
     GpuOptions options;
-    options.msaa = 1, options.vsync = false, options.debug = std::getenv("NMS_VALIDATE") != nullptr;
+    options.msaa = 1, options.vsync = false, options.multiview = true, // (so Vulkan 1.1, as the shaders are built for)
+    options.debug = std::getenv("NMS_VALIDATE") != nullptr;
     const auto gpu = GpuContext::create(nullptr, options);
     if (!gpu) throw std::runtime_error("no GPU");
     SDL_GPUDevice* const device = gpu->device();

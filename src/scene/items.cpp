@@ -10,6 +10,8 @@ namespace {
 
 // Names' hashes, as the engine keeps them.
 constexpr std::uint64_t kLightLayers = 0xd1e01d4cbd0395f4;
+constexpr std::uint64_t kRefraction = 0x4fcca4bee8a240cf; // gRefractionParamsVec4
+constexpr std::uint64_t kFlags = 0x89f765c5c28aade; // gDynamicFlags
 constexpr std::uint64_t kTint = 0xd1c56a9a05fd4721, kTiles = 0x3b612e0713f73aac;
 constexpr std::uint64_t kPlanet = 0xb3b0f3ea38e74c37, kAverage = 0xb65cf0a7a73b2241, kScales = 0x3b612e0713f73aac, kDistances = 0x172581fe7e44b3d1, kPalette = 0x476809c08866f07b;
 
@@ -28,8 +30,8 @@ bool Material::hashed() const { return std::popcount(variant) >= 16; } // (no sh
 bool Material::vertex_colors() const { return variant >> 20 & 1 && !hashed(); }
 
 bool wanted(const List& l) {
-    if (l.casts()) return true;
-    if (l.kind == List::Particles) return l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM"); // (the engine draws them twice: how much they cover, then their colors)
+    if (l.casts() || l.around()) return true;
+    if (l.kind == List::Particles || l.kind == List::Emitters) return l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM"); // (the engine draws them twice: how much they cover, then their colors)
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
@@ -107,7 +109,7 @@ bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh) {
     return found;
 }
 
-// The engine's record of an emitter for drawing: how many at +0x50; at +0x60, +0x70 and +0x80 their places, sizes and colors, two of each, and at +0x94 which.
+// The engine's record of an emitter of a planet's weather, for drawing: how many at +0x50; at +0x60, +0x70 and +0x80 their places, sizes and colors, two of each, and at +0x94 which.
 static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
     Emitter e;
     const auto count = memory.get<std::uint32_t>(at + 0x50), which = memory.get<std::uint32_t>(at + 0x94);
@@ -124,9 +126,57 @@ static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
     if (const auto more = memory.get<Address>(at + 0xd0)) e.soft = memory.get<float>(more + 0xd4);
     for (std::size_t i = 0; i < count; i++) {
         const auto &p = all[0][i], &size = all[1][i], &c = all[2][i]; // (size: half a side, degrees, seconds)
-        if (!(size[0] > 0) || !(c[3] > 0.0026f)) continue; // (not a number: not alive)
-        Particle q{{p[0], p[1], p[2]}, size[0], {0, 0, 0, std::min(c[3], 1.f)}, size[1] * 0.0174533f, m.scroll[0] > 0 ? size[2] * m.scroll[2] : 0};
+        if (!(size[0] > 0) || !(c[3] * m.own > 0.0026f)) continue; // (not a number: not alive)
+        Particle q{{p[0], p[1], p[2]}, size[0], {0, 0, 0, std::min(c[3], 1.f) * m.own}, size[1] * 0.0174533f, m.scroll[0] > 0 ? size[2] * m.scroll[2] : 0, size[0]};
         for (std::size_t k = 0; k < 3; k++) q.color[k] = std::copysign(std::pow(std::abs(c[k]), std::abs(c[k]) > 1 ? 2.4f : 2.2f), c[k]);
+        e.particles.push_back(q);
+    }
+    return e;
+}
+
+// An emitter's node: its material at +0x190, how many at +0x1a0, at +0x350, +0x358 and +0x360 their places in the world, sizes and colors, 16 bytes each;
+// at +0x178 what it was made from.
+static Emitter emitter_node(const Memory& memory, Address entry, Address at, const float* moved, Scene& s) {
+    Emitter e;
+    const auto count = memory.get<std::uint32_t>(at + 0x1a0);
+    if (!count || count > 0x1000) return e;
+    std::vector<std::array<float, 4>> all[3];
+    for (std::size_t k = 0; k < 3; k++) {
+        const auto from = memory.get<Address>(at + (k == 0 ? 0x350u : k == 1 ? 0x358u : 0x360u));
+        all[k].resize(count);
+        if (!from || !memory.read(from, all[k].data(), count * sizeof all[k][0])) return e;
+    }
+    e.material = memory.get<Address>(at + 0x190);
+    if (!s.materials.contains(e.material)) s.materials[e.material] = material_of(memory, e.material);
+    const Material& m = s.materials.at(e.material);
+    const auto made = memory.get<Address>(at + 0x178);
+    const auto number = [&](Address o) { return memory.get<std::uint32_t>(made + o); };
+    e.soft = memory.get<float>(made + 0x5b8);
+    for (std::size_t k = 0; k < 2; k++) e.off[k] = 1 - 2 * memory.get<float>(made + 0xc0 + 4 * k);
+    std::array<float, 16> world{}, origin{};
+    memory.read(entry, world.data(), sizeof world);
+    const unsigned stands = number(0x540) & 15, turning = number(0x544) & 3;
+    const bool facing = stands == 0 || stands == 7;
+    if (!facing && !memory.get<std::uint8_t>(made + 0x5e7)) memory.read(at + 0x270, world.data(), 48);
+    memory.read(at + 0x330, origin.data(), 12);
+    const auto axis = [&](int k, float sign) { std::array<float, 3> a{}; const float* w = &world[4 * std::size_t(k)]; const float l = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]); for (std::size_t c = 0; c < 3; c++) a[c] = l > 0 ? sign * w[c] / l : 0; return a; };
+    if (!facing) {
+        static constexpr struct { int across; float a; int up; float u; } ways[] = {{2, 1, 1, 1}, {0, 1, 2, -1}, {0, -1, 1, 1}, {2, -1, 1, 1}, {0, 1, 2, 1}, {0, 1, 1, 1}};
+        const auto& w = ways[stands <= 6 ? stands - 1 : 0]; // (8 and 9 go by the wind: not yet)
+        e.stands = turning ? Emitter::Turning : Emitter::Fixed, e.across = axis(w.across, w.a), e.up = axis(w.up, w.u);
+        e.edge = memory.get<float>(made + 0x564) / 180;
+    }
+    const float scale = facing ? std::sqrt(world[0] * world[0] + world[1] * world[1] + world[2] * world[2]) : 1;
+    const bool square = memory.get<float>(made + 0x290) != 0 || number(0x278) != 0, by_life = number(0x584) == 2 || number(0x584) == 3;
+    for (std::size_t i = 0; i < count; i++) {
+        const auto &p = all[0][i], &size = all[1][i], &c = all[2][i]; // (size: half its width, degrees, seconds or how much of its life, half its height)
+        if (!(size[0] > 0) || !(c[3] * m.own > 0.0026f)) continue; // (not a number: not alive)
+        Particle q;
+        for (std::size_t k = 0; k < 3; k++) q.at[k] = p[k] - (origin[k] - moved[k]), q.color[k] = std::copysign(std::pow(std::abs(c[k]), std::abs(c[k]) > 1 ? 2.4f : 2.2f), c[k]);
+        q.color[3] = std::min(c[3], 1.f) * m.own, q.turned = size[1] * 0.0174533f;
+        q.size = scale * size[0] * (number(0x5d0) == 1 && i % 2 == 0 ? -1.f : 1.f), q.tall = scale * (square ? size[0] : size[3]) * (number(0x5d4) == 1 && i / 2 % 2 == 0 ? -1.f : 1.f);
+        if (m.scroll[0] > 0) q.picture = size[2] * (by_life ? 1 / (m.scroll[0] * m.scroll[1]) - 1 : m.scroll[2]);
+        if (number(0x584) == 3) q.picture = std::floor(q.picture);
         e.particles.push_back(q);
     }
     return e;
@@ -141,6 +191,13 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     }
     if (kind == List::Particles) {
         if (Emitter e = emitter_of(memory, group, s); !e.particles.empty()) s.emitters.push_back(std::move(e));
+        return;
+    }
+    if (kind == List::Emitters) {
+        float moved[3];
+        if (b.many.size() < 44) return;
+        std::memcpy(moved, &b.many[32], sizeof moved);
+        if (Emitter e = emitter_node(memory, entry, group, moved, s); !e.particles.empty()) s.emitters.push_back(std::move(e));
         return;
     }
     Item i;
@@ -172,7 +229,7 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     f.materials.merge(part.materials);
     if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
-    if (list.kind == List::Particles) return;
+    if (list.kind == List::Particles || list.kind == List::Emitters) return;
     if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD") {
         for (Item& i : part.meshes) {
             i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
@@ -188,7 +245,8 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         auto c = std::find_if(f.cascades.begin(), f.cascades.end(), [&](const Cascade& o) { return o.view.projection[0] <= view.projection[0]; });
         if (c == f.cascades.end() || c->view.projection[0] != view.projection[0]) c = f.cascades.insert(c, Cascade{view, {}, {}, {}});
         meshes = &c->meshes, grounds = &c->grounds, many = &c->many;
-    } else f.view = view;
+    } else if (list.around()) grounds = &f.around;
+    else f.view = view;
     meshes->insert(meshes->end(), part.meshes.begin(), part.meshes.end());
     many->insert(many->end(), part.many.begin(), part.many.end());
     for (const Item& i : part.grounds) // (its lists have pieces in common)
@@ -212,12 +270,16 @@ Material material_of(const Memory& memory, Address at) {
     each_value(memory, at, [&](std::uint64_t which, std::string_view n, const std::array<float, 4>& v) {
         if (n == "gMaterialParamsVec4") m.how = v;
         if (n == "gMaterialParams2Vec4") m.more = v;
+        if (which == kRefraction && m.variant >> 29 & 1 && !m.hashed()) m.own = v[3];
         if (n == "gUVScrollStepVec4" && m.variant >> 12 & 1 && !m.hashed()) m.scroll = v;
         if (which == kTint) m.tint = v;
         if (which == kTiles) m.tiles = v;
     });
     const auto numbers = memory.get<Address>(at + 0x230), end = memory.get<Address>(at + 0x238); // (its values that are whole numbers)
-    if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
+    if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) {
+        if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
+        if (memory.get<std::uint64_t>(u) == kFlags) m.flags = memory.get<std::uint32_t>(u + 8);
+    }
     each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
         if (n == "gDiffuseMap") m.color = image;
         else if (n == "gNormalMap") m.normal = image;

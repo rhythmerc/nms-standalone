@@ -143,10 +143,26 @@ let through, sorted by distance) are drawn after what is solid. Grass glows at n
 **Lamps** (`src/scene/lamps.cpp`; at most 32, by tiles of the screen): the engine packs those near the player for its own light pass (a call's +0x110, then +0x13d0, then +0x310): 32 bytes of place, reach, direction, cone, way of
 falling off and layers, 16 of color. A material's `gLightLayers`, among its whole numbers at +0x230, says which light it. Their light has no shadows, as in the game's pass. 167 were packed at night in the place measured.
 
+**What is all round** (`sky_picture()`, `draw_around()`): the light from everywhere and what surfaces mirror come from a picture of the sky and of the ground round the eye. The ground is the engine's own list for its reflections
+(context `REFL_DUALP_GGX`, 273 pieces, no plants or buildings), drawn 64x64 as seen upwards; again after 25 m, when the sun has turned, and every 300 frames. The engine puts its sky into that picture without turning it from Rec. 709 to ACEScg, and so do we. Its light on
+rough surfaces is made from small copies of the picture: against an exact sum it has the same average, 80% of what changes from one side to the other and 47% of the next order, by day and night (measured from its own passes). What a rough surface
+mirrors is a formula fitted by `tools/render/fit_gloss.py`.
+
+**What is near** (the engine submodule's `render/occlusion.h`, 3 passes at half size): how much round a place is free, in which direction that is, and contact shadows, from the last frame's depth and a 16-bit picture of each surface's direction and translucency. The game's rules: what lets
+light through hides up to 75% less; the light from all round is looked up towards what is free; a contact shadow's ray goes evenly in distance over the screen, not as a straight line would, which is what brings it to the foot of the grass. It is blurred before use, as `Temporal` keeps
+the bright among noise and would lose the shadows.
+
+**Leaves and skin** let light through by the material's masks (`gBuffer` alpha of the game); plants have normals turned upwards, more so far away.
+
+**Which kind of ground** a place has comes from the engine's `TEXTURES/SHADER/NOISEHALF.DDS` (its green channel), in the planet's own coordinates.
+
+**Space** (`space.frag`): nebulae by the numbers on the planet's sky material, into a map kept between frames.
+
 **Stars** (`stars.vert`, context `PSTREAM_SYSTEM`): one buffer of 32,760, in twenty parts by direction, of which those out of view are left out.
 
 **Particles** (`particles.vert`; `MBOIT_*` but not `MBOIT_ACM_*`, which are the same ones again): an emitter's record has their number at +0x50 and their places, sizes and colors at +0x60, +0x70 and +0x80, two of each, +0x94 saying which. Those in view
-are sorted by distance and drawn in a pass after what is solid, whose depth they need for their soft edges; on the Quest that pass would better be part of the first. They are lit at their corners.
+are sorted by distance and drawn in a pass after what is solid, whose depth they need for their soft edges; on the Quest that pass would better be part of the first. They are lit at their corners, by the sun as Rec. 709 gives it and, with bit 25 of the material's variant, by what is all round times `gMaterialParams.y`. Those of emitters (`1419C05D0`: the dust near the ground) have
+places, sizes, colors and data at +0x350 to +0x368, their number at +0x1a0 and settings at +0x178. Materials with bit 29 bend what is behind them; `gRefractionParams.w` is the share of their own color, 0 for `IRRADIATEDDUST/FLAT`: nothing of those is seen, as the bending is not drawn yet.
 
 **What it costs** (`NMS_TIMES=1`; RTX 3060 Ti; one place on foot; both in the same run, so at the same clocks; the game 1280x720, ours 1280x720 made into 1536x864):
 
@@ -160,14 +176,18 @@ are sorted by distance and drawn in a pass after what is solid, whose depth they
 
 The game's draws more than ours does (below). Nothing of this is measured on a Quest.
 
+Since then: the card takes 3.3 ms by day and 3.2 at night for a scene from a file, alone (average of frames 33 to 432), with the ground all round, what is near and the emitters' dust.
+In the running game with all of it, in one run: ours 4.0 ms by day (the game's own 5.8), 3.6 by night (5.3); 20 passes, about 3,300 to 3,400 draws; about 2,840 items, none left out; the processor 6.7 ms (2.5 reading the lists, 4.2 drawing).
+
+**Compared with the game**, `tools/recomp/runtime/passes.c`: `NMS_PASSES=<folder>` writes down what each of the game's passes made in one frame, `NMS_SAMPLED` what they read. The same place by day and at night, before the haze: by day grass near by is within 16% of the game's (far away up to 22% darker), hills 8 to 20% darker,
+the path 9 to 16% brighter; at night the path is 1.5 to 2 times too bright. The game's screenshots have its display over them, so averages are taken from the passes.
+
 Against the game's picture ours lacks:
-- light shafts; the softening of colors outside the screen's range, where ours are cut off (the fog volumes, `FOG_FROXEL`, are empty in the frame recorded),
-- nebulae; dust that blows near the ground (not particles: it stayed when the game's were left out; what draws it is not found); red light on some hills; refraction; plants far away (flat pictures),
-- menus and the display's text.
+- light shafts; lamps' light in the air; clouds before mountains; bending of what is behind some dust; plants far away (flat pictures); red light on some hills; water; wind and fading of plants,
+- contact shadows as wide as the game's: at the foot of the grass ours keep away about half as much,
+- the visor's effect, menus and the display's text.
 
-Nebulae: `SKY_FRAG_LIGHTING` draws them from a small mask, whose source is not found, and colors that are on a planet's sky material. They stay the same within a system, so one map per system would do.
-
-**Next**: nebulae and the dust near the ground; then what else is missing above; then a frame written down for the headset, trimmed, to measure there.
+**Next**: the path at night; a frame written down for the headset, trimmed, to measure there; then what else is missing above.
 
 ## Phases
 

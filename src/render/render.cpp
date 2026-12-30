@@ -118,6 +118,6 @@ const NmsRender* nms_render(void) {
     static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context) { return int(nms::live().wants(kind, context)); },
-        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, nms::shown};
+        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown};
     return &all;
 }

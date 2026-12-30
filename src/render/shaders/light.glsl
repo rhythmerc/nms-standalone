@@ -7,12 +7,14 @@ layout(set = 2, binding = 5) uniform sampler2DShadow shadows; // three squares s
 layout(set = 2, binding = 6) uniform sampler2DArray cloud_cover;
 layout(set = 2, binding = 7) uniform sampler2D mirrored; // scene/sky.h, SkyPicture::mirrored
 layout(set = 2, binding = 8) uniform sampler2D glow;     // of the last frame (render/glow.h)
+layout(set = 2, binding = 10) uniform sampler3D film;    // scene/film.h
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_bright;                 // what will glow
+layout(location = 2) out float o_surface;               // for the next frame's picture of what is near: the engine's render/occlusion.h
 layout(set = 3, binding = 0) uniform Light {
     vec4 sun, sun_color;      // towards it; its color, over pi
     vec4 up, eye, forward;    // forward: level, towards the sky's sun. eye.w: the time; forward.w: 1 when that sun is down
-    vec4 ambient[3];          // by color: dot with (n, 1)
+    vec4 ambient[3], upright; // by color: dot with (n, 1); and times 1.5 (n up)^2 - 0.5
     vec4 fog, fog_color;      // by distance: per meter, the most; per meter towards the sky's color, the most
     vec4 low, low_color;      // near the ground: per meter, always, how high, the most; its color, per meter back to the other
     vec4 planet;              // its middle, its radius
@@ -21,8 +23,9 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 shadow_how;          // are there any; one over their size; how far the last goes, and over how much of that it fades
     vec4 cloud_x, cloud_z;    // the clouds' level directions, and where their picture begins
     vec4 cloud_how;           // from the planet's middle; how far from one its shadow goes; how dark; are there any
+    vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
     mat4 last_view;           // the last frame's view and projection
-    vec4 glow_how;            // is there a last frame's glow
+    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }
@@ -31,17 +34,20 @@ vec4 sky(vec3 d) { // a: how much of what is behind the air it covers
     const vec3 flat_ = d - up.xyz * high;
     return textureLod(sky_map, vec2(dot(flat_, forward.xyz) / max(length(flat_), 1e-4), sign(high) * sqrt(abs(high))) * 0.5 + 0.5, 0.0);
 }
-// The game's last pass: from light to a logarithm (ACEScct), through its tables, and back.
+// The game's last passes: from light to a logarithm (ACEScct), through its tables, and to what a display shows.
+vec3 toned(vec3 c) { // before the glow is added (Hable's curve; the film has it once more)
+    c = clamp(c, 0.0, 1e3);
+    return clamp(((c * (0.22 * c + 0.03) + 0.002) / (c * (0.22 * c + 0.3) + 0.06) - 1.0 / 30.0) * 2.49283, 0.0, 1.0);
+}
 vec3 shown(vec3 c) {
+    c = max(c, 0.0);
+    c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
     if (tables.y > 0.0) {
-        c = max(c, 0.0);
-        c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
         const vec3 at = c * (32.0 / 33.0) + 0.5 / 33.0;
         c = textureLod(table, at, 0.0).rgb;
         if (tables.x > 0.0) c = mix(c, textureLod(table_over, at, 0.0).rgb, tables.x);
-        c = mix(exp2(c * 17.52 - 9.72), (c - 0.0729055) / 10.5402377, lessThanEqual(c, vec3(0.1552511)));
     }
-    return clamp(c * mat3(1.704858, -0.621716, -0.083299, -0.130076, 1.140735, -0.010559, -0.023964, -0.128975, 1.153014), 0.0, 1.0);
+    return textureLod(film, (c - 0.0729055) / (0.77 - 0.0729055) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
 }
 // The light of a surface as the picture's color; what of it glows. `shines`: 0..1, how much it is a light itself.
 void glows(vec3 c, float shines) {
@@ -49,9 +55,18 @@ void glows(vec3 c, float shines) {
     const float from = min(0.9, 1.0 - clamp(shines, 0.0, 1.0)), size = dot(c, c), most = max(c.r, max(c.g, c.b));
     o_bright = vec4(size <= from * from || most <= from ? vec3(0.0) : c * (1.85 * sqrt(min(most, 256.0) - from) * inversesqrt(size)), 1.0);
 }
+float surface_code(vec3 n, float thin) { // (as occlusion.frag reads it: a half's normal numbers, 8 x 87 x 87 of them)
+    n /= abs(n.x) + abs(n.y) + abs(n.z);
+    const vec2 o = n.z >= 0.0 ? n.xy : (1.0 - abs(n.yx)) * vec2(n.x >= 0.0 ? 1.0 : -1.0, n.y >= 0.0 ? 1.0 : -1.0);
+    const uvec2 k = uvec2(clamp(o * 0.5 + 0.5, 0.0, 1.0) * 86.0 + 0.5);
+    const uint code = (uint(clamp(thin, 0.0, 1.0) * 7.0 + 0.5) * 87u + k.y) * 87u + k.x;
+    return unpackHalf2x16(code % 30720u + 1024u + (code / 30720u << 15)).x;
+}
 vec3 seen(vec3 c, vec3 at, float shines) {
+    o_surface = 0.0;
     if (any(isnan(c))) c = vec3(0.0);
     glows(c, shines);
+    c = toned(c);
     if (glow_how.x > 0.0) {
         const vec4 p = last_view * vec4(at, 1.0);
         c += textureLod(glow, vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5, 0.0).rgb;
@@ -71,11 +86,11 @@ vec3 hazed(vec3 c, vec3 at) {
 float under_clouds(vec3 at) { // how much of the sun comes past them: where the way to it meets the middle of their layer
     if (cloud_how.w == 0.0) return 1.0;
     const vec3 p = at - planet.xyz;
-    const float b = dot(p, sun.xyz), below = cloud_how.x * cloud_how.x - dot(p, p);
+    const float b = dot(p, cloud_sun.xyz), below = cloud_how.x * cloud_how.x - dot(p, p);
     if (below <= 0.0) return 1.0;
     const float far = sqrt(b * b + below) - b, level = sqrt(below);
     if (far > level * 2.0) return 1.0;
-    const vec3 q = p + sun.xyz * far;
+    const vec3 q = p + cloud_sun.xyz * far;
     const float free = textureLod(cloud_cover, vec3(vec2(dot(q, cloud_x.xyz), dot(q, cloud_z.xyz)) * 8e-5 + vec2(cloud_x.w, cloud_z.w), 0.0), ceil(5.0 * min(far / level, 1.0))).r * 2.0 - 1.0;
     return 1.0 - sqrt(0.3 * clamp(((1.0 - clamp(free - cloud_how.y, 0.0, 1.0)) * cloud_how.z - 0.9) * 10.0, 0.0, 1.0));
 }
@@ -99,13 +114,35 @@ float sunlit(vec3 at, vec3 n) { // 0 in the shadow
     return 1.0;
 }
 vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the rougher
-    const float high = dot(d, up.xyz), level = clamp(rough, 0.0, 1.0) * 4.0, k = min(floor(level), 3.0);
-    const vec3 flat_ = d - up.xyz * high;
-    const vec2 p = vec2(dot(flat_, forward.xyz) / max(length(flat_), 1e-4), sign(high) * sqrt(abs(high))) * 0.5 + 0.5;
-    const float y = clamp(p.y * 32.0, 0.5, 31.5);
-    return mix(textureLod(mirrored, vec2(p.x, (y + k * 32.0) / 160.0), 0.0).rgb, textureLod(mirrored, vec2(p.x, (y + k * 32.0 + 32.0) / 160.0), 0.0).rgb, level - k);
+    const float level = clamp(rough, 0.0, 1.0) * 4.0, k = min(floor(level), 3.0);
+    const vec3 o = vec3(dot(d, cross(up.xyz, forward.xyz)), dot(d, forward.xyz), dot(d, up.xyz));
+    vec2 p = o.xy / (abs(o.x) + abs(o.y) + abs(o.z));
+    if (o.z < 0.0) p = (1.0 - abs(p.yx)) * vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    p = clamp((p * 0.5 + 0.5) * 24.0, 0.5, 23.5);
+    return mix(textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0) / 120.0), 0.0).rgb, textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0 + 24.0) / 120.0), 0.0).rgb, level - k);
 }
 #ifdef LAMPS
+layout(set = 2, binding = 9) uniform sampler2D near_map; // the engine's render/occlusion.h
+float through = 0.0; // how much light the surface lets through
+// How much of what is round a place is free, and how much of the sun something close keeps away: from the last frame, where it saw the same.
+vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's direction to where what is free lies
+    if (glow_how.y == 0.0) return vec2(1.0, 0.0);
+    const vec4 p = last_view * vec4(at, 1.0);
+    const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
+    if (p.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) return vec2(1.0, 0.0);
+    const vec2 t = uv * vec2(textureSize(near_map, 0)) - 0.5, f = fract(t);
+    const vec4 far = textureGather(near_map, uv, 2), codes = textureGather(near_map, uv, 3);
+    const vec4 w = vec4((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y)) * max(1.0 - abs(far / p.w - 1.0) * 25.0, 0.0) + vec4(1e-5) * step(abs(far / p.w - 1.0), vec4(0.1));
+    const float all = dot(w, vec4(1.0));
+    const vec2 a = w.x > w.y ? vec2(w.x, codes.x) : vec2(w.y, codes.y), b = w.z > w.w ? vec2(w.z, codes.z) : vec2(w.w, codes.w), best = a.x > b.x ? a : b;
+    if (best.x > 0.0 && best.y > 0.0) {
+        const uint code = packHalf2x16(vec2(best.y, 0.0)) - 1024u;
+        const vec2 o = vec2(code % 87u, code / 87u % 87u) / 43.0 - 1.0;
+        const float z = 1.0 - abs(o.x) - abs(o.y);
+        open_to = normalize(vec3(z >= 0.0 ? o : (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0), z));
+    }
+    return all <= 0.0 ? vec2(1.0, 0.0) : vec2(dot(textureGather(near_map, uv, 0), w), dot(textureGather(near_map, uv, 1), w)) / all;
+}
 layout(set = 3, binding = 2) uniform Lamps { // scene/lamps.h
     vec4 lamp_tile;           // from the picture's place to a tile's: times xy, plus zw
     vec4 lamp_at[32], lamp_along[32], lamp_color[32]; // and its reach; and its cone; over pi, and how it falls off | layers << 2
@@ -121,21 +158,51 @@ vec3 sent(vec3 n, vec3 to, vec3 from, float facing, float nv, float a2, vec3 bod
     return (body + (first + (1.0 - first) * pow(1.0 - clamp(dot(to, h), 0.0, 1.0), 5.0)) * min(d * v, 64.0)) * facing;
 }
 // `color`: Rec. 709's, linear. `how`: rough, metal, how much it mirrors (0.5: 4%), how much it glows
+vec3 all_round(vec3 n, float soft) { // what falls on a surface from there; softer for what lets light through. (The game makes this from small, blurred copies of its picture: less changes with the direction than would; as measured.)
+    const vec4 m = vec4(n * (0.8 - 0.1 * soft), 1.0);
+    const float h = dot(n, up.xyz);
+    return max(vec3(dot(ambient[0], m), dot(ambient[1], m), dot(ambient[2], m)) + upright.rgb * ((1.5 * h * h - 0.5) * (0.47 - 0.24 * soft)), 0.0);
+}
+float angle(float c) { return sqrt(1.0 - c) * (1.57079637 - 0.156582698 * c); } // acos, about, from 0 to 1
 float shining(float glow_) { glow_ = clamp(glow_, 0.0, 4.0); return glow_ * mix(1.0, sqrt(glow_), clamp(glow_ - 1.0, 0.0, 1.0)); }
-vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
-    const vec4 m = vec4(n, 1.0);
+vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
     const float facing = max(dot(n, sun.xyz), 0.0), high = dot(n, up.xyz) * 0.5 + 0.5;
-    const vec3 around = max(vec3(dot(ambient[0], m), dot(ambient[1], m), dot(ambient[2], m)), 0.0) * mix(1.0, pow(1.0 - high, 4.0) + high * high, 0.625); // (less from the side, as the game has it)
     const vec3 c = wide(color), body = c * (1.0 - how.y), first = mix(vec3(0.16 * how.z * how.z), c, how.y), to = normalize(eye.xyz - at);
     const float rough = clamp(how.x, 0.05, 1.0), a2 = rough * rough * rough * rough, nv = clamp(dot(n, to), 1e-3, 1.0);
-    // How much of what is all round a rough surface mirrors (Karis's fit of it).
-    const vec4 q = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
-    const float part = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
-    const vec3 gloss = mirror(reflect(-to, n), rough) * (first * (part * -1.04 + q.z) + part * 1.04 + q.w);
-    vec3 light_ = body * around + gloss * mix(1.0, pow(1.0 - high, 4.0) + high * high, 0.625);
-    if (facing > 0.0) {
-        light_ += sun_color.rgb * sent(n, to, sun.xyz, facing, nv, a2, body, first) * (sunlit(at, n) * under_clouds(at));
+    // How much of what is all round a rough surface mirrors: at its edges, and all of it if it were a mirror (fits by tools/render/fit_gloss.py).
+    const float edge = exp2(0.2321 + rough * (-4.1838 - 1.9598 * rough + 5.4559 * nv) + nv * (-5.3273 - 8.2179 * nv));
+    const float whole = 1.0021 + rough * (-0.3349 + 0.1115 * rough + nv * (0.6244 - 1.2142 * rough)) + 0.0072 * nv;
+    const vec3 sent_back = first * (whole - edge) + edge, gloss = mirror(reflect(-to, n), rough) * sent_back;
+    const float sides = mix(1.0, pow(1.0 - high, 4.0) + high * high, 0.625); // (less from the side, as the game has it)
+    const vec3 kept_in = (1.0 - sent_back) * sides;
+#ifdef LAMPS
+    vec3 open_to = n;
+    const vec2 close = close_by(at, open_to);
+    // (Bright things light what is hidden between them, too.)
+    vec3 light_ = body * all_round(open_to, through) * kept_in * (close.x / (1.0 - body * (1.0 - close.x))) + gloss * (sides * mix(1.0, close.x, smoothstep(0.05, 0.25, rough)));
+    const float wraps = through / 3.0, k_ = 1.0 / (1.0 + wraps), nl = dot(n, sun.xyz);
+    const float free = clamp(close.x * 1.1111, 0.0, 1.0);
+    const float cone_ = 1.0 - clamp((angle(clamp(nl, 0.0, 1.0)) - angle(sqrt(1.0 - free))) * 1.10184, 0.0, 1.0); // the sun near the edge of what is free
+    vec3 behind = vec3(0.0);
+    if (through > 0.0) { // what goes through, by its color: a fit of the light in skin and leaves
+        const vec3 e = c - 0.8, s = -(1.9 - c + 3.5 * e * e) * (0.75 * (1.0 - through * through) + 0.03125);
+        behind = body * (exp(s) + 3.0 * exp(s / 3.0)) * (0.25 * clamp(through * 16.0, 0.0, 1.0));
+        light_ += behind * all_round(-normalize(to + n * 0.25), through) * sides;
     }
+    if (nl + wraps > 0.0 || through > 0.0) {
+        vec3 from_ = at;
+        if (through > 0.0) { // its shadow is taken from further in, more so against the sun
+            const float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + glow_how.z * 5.588238, vec2(0.06711056, 0.00583715))));
+            from_ += normalize(sun.xyz * 0.5 - to - n * 0.25) * (through * 4.0 * noise * clamp(0.25 - dot(sun.xyz, to), 0.0, 1.0));
+        }
+        const vec3 plain = body * clamp((nl + wraps) * k_ * k_, 0.0, 1.0), shine = facing > 0.0 ? sent(n, to, sun.xyz, facing, nv, a2, vec3(0.0), first) : vec3(0.0);
+        const float open_ = min(sunlit(from_, n), 1.0 - close.y * (1.0 - 0.5 * through));
+        light_ += sun_color.rgb * ((plain + shine) * cone_ + behind * clamp(-dot(normalize(to + n * 0.25), sun.xyz), 0.0, 1.0)) * (open_ * under_clouds(at));
+    }
+#else
+    vec3 light_ = body * all_round(n, 0.0) * kept_in + gloss * sides;
+    if (facing > 0.0) light_ += sun_color.rgb * sent(n, to, sun.xyz, facing, nv, a2, body, first) * (sunlit(at, n) * under_clouds(at));
+#endif
 #ifdef LAMPS
     const uvec2 tile = min(uvec2(max(gl_FragCoord.xy * lamp_tile.xy + lamp_tile.zw, 0.0)), uvec2(31u, 17u));
     const uint t = tile.y * 32u + tile.x;
@@ -156,5 +223,12 @@ vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
     }
 #endif
     light_ += c * shining(how.w);
-    return seen(hazed(light_, at), at, sqrt(max(how.w, 0.0) * 0.25));
+    return hazed(light_, at);
+}
+vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
+    const vec3 c = seen(light_of(color, n, at, how), at, sqrt(max(how.w, 0.0) * 0.25));
+#ifdef LAMPS
+    o_surface = surface_code(n, through);
+#endif
+    return c;
 }

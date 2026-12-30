@@ -108,11 +108,16 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     join(next_, std::move(part), {context, List::Kind(kind), {}}, view);
 }
 
+void Live::space(const float* values) {
+    const std::lock_guard hold(next_lock_);
+    std::memcpy(static_cast<void*>(&space_), values, sizeof space_);
+}
+
 void Live::find_passes() { // among the engine's resources; they stay where they are until another system is loaded
-    bool same = !passes_.empty();
+    bool same = !passes_.empty() && all_of_sky(passes_);
     for (const auto& [name, at] : passes_) same = same && name_at(at) == name;
     if (same || looked_-- > 0) return;
-    passes_.clear(), looked_ = 120;
+    passes_.clear(), looked_ = 30;
     Address all = 0, table = 0;
     std::uint32_t count = 0;
     careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
@@ -124,10 +129,11 @@ void Live::find_passes() { // among the engine's resources; they stay where they
 bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
     Scene scene;
     Sunlight sun;
+    Space space;
     Address of_frame;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), sun = sun_, of_frame = of_frame_;
+        std::swap(scene, next_), sun = sun_, space = space_, of_frame = of_frame_;
     }
     frame_++;
     scene.time = own.get<float>(0x14724a004);
@@ -149,7 +155,9 @@ bool Live::draw(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, int width, in
         const EyeViews views = SceneRenderer::views(scene);
         if (first || frame_ % 8 == 0) { // (it changes slowly)
             find_passes();
-            renderer_->light(nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), sun, scene);
+            Sky sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z});
+            sky.nebulae = space;
+            renderer_->light(sky, sun, scene);
         }
         const TemporalOptions how;
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));

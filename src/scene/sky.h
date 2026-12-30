@@ -19,6 +19,14 @@ struct Clouds {
     std::array<float, 4> begins{}, wind{}, eye{};              // where their pictures begin and how far the wind took them; eye's [1]: from the planet's middle
     std::array<std::uint64_t, 6> pictures{};                   // clouds.frag's, in its order
 };
+// What the engine draws the sky behind the air with (scene.c, space_of), as it lies there.
+struct Space {
+    using Four = std::array<float, 4>;
+    Four sky[3]{}, cloud_color{}, sun_color{}, nebula[4]{}, grain{}, how{}, suns[3]{}, scattering{}; // shaders/space.frag
+    Four frame[4]{}; // of the nebulae: its axes, as long as they are far, and its middle
+    bool nebulae() const { return how[1] > 0 && nebula[3][3] > 0; }
+};
+static_assert(sizeof(Space) == 19 * 16);
 struct Sky {
     Clouds clouds;
     bool known = false;
@@ -29,6 +37,9 @@ struct Sky {
     std::array<float, 4> horizon{}, color{}, upper{}, upper_how{}, solar{}, sunlight{}, gradient{}; // color: a sky's middle; solar: around the sun; w's: strengths
     std::array<float, 4> fog{}, fog_color{}, low_fog{}, low_fog_color{}, water{};
     std::array<std::array<float, 4>, 2> space{};                                   // behind the air; the second towards the sun, its w how narrowly
+    Space nebulae;
+    std::uint64_t noise = 0;                                                       // an image, for them
+    std::uint64_t perlin = 0;                                                      // 3D: where the ground is of its second kind
     std::array<float, 4> table_how{}, table_strength{};                            // of the three tables after the first
     std::array<std::uint64_t, 4> tables{};                                         // images, 3D: always, far, storm, effect
 };
@@ -37,19 +48,29 @@ struct Sunlight { std::array<float, 3> towards{}, color{}; float strength = 0; }
 Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass);
 Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye); // of the planet; `passes`: materials by name (scene.c, write_passes)
 bool is_of_sky(std::string_view name);                                             // among the engine's resources: which `passes` are
+bool all_of_sky(const std::map<std::string, Address>& passes); // are all pictures among them (some are loaded later than others)
 // The sun's (at night a moon's), if a call with this context is one that is given it: what the solid lists' calls have there is left over from others.
 bool sunlight_from(const Memory& memory, std::string_view context, Address call, Sunlight& to);
 std::array<float, 3> wide(const std::array<float, 3>& rec709);
+std::uint16_t half(float f);
 
 // The sky as seen from `eye`, as a picture of half floats: across, how far round from the sun (1: at its side); up, the height, finer at the horizon.
 struct SkyPicture {
     static constexpr int kSize = 64;
     std::array<std::array<std::uint16_t, 4>, kSize * kSize> half{};
-    static constexpr int kAround = 16, kHigh = 32, kRough = 5;
-    std::array<std::array<std::uint16_t, 4>, kAround * kHigh * kRough> mirrored{}; // the same with the ground below, as a surface mirrors it: one under the other from a mirror to a rough one
+    static constexpr int kSide = 24, kRough = 5;
+    std::array<std::array<std::uint16_t, 4>, kSide * kSide * kRough> mirrored{}; // all round, octahedral, with the ground, as a surface mirrors it: one under the other from a mirror to a rough one
     std::array<std::array<float, 4>, 3> ambient{}; // what falls on a surface facing n from all round, over pi: dot(ambient[c], (n, 1))
+    std::array<float, 3> upright{};                // and more of it above and below than at the side, by color: times 1.5 (n up)^2 - 0.5
     std::array<float, 3> forward{};                // level, towards the sun
 };
-SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const std::array<float, 3>& eye, const std::array<float, 3>& ground);
+// The ground as it stands round the eye (shaders/around.vert), half floats: a: is there any.
+struct Around {
+    static constexpr int kSize = 64;
+    static constexpr float kReach = 1.2f; // of the way from the middle to the horizon
+    std::array<float, 3> side{}, ahead{}, up{};
+    std::vector<std::array<std::uint16_t, 4>> half; // none: not known
+};
+SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const std::array<float, 3>& eye, const std::array<float, 3>& ground, const Around& around = {});
 
 } // namespace nms

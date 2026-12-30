@@ -1,6 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#ifdef MANY
 #include "noise.glsl"
+#endif
 // A mesh of the game's: its place and texture coordinates in one buffer, its packed normal in another.
 layout(location = 0) in vec4 a_place;
 layout(location = 1) in vec4 a_uv;
@@ -15,12 +17,13 @@ layout(set = 1, binding = 0) uniform Frame { mat4 view_proj; vec4 eye; };
 layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 moved; uvec4 first; vec4 scales; }; // (the last three with MANY; scales: of the noise, for grass: first.x: where in `seen` this draw's begin)
 #ifdef MANY // plants and rocks: one of many, which of them by the list the engine's compute job wrote
 struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high; float levels[4]; uint more[12]; }; // x.w, y.w: how it leans on the ground's slope
-layout(std430, set = 0, binding = 0) readonly buffer Which { One which[]; };
-layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Which { One which[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Seen { uint seen[]; };
 #endif
 layout(location = 0) out vec3 v_world;
 layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec4 v_uv;
+layout(location = 4) out vec3 v_up;    // of grass, its stem's
 layout(location = 3) out vec4 v_color; // for grass, a: which of the ground's two colors
 void main() {
     const vec2 e = vec2(int(a_frame & 1023u) - 512, int(a_frame >> 10 & 1023u) - 512) / 511.0;
@@ -33,8 +36,9 @@ void main() {
 #else
     const mat4 place = world;
 #endif
-    v_color = a_color;
+    v_color = a_color, v_up = vec3(0.0, 1.0, 0.0);
 #ifdef MANY
+    v_up = normalize(which[k].y.xyz + x * which[k].x.w + z * which[k].y.w);
     if (scales.x > 0.0) v_color.a = smoothstep(0.0, 0.24, second_kind(which[k].at.xyz, scales) - 0.38);
 #endif
     vec3 here = a_place.xyz;
@@ -47,4 +51,5 @@ void main() {
     v_world = at.xyz, v_uv = a_uv;
     v_normal = mat3(place) * n; // (even scales only)
     gl_Position = view_proj * at;
+    if (eye.w == 0.0) gl_Position.z = clamp(gl_Position.z, 0.0, 1.0); // (shadows: what stands before the square's depth casts, too)
 }

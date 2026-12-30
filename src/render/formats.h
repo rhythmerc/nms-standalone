@@ -12,6 +12,7 @@ struct Format { SDL_GPUTextureFormat format; std::uint32_t block, bytes; }; // b
 inline Format format_of(std::uint32_t vk) {
     switch (vk) {
     case 37: return {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, 1, 4};
+    case 44: return {SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, 1, 4};
     case 43: return {SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB, 1, 4};
     case 64: return {SDL_GPU_TEXTUREFORMAT_R10G10B10A2_UNORM, 1, 4};
     case 91: return {SDL_GPU_TEXTUREFORMAT_R16G16B16A16_UNORM, 1, 8};

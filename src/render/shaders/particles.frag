@@ -16,9 +16,9 @@ void main() {
     const vec4 t = mix(texture(color_map, vec3(v_uv.xy, 0.0)), texture(color_map, vec3(v_uv.zw, 0.0)), v_how.x) * v_color;
     const float a = clamp(t.a * clamp(v_world.w * 0.07, 0.0, 1.0) * clamp(behind * v_how.y, 0.0, 1.0), 0.0, 1.0);
     if (a < 0.0026) discard;
-    const vec3 c = wide(t.rgb * v_sun) + wide(t.rgb) * v_lamps;
+    const vec3 c = t.rgb * (v_sun + v_lamps); // (the game takes their Rec. 709 for what the picture has)
     if (added.x > 0.0) {
         glows(c * a, 0.0);
-        o_color = vec4(max(shown(c * a) - shown(vec3(0.0)), 0.0), 0.0), o_bright.a = 0.0;
+        o_color = vec4(max(shown(toned(c * a)) - shown(vec3(0.0)), 0.0), 0.0), o_bright.a = 0.0;
     } else o_color = vec4(seen(hazed(c, v_world.xyz), v_world.xyz, 0.0) * a, a), o_bright *= a;
 }

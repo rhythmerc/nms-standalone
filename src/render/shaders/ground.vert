@@ -21,4 +21,5 @@ void main() {
     v_origin = world[3].xyz - middle.xyz;
     v_local = vec4(a_place.xyz, second_kind(a_place.xyz + v_origin, scales));
     gl_Position = view_proj * vec4(v_world, 1.0);
+    if (eye.w == 0.0) gl_Position.z = clamp(gl_Position.z, 0.0, 1.0); // (shadows: what stands before the square's depth casts, too)
 }

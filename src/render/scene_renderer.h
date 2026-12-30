@@ -4,6 +4,7 @@
 // shared engine blends: linear color, the depth (reversed) in alpha.
 
 #include "render/glow.h"
+#include "render/occlusion.h"
 #include "scene/sky.h"
 
 #include "render/math3d.h"
@@ -46,11 +47,18 @@ public:
 
 private:
     static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
+    static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
     static constexpr int kShadows = 2048; // a side of each of the three
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
+    void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
+    // The ground on all sides now and then, for what lights and is mirrored: drawn apart from the frame, and fetched when it is done. `light`: the frame's, for the shader.
+    void draw_around(const Scene& scene, Resources& resources, const void* light, std::uint32_t light_size, const SDL_GPUTextureSamplerBinding (&maps)[11]);
+    bool fetch_around();
+    void picture(); // of the sky, for the light it has now
+    void draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time);
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
@@ -62,18 +70,29 @@ private:
     SDL_GPUTextureFormat format_;
     SDL_GPUShader *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
-    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *stars_ = nullptr;
+    SDL_GPUGraphicsPipeline *ground_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
-    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr;
+    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *space_frag_ = nullptr;
+    SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* around_ = nullptr;
+    SDL_GPUTexture *around_map_ = nullptr, *around_depth_ = nullptr;
+    SDL_GPUTransferBuffer* around_back_ = nullptr;
+    SDL_GPUFence* around_fence_ = nullptr; // while one is being drawn
+    Around around_is_, around_next_;
+    std::uint32_t frame_ = 0, around_frame_ = 0;
+    std::array<float, 3> around_eye_{}, around_sun_{}, eye_{}, ground_is_{};
     Sky sky_is_;
     Sunlight sun_is_;
     SkyPicture picture_;
     bool sky_new_ = false;
-    SDL_GPUTexture *sky_map_ = nullptr, *mirrored_ = nullptr, *no_table_ = nullptr;
+    SDL_GPUTexture *sky_map_ = nullptr, *mirrored_ = nullptr, *no_table_ = nullptr, *film_ = nullptr;
+    bool filmed_ = false; // film_ is made
     SDL_GPUTransferBuffer* sky_up_ = nullptr;
-    SDL_GPUSampler *clamped_ = nullptr, *compared_ = nullptr, *wrapped_ = nullptr;
-    SDL_GPUTexture *shadows_ = nullptr, *cloud_map_ = nullptr, *depth_ = nullptr, *none_ = nullptr;
+    SDL_GPUSampler *clamped_ = nullptr, *compared_ = nullptr, *wrapped_ = nullptr, *nearest_ = nullptr;
+    SDL_GPUTexture *shadows_ = nullptr, *cloud_map_ = nullptr, *nebula_map_ = nullptr, *depth_ = nullptr, *surface_ = nullptr, *none_ = nullptr;
     bool shadowed_ = false, clouded_ = false;
+    std::uint32_t nebula_frame_ = 0; // the same of the nebulae's; and of which system it is
+    float nebula_of_ = 0;
     std::uint32_t cloud_frame_ = 0; // since the map was begun
     SDL_GPUBuffer* bones_ = nullptr;
     SDL_GPUTransferBuffer* bones_up_ = nullptr;
@@ -88,6 +107,11 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
     std::unique_ptr<Glow> glow_;
+    std::unique_ptr<gt3r::render::Occlusion> near_; // of the last frame
+    gt3r::render::Mat4 last_projection_, last_looks_; // and how that was seen
+    SDL_Rect last_part_{};
+    int width_, height_;
+    std::uint32_t near_frame_ = 0;
     gt3r::render::Mat4 last_view_{};
 };
 

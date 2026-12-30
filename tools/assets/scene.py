@@ -5,7 +5,7 @@ import collections, struct, sys
 class Scene:
     def __init__(self, path):
         d = memoryview(open(path, 'rb').read()); p = 0
-        self.calls, self.memory, self.buffer, self.image, self.pixels, self.geometry, self.state, self.passes = [], {}, {}, {}, {}, {}, {}, {}
+        self.calls, self.memory, self.buffer, self.image, self.pixels, self.geometry, self.state, self.passes, self.space, self.clock = [], {}, {}, {}, {}, {}, {}, {}, {}, {}
         while p + 24 <= len(d):
             tag = bytes(d[p:p + 8]).rstrip(b'\0').decode(); at, n = struct.unpack('<QQ', d[p + 8:p + 24]); b = d[p + 24:p + 24 + n]; p += 24 + n
             if tag == 'call':

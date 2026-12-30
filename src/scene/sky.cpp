@@ -21,14 +21,6 @@ float clamp01(float x) { return std::clamp(x, 0.f, 1.f); }
 float smooth(float a, float b, float x) { const float t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); }
 template <class F> V mix(V a, V b, F t) { V r; for (std::size_t c = 0; c < 3; c++) { const float w = clamp01(t(c)); r[c] = a[c] + (b[c] - a[c]) * w; } return r; }
 
-std::uint16_t half(float f) {
-    f = std::clamp(f, 0.f, 65504.f);
-    if (f < 6.1e-5f) return std::uint16_t(f * 16777216.f);
-    std::uint32_t b;
-    std::memcpy(&b, &f, 4);
-    return std::uint16_t((b - 0x38000000u + 0x1000u) >> 13);
-}
-
 // Places are in planets' radii here, and the air is 0.08 of one high; its density falls to 1/e in `height`.
 // How much air the sunlight came through, by how high it arrives and how steeply: in steps that grow, as it thins out quickly.
 struct Shade {
@@ -88,6 +80,7 @@ Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
     return {{clamp01(c[0]), clamp01(c[1]), clamp01(c[2])}, std::lerp(s.color[3], s.horizon[3], smooth(0.1f, 0.55f, ray * s.scattering[2]))};
 }
 
+constexpr std::string_view kNoise = "TEXTURES/SHADER/CLOUDNOISE.DDS", kPerlin = "TEXTURES/SHADER/NOISEHALF.DDS";
 constexpr std::string_view kCloudMaterial = "MATERIALS/NEWCLOUD.MATERIAL.MBIN";
 constexpr std::string_view kCloudPictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS"};
 
@@ -101,6 +94,14 @@ enum : std::uint64_t {
 
 } // namespace
 
+std::uint16_t half(float f) {
+    f = std::clamp(f, 0.f, 65504.f);
+    if (f < 6.1e-5f) return std::uint16_t(f * 16777216.f);
+    std::uint32_t b;
+    std::memcpy(&b, &f, 4);
+    return std::uint16_t((b - 0x38000000u + 0x1000u) >> 13);
+}
+static float whole(std::uint16_t h) { const int e = h >> 10 & 31; return e ? std::ldexp(1 + float(h & 1023) / 1024, e - 15) : std::ldexp(float(h & 1023) / 1024, -14); }
 V wide(const V& c) {
     return {0.613097f * c[0] + 0.339523f * c[1] + 0.047379f * c[2], 0.070194f * c[0] + 0.916354f * c[1] + 0.013452f * c[2], 0.020616f * c[0] + 0.109570f * c[1] + 0.869815f * c[2]};
 }
@@ -144,7 +145,11 @@ Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass) {
 }
 
 bool is_of_sky(std::string_view name) {
-    return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || name == kCloudMaterial || (name.starts_with("PLANET") && name.find("ATMOS.") == 7) || std::find(std::begin(kCloudPictures), std::end(kCloudPictures), name) != std::end(kCloudPictures);
+    return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || name == kCloudMaterial || name == kNoise || name == kPerlin || (name.starts_with("PLANET") && name.find("ATMOS.") == 7) || std::find(std::begin(kCloudPictures), std::end(kCloudPictures), name) != std::end(kCloudPictures);
+}
+bool all_of_sky(const std::map<std::string, Address>& passes) {
+    const auto there = [&](std::string_view name) { return passes.contains(std::string(name)); };
+    return there(kNoise) && there(kPerlin) && std::all_of(std::begin(kCloudPictures), std::end(kCloudPictures), there);
 }
 
 namespace {
@@ -178,6 +183,8 @@ Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& pass
         if (s.known && (!nearest.known || high < least)) nearest = s, least = high;
     }
     nearest.clouds = clouds_of(memory, passes);
+    if (const auto n = passes.find(std::string(kNoise)); n != passes.end()) nearest.noise = memory.get<std::uint64_t>(n->second + 0x268);
+    if (const auto n = passes.find(std::string(kPerlin)); n != passes.end()) nearest.perlin = memory.get<std::uint64_t>(n->second + 0x268);
     return nearest;
 }
 
@@ -192,7 +199,7 @@ bool sunlight_from(const Memory& memory, std::string_view context, Address call,
     return true;
 }
 
-SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground) {
+SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground, const Around& around) {
     SkyPicture p;
     const V from = (eye - sky.planet) * (1 / sky.radius), up = normal(from);
     p.forward = normal(sky.sun - up * dot(sky.sun, up));
@@ -205,30 +212,47 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
         const float round = (float(x) + 0.5f) / float(N) * 2 - 1, v = (float(y) + 0.5f) / float(N) * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
         const V d = up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level;
         const Seen air = color_towards(sky, shade, from, d);
-        const V c = wide(air.color); // (the game's sky and haze are Rec. 709's until they are put into the picture)
+        const V c = wide(air.color); // (the game's sky and haze are Rec. 709's until they are put into the picture; what lights the rest it takes as they are)
         const float cover = air.cover;
         p.half[std::size_t(y * N + x)] = {half(c[0]), half(c[1]), half(c[2]), half(cover)};
         const float narrow = std::pow(std::max(dot(d, sky.sun), 0.f), std::max(sky.space[1][3], 1e-3f));
-        seen[std::size_t(y * N + x)] = c + wide(mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; })) * (0.9f * (1 - clamp01(cover)));
+        seen[std::size_t(y * N + x)] = air.color + mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; }) * (0.9f * (1 - clamp01(cover)));
     }
     // All round: the sky above, and below the ground, lit by the same sky and sun.
-    const auto look = [&](V d) {
+    std::vector<std::array<float, 4>> hills(around.half.size());
+    for (std::size_t i = 0; i < hills.size(); i++) for (std::size_t k = 0; k < 4; k++) hills[i][k] = whole(around.half[i][k]);
+    const auto look_up = [&](V d) {
         const float high = dot(d, up); const V flat = normal(d - up * high);
         const int x = std::clamp(int((dot(flat, p.forward) * 0.5f + 0.5f) * float(N)), 0, N - 1), y = std::clamp(int((std::copysign(std::sqrt(std::abs(high)), high) * 0.5f + 0.5f) * float(N)), 0, N - 1);
         return seen[std::size_t(y * N + x)];
+    };
+    const auto hill = [&](V d) { // a: is there one
+        const float high = dot(d, around.up), k = 1 / (std::max(1 + high, 1e-3f) * Around::kReach);
+        const int x = int(std::floor((dot(d, around.side) * k * 0.5f + 0.5f) * Around::kSize)), y = int(std::floor((0.5f - dot(d, around.ahead) * k * 0.5f) * Around::kSize));
+        if (hills.empty() || high < -0.15f || x < 0 || y < 0 || x >= Around::kSize || y >= Around::kSize) return std::array<float, 4>{};
+        return hills[std::size_t(y * Around::kSize + x)];
+    };
+    V below{};
+    const auto look = [&](V d) {
+        const auto h = hill(d);
+        const V c = dot(d, up) > 0 ? look_up(d) : below;
+        return h[3] > 0.5f ? V{h[0], h[1], h[2]} : c;
     };
     constexpr int kRays = 512;
     const auto ray = [&](int i) { const float z = 1 - (float(i) + 0.5f) * 2 / float(kRays), r = std::sqrt(1 - z * z), a = float(i) * 2.3999632f; return V{r * std::cos(a), r * std::sin(a), z}; };
     V above{};
     for (int i = 0; i < kRays; i++) if (const V d = ray(i); dot(d, up) > 0) above = above + look(d) * (4 * dot(d, up) / float(kRays)); // over pi
-    const V below = ground * (above + wide(light.color) * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
+    below = ground * (above + wide(light.color) * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
     for (int i = 0; i < kRays; i++) {
-        const V d = ray(i), c = dot(d, up) > 0 ? look(d) : below;
+        const V d = ray(i), c = look(d);
         for (std::size_t k = 0; k < 3; k++) for (std::size_t a = 0; a < 4; a++) p.ambient[k][a] += c[k] * (a < 3 ? 2 * d[a] : 1) / float(kRays);
+        for (std::size_t k = 0; k < 3; k++) p.upright[k] += c[k] * 1.25f * (1.5f * dot(d, up) * dot(d, up) - 0.5f) / float(kRays);
     }
-    for (int k = 0; k < SkyPicture::kRough; k++) for (int y = 0; y < SkyPicture::kHigh; y++) for (int x = 0; x < SkyPicture::kAround; x++) {
-        const float round = (float(x) + 0.5f) / SkyPicture::kAround * 2 - 1, v = (float(y) + 0.5f) / SkyPicture::kHigh * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
-        const V d = up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level;
+    for (int k = 0; k < SkyPicture::kRough; k++) for (int y = 0; y < SkyPicture::kSide; y++) for (int x = 0; x < SkyPicture::kSide; x++) {
+        float u = (float(x) + 0.5f) / SkyPicture::kSide * 2 - 1, v = (float(y) + 0.5f) / SkyPicture::kSide * 2 - 1;
+        const float high = 1 - std::abs(u) - std::abs(v);
+        if (high < 0) { const float a = u; u = (1 - std::abs(v)) * (a < 0 ? -1.f : 1.f), v = (1 - std::abs(a)) * (v < 0 ? -1.f : 1.f); }
+        const V d = normal(side * u + p.forward * v + up * high);
         const V a = normal(cross(std::abs(d[2]) < 0.9f ? V{0, 0, 1} : V{1, 0, 0}, d)), b = cross(d, a);
         const float rough = float(k) / (SkyPicture::kRough - 1), a2 = rough * rough * rough * rough;
         const int rays = k ? 24 : 1;
@@ -238,10 +262,10 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
             const float u = (float(i) + 0.5f) / float(rays), c = k ? std::sqrt((1 - u) / (1 + (a2 - 1) * u)) : 1, s = std::sqrt(std::max(1 - c * c, 0.f)), turn = float(i) * 2.3999632f;
             const V h = d * c + a * (s * std::cos(turn)) + b * (s * std::sin(turn)), l = h * (2 * c) - d;
             const float w = k ? dot(l, d) : 1;
-            if (w > 0) sum = sum + (dot(l, up) > 0 ? look(l) : below) * w, all += w;
+            if (w > 0) sum = sum + look(l) * w, all += w;
         }
         sum = sum * (1 / std::max(all, 1e-4f));
-        p.mirrored[std::size_t((k * SkyPicture::kHigh + y) * SkyPicture::kAround + x)] = {half(sum[0]), half(sum[1]), half(sum[2]), 0};
+        p.mirrored[std::size_t((k * SkyPicture::kSide + y) * SkyPicture::kSide + x)] = {half(sum[0]), half(sum[1]), half(sum[2]), 0};
     }
     return p;
 }

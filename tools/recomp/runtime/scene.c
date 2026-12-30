@@ -94,6 +94,8 @@ static Many many_of(uint64_t e, uint64_t group, uint64_t call) {
     return m;
 }
 
+static Many moved_by(uint64_t call) { Many m = {.which = 1}; memcpy(m.moved, (void*)(rd64(call + 0x110) + 0x100), sizeof m.moved); return m; } // (the frame's own middle, for what is kept where it is in the world)
+
 static void write_material(uint64_t material) { // all of its own, however it was reached before
     if (!material || !first_time(material + 1)) return;
     const uint64_t lists[][2] = {{material, material + 0x400}, {rd64(material + 0x1f8), rd64(material + 0x200)}, {rd64(material + 0x268), rd64(material + 0x270)}};
@@ -136,8 +138,8 @@ static void write_passes(void) { // the materials that hold the sky's colors and
         const uint64_t r = rd64(table + 8ull * i);
         char name[64] = "";
         if (!r || r & 7 || here(r + 0xc, name, 63) != 63) continue;
-        static const char* const pictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS"};
-        for (int k = 0; k < 6; k++) if (!strcmp(name, pictures[k])) { // the clouds'
+        static const char* const pictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS", "TEXTURES/SHADER/CLOUDNOISE.DDS", "TEXTURES/SHADER/NOISEHALF.DDS"};
+        for (int k = 0; k < 8; k++) if (!strcmp(name, pictures[k])) { // the clouds', the nebulae's, the ground's
             uint8_t whole[0x300];
             if (here(r, whole, sizeof whole) != sizeof whole) continue;
             put("pass\0\0\0", r, name, sizeof name), put("memory\0", r, whole, sizeof whole);
@@ -150,8 +152,8 @@ static void write_passes(void) { // the materials that hold the sky's colors and
     }
 }
 
-enum { MESHES = NMS_MESHES, GROUND = NMS_GROUND, MANY_OF_ONE = NMS_MANY_OF_ONE, STARS = NMS_STARS, PARTICLES = NMS_PARTICLES };
-static int no_mesh(int kind) { return kind == GROUND || kind == STARS || kind == PARTICLES; }
+enum { MESHES = NMS_MESHES, GROUND = NMS_GROUND, MANY_OF_ONE = NMS_MANY_OF_ONE, STARS = NMS_STARS, PARTICLES = NMS_PARTICLES, EMITTERS = NMS_EMITTERS };
+static int no_mesh(int kind) { return kind == GROUND || kind == STARS || kind == PARTICLES || kind == EMITTERS; }
 static int has_many(uint64_t e) { return rd8(e + 0xf8) && rd32(e + 0xf0) < 0x2000 && rd32(e + 0xf4) != ~0u; }
 static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_t piece) { // (geometry 0: the ground)
     Geometry g = {0};
@@ -181,12 +183,26 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
         const uint32_t k = order ? rd32(order + 4 * i) : i;
         const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = no_mesh(kind) ? 0 : rd64(e + 0xc0);
         if (!no_mesh(kind) && !geometry) continue;
-        const Geometry g = kind == PARTICLES ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
+        const Geometry g = kind == PARTICLES || kind == EMITTERS ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
         entries[n] = (NmsEntry){e, more, g.vertices, g.second, g.indices, {0}};
         if (kind == MANY_OF_ONE) { if (!has_many(e)) continue; entries[n].many = many_of(e, more, call); }
+        if (kind == EMITTERS) entries[n].many = moved_by(call);
         n++;
     }
     render->list(kind, context, call, entries, n);
+}
+static void write_emitter(uint64_t node) { // (src/scene/items.cpp, emitter_node)
+    uint8_t whole[0x10000];
+    write_material(rd64(node + 0x190));
+    if (!first_time(node + 2) || here(node, whole, 0x380) != 0x380) return;
+    put("memory\0", node, whole, 0x380);
+    const uint64_t data = rd64(node + 0x178);
+    if (data && here(data, whole, 0x600) == 0x600) put("memory\0", data, whole, 0x600);
+    const uint32_t size = 16 * rd32(node + 0x1a0);
+    for (int k = 0; size && size <= sizeof whole && k < 4; k++) {
+        const uint64_t at = rd64(node + 0x350 + 8 * k);
+        if (at && here(at, whole, size) == (int)size) put("memory\0", at, whole, size);
+    }
 }
 static void write_particles(uint64_t emitter) { // how many at +0x50; at +0x60, +0x70 and +0x80 their places, sizes and colors, 16 bytes each, two of each: +0x94 says which
     uint8_t whole[0x20000];
@@ -205,7 +221,7 @@ static void take(CPU* c, uint64_t function, int kind) {
     const int ground = kind == GROUND; // (list, context, order, order, order, stereo, frustum, call)
     pthread_mutex_lock(&lock);
     if (state != 2) { pthread_mutex_unlock(&lock); return; }
-    if (first_time(8)) write_passes();
+    if (first_time(8)) write_passes(), put("clock\0\0", 0x14724a004, (void*)0x14724a004, 4);
     const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
     frame_of_call = rd64(call + 0x110);
     Call about = {.order = U(2), .more = U(3), .stereo = U(5) & 0xff, .count = rd32(list + 0x50), .function = function, .call = call};
@@ -225,6 +241,7 @@ static void take(CPU* c, uint64_t function, int kind) {
         write_material(material);
         if (kind == STARS) write_material(rd64(more + 0x40)), put("memory\0", more, (void*)more, 0xb0);
         else if (kind == PARTICLES) write_particles(more);
+        else if (kind == EMITTERS) write_emitter(more);
         else if (!ground && rd64(e + 0xc8) && rd16(e + 0xdc)) { // its bones, three rows each; and the last frame's
             uint8_t bones[0x8000];
             const int got = here(rd64(e + 0xc8), bones, rd16(e + 0xdc) > 0x400 ? sizeof bones : 32u * rd16(e + 0xdc));
@@ -239,6 +256,7 @@ static void take(CPU* c, uint64_t function, int kind) {
         if (kind == STARS) g = stars_of(more);
         for (int k = 0; k < 3; k++) { Made* m = find(k == 0 ? g.vertices : k == 1 ? g.second : g.indices, 0); if (m && !m->is_image && m->used >= 0) m->used = 1; }
         put("buffers", e, &g, sizeof g);
+        if (kind == EMITTERS) { const Many m = moved_by(call); put("many\0\0\0", e, &m, sizeof m); }
         if (kind == MANY_OF_ONE && has_many(e)) {
             const Many m = many_of(e, more, call);
             const uint64_t all[] = {m.which, m.numbers, m.arguments};
@@ -260,13 +278,24 @@ static void after(uint64_t call) { // the constants its last draw was given: wha
     }
     pthread_mutex_unlock(&lock);
 }
+enum { SPACE = 19 * 16 };
+static void space_of(uint64_t call) { // what the sky behind the air was just drawn with: among the constants of its draw, which begin where the state's next went
+    float v[SPACE / 4];
+    const uint64_t next = rd64(call + STATE + 0x800);
+    if (next <= 0x10000 || here(next + 0x5f0, v, sizeof v) != sizeof v) return;
+    if (render) render->space(v);
+    pthread_mutex_lock(&lock);
+    if (state == 2) put("space\0\0", call, v, sizeof v);
+    pthread_mutex_unlock(&lock);
+}
 #define WRAP(at, ground) void __real_M_##at(CPU*); void __wrap_M_##at(CPU* c) { \
-    const uint64_t call = state == 2 ? A(7) : 0; if (call) take(c, 0x##at, ground); if (render) hand_over(c, ground); __real_M_##at(c); if (call) after(call); }
+    const uint64_t call = state == 2 ? A(7) : 0, space = ground == MESHES && (render || call) && !strcmp(P(char, 1), "LIGHTING") ? A(7) : 0; if (call) take(c, 0x##at, ground); if (render) hand_over(c, ground); __real_M_##at(c); if (call) after(call); if (space) space_of(space); }
 WRAP(14190EF50, MESHES) // cEgMeshNode::RenderAsync
 WRAP(1419E2C60, GROUND)
 WRAP(141988F70, MANY_OF_ONE)
 WRAP(14195DAF0, STARS)
-WRAP(14196F4B0, PARTICLES) // TkParticle::cTkEmitterNode::DrawParticles
+WRAP(14196F4B0, PARTICLES) // the planet's own weather ("HEAVYAIR")
+WRAP(1419C05D0, EMITTERS) // TkParticle::cTkEmitterNode::DrawParticles
 
 // ---- The meshes and textures themselves, read back once the frame is submitted; everything is waited for
 static uint32_t block(VkFormat f, uint32_t* side) { // bytes of one, and how wide

@@ -18,7 +18,7 @@ public:
     std::span<const std::byte> buffer(std::uint64_t which) const;
     Picture picture(std::uint64_t which) const;
     Scene scene() const;
-    Sky sky(const std::array<float, 3>& eye) const { return nearest_sky(*this, passes_, eye); }
+    Sky sky(const std::array<float, 3>& eye) const { Sky s = nearest_sky(*this, passes_, eye); s.nebulae = space_; return s; }
     const Sunlight& sunlight() const { return sunlight_; }
 
 private:
@@ -31,6 +31,8 @@ private:
     std::vector<Call> calls_;
     std::map<std::string, Address> passes_; // materials, by name
     Sunlight sunlight_;
+    Space space_;
+    float clock_ = -1; // the engine's
     Address of_frame_ = 0;
 };
 

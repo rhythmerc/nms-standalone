@@ -31,7 +31,7 @@ Capture::Capture(const char* file) {
         if (t == "call") {
             Call c;
             c.list.context.assign(reinterpret_cast<const char*>(b.data()), strnlen(reinterpret_cast<const char*>(b.data()), 32));
-            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 ? List::ManyOfOne : u64(48) == 0x14195daf0 ? List::Stars : u64(48) == 0x14196f4b0 ? List::Particles : List::Meshes, c.at = u64(56);
+            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 ? List::ManyOfOne : u64(48) == 0x14195daf0 ? List::Stars : u64(48) == 0x14196f4b0 ? List::Particles : u64(48) == 0x1419c05d0 ? List::Emitters : List::Meshes, c.at = u64(56);
             calls_.push_back(std::move(c));
         } else if (t == "state") { // (a call's memory is used again by the next: only the views are wanted)
             memory_[what] = b;
@@ -45,6 +45,8 @@ Capture::Capture(const char* file) {
         } else if (t == "entry") calls_.back().list.entries.push_back(what), keep(what, b);
         else if (t == "buffers") calls_.back().buffers.push_back({u64(0), u64(16), u64(8), {}});
         else if (t == "many") calls_.back().buffers.back().many = b;
+        else if (t == "clock") std::memcpy(&clock_, b.data(), 4);
+        else if (t == "space" && size == sizeof space_) std::memcpy(&space_, b.data(), size);
         else if (t == "pass") passes_[reinterpret_cast<const char*>(b.data())] = what;
         else if (t == "memory" || t == "geometry") keep(what, b);
         else if (t == "buffer") buffers_[what] = b;
@@ -78,6 +80,7 @@ Scene Capture::scene() const {
         join(s, std::move(part), c.list, views_.at(c.at));
     }
     s.lamps = lamps_of(*this, of_frame_);
+    s.time = clock_;
     return s;
 }
 

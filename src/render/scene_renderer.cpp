@@ -1,10 +1,14 @@
 #include "render/scene_renderer.h"
 
+#include "scene/film.h"
 #include "scene/lamps.h"
 
 #include "render/gpu_context.h"
 #include "render/shaders/compiled/clouds_frag.h"
 #include "render/shaders/compiled/clouds_vert.h"
+#include "render/shaders/compiled/space_frag.h"
+#include "render/shaders/compiled/around_frag.h"
+#include "render/shaders/compiled/around_vert.h"
 #include "render/shaders/compiled/ground_frag.h"
 #include "render/shaders/compiled/ground_vert.h"
 #include "render/shaders/compiled/mesh_frag.h"
@@ -38,28 +42,30 @@ using gt3r::render::Vec3;
 constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 
 struct FrameBlock { Mat4 view_proj; float eye[4]; };
-struct LightBlock { float sun[4], sun_color[4], up[4], eye[4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how; Mat4 last_view; float glow_how[4]; };
+struct LightBlock { float sun[4], sun_color[4], up[4], eye[4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> upright, fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how, cloud_sun; Mat4 last_view; float glow_how[4]; };
 struct CloudBlock { std::array<float, 4> light, sun_color, base_color, eye, heights, shape, step, at, at_noise, at_detail; };
 constexpr float kA = 0.934172f, kB = 0.356822f, kC = 0.577350f; // the middles of a body's twenty sides, in the stars' order
 constexpr float kSides[20][3] = {{0, kA, -kB}, {0, kA, kB}, {-kB, 0, kA}, {kB, 0, kA}, {kB, 0, -kA}, {-kB, 0, -kA}, {0, -kA, kB}, {0, -kA, -kB}, {-kA, kB, 0}, {-kA, -kB, 0},
     {kA, kB, 0}, {kA, -kB, 0}, {-kC, kC, kC}, {kC, kC, kC}, {-kC, kC, -kC}, {kC, kC, -kC}, {-kC, -kC, -kC}, {kC, -kC, -kC}, {-kC, -kC, kC}, {kC, -kC, kC}};
 constexpr float kCloudReach = 1.745f; // the clouds' map ends this far from straight up: a little below level
-struct SpaceBlock { float to_sun[4]; std::array<std::array<float, 4>, 2> space; std::array<std::array<float, 4>, 3> cloud_axis; };
+struct SpaceBlock { float to_sun[4]; std::array<std::array<float, 4>, 2> space; std::array<std::array<float, 4>, 3> cloud_axis, far; };
+struct NebulaBlock { Space::Four cloud_color, color[4], grain, how, now; };
 struct StarsBlock { std::array<float, 16> turned; float size[4]; };
-struct ParticleVertex { std::array<float, 3> at; float size; std::array<float, 4> color; float how[4], step[4]; };
-struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], depth[4]; };
+struct ParticleVertex { std::array<float, 3> at; float size; std::array<float, 4> color; float how[4], step[4]; std::array<float, 3> across; float tall; std::array<float, 3> up; float fixed; };
+struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], depth[4]; std::array<std::array<float, 4>, 3> ambient; };
 struct CornersBlock { float middle[4], right[4], top[4]; };
 struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
-struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t layers[4]; };
+struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; };
 struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
 struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; };
+struct AroundBlock { float side[4], ahead[4], up[4], eye[4], palette[23][4]; };
 struct PieceBlock { std::array<float, 16> world; float middle[4]; std::array<float, 4> scales; };
 struct MoverViews { Mat4 now, last; };
 struct MoverBlock { std::array<float, 16> world, was; std::uint32_t first[4]; };
 
-template <size_t N> SDL_GPUShader* shader(gt3r::render::GpuContext& gpu, const unsigned char (&spv)[N], bool vertex, Uint32 buffers = 0, Uint32 samplers = 9, Uint32 uniforms = 2) {
-    SDL_GPUShader* const s = gpu.create_shader({spv, N, nullptr, nullptr, nullptr, nullptr}, vertex, vertex ? 0 : samplers, uniforms, buffers);
+template <size_t N> SDL_GPUShader* shader(gt3r::render::GpuContext& gpu, const unsigned char (&spv)[N], bool vertex, Uint32 buffers = 0, Uint32 samplers = 11, Uint32 uniforms = 2, Uint32 vertex_samplers = 0) {
+    SDL_GPUShader* const s = gpu.create_shader({spv, N, nullptr, nullptr, nullptr, nullptr}, vertex, vertex ? vertex_samplers : samplers, uniforms, buffers);
     if (!s) throw std::runtime_error(std::string("shader: ") + SDL_GetError());
     return s;
 }
@@ -76,8 +82,8 @@ void set(float (&to)[4], const Vec3& v, float w) { to[0] = v.x, to[1] = v.y, to[
 } // namespace
 
 SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height) : gpu_(gpu), device_(gpu.device()), format_(color) {
-    mesh_vert_ = shader(gpu, mesh_vert_spv, true), many_vert_ = shader(gpu, mesh_vert_many_spv, true, 2), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, true, 1), mesh_frag_ = shader(gpu, mesh_frag_spv, false, 0, 10, 3);
-    ground_vert_ = shader(gpu, ground_vert_spv, true), ground_frag_ = shader(gpu, ground_frag_spv, false, 0, 11, 3);
+    mesh_vert_ = shader(gpu, mesh_vert_spv, true), many_vert_ = shader(gpu, mesh_vert_many_spv, true, 2, 0, 2, 1), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, true, 1), mesh_frag_ = shader(gpu, mesh_frag_spv, false, 0, 12, 3);
+    ground_vert_ = shader(gpu, ground_vert_spv, true, 0, 0, 2, 1), ground_frag_ = shader(gpu, ground_frag_spv, false, 0, 13, 3);
     shadow_frag_ = shader(gpu, shadow_frag_spv, false, 0, 1, 0), shadow_solid_frag_ = shader(gpu, shadow_solid_frag_spv, false, 0, 0, 0);
     mover_vert_ = shader(gpu, mover_vert_spv, true), mover_skinned_vert_ = shader(gpu, mover_vert_skinned_spv, true, 1), mover_frag_ = shader(gpu, gt3r::render::shaders::movers_frag_spv, false, 0, 1, 1);
     sky_vert_ = shader(gpu, sky_vert_spv, true), sky_frag_ = shader(gpu, sky_frag_spv, false), sky_ = make(sky_vert_, sky_frag_, {});
@@ -88,12 +94,12 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     }
     {
         const SDL_GPUVertexBufferDescription b{0, sizeof(ParticleVertex), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
-        SDL_GPUVertexAttribute a[4];
-        for (Uint32 k = 0; k < 4; k++) a[k] = {k, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16 * k};
+        SDL_GPUVertexAttribute a[6];
+        for (Uint32 k = 0; k < 6; k++) a[k] = {k, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16 * k};
         particles_vert_ = shader(gpu, particles_vert_spv, true, 0, 0, 3), particles_frag_ = shader(gpu, particles_frag_spv, false);
-        particles_ = make(particles_vert_, particles_frag_, {&b, 1, a, 4}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, true);
+        particles_ = make(particles_vert_, particles_frag_, {&b, 1, a, 6}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, true);
     }
-    clouds_vert_ = shader(gpu, clouds_vert_spv, true, 0, 0, 0), clouds_frag_ = shader(gpu, clouds_frag_spv, false, 0, 6, 1);
+    clouds_vert_ = shader(gpu, clouds_vert_spv, true, 0, 0, 0), clouds_frag_ = shader(gpu, clouds_frag_spv, false, 0, 6, 1), space_frag_ = shader(gpu, space_frag_spv, false, 0, 1, 1);
     {
         SDL_GPUColorTargetDescription c{};
         c.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
@@ -104,31 +110,52 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = clouds_vert_, info.fragment_shader = clouds_frag_, info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.target_info.color_target_descriptions = &c, info.target_info.num_color_targets = 1;
+        info.rasterizer_state.enable_depth_clip = true;
         clouds_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
-        const SDL_GPUTextureCreateInfo m{SDL_GPU_TEXTURETYPE_2D, c.format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, kClouds, kClouds, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+        c.blend_state = {};
+        info.fragment_shader = space_frag_;
+        space_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
+        SDL_GPUTextureCreateInfo m{SDL_GPU_TEXTURETYPE_2D, c.format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, kClouds, kClouds, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         cloud_map_ = SDL_CreateGPUTexture(device_, &m);
+        m.width = m.height = kNebulae;
+        nebula_map_ = SDL_CreateGPUTexture(device_, &m);
         SDL_GPUSamplerCreateInfo s{};
         s.min_filter = s.mag_filter = SDL_GPU_FILTER_LINEAR, s.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR, s.max_lod = 16;
         wrapped_ = SDL_CreateGPUSampler(device_, &s);
-        if (!clouds_ || !cloud_map_ || !wrapped_) throw std::runtime_error(std::string("clouds: ") + SDL_GetError());
+        if (!clouds_ || !cloud_map_ || !space_ || !nebula_map_ || !wrapped_) throw std::runtime_error(std::string("clouds: ") + SDL_GetError());
     }
     const SDL_GPUVertexBufferDescription buffer{0, 24, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0};
     const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 16}};
     ground_ = make(ground_vert_, ground_frag_, {&buffer, 1, attributes, 3});
 
     ground_shadow_ = make(ground_vert_, shadow_solid_frag_, {&buffer, 1, attributes, 3}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
+    {
+        around_vert_ = shader(gpu, around_vert_spv, true, 0, 0, 2, 1), around_frag_ = shader(gpu, around_frag_spv, false, 0, 11, 1);
+        around_ = make(around_vert_, around_frag_, {&buffer, 1, attributes, 3}, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT);
+        SDL_GPUTextureCreateInfo t{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Around::kSize, Around::kSize, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+        around_map_ = SDL_CreateGPUTexture(device_, &t);
+        t.format = kDepth, t.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        around_depth_ = SDL_CreateGPUTexture(device_, &t);
+        const SDL_GPUTransferBufferCreateInfo b{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Around::kSize * Around::kSize * 8, 0};
+        around_back_ = SDL_CreateGPUTransferBuffer(device_, &b);
+        if (!around_map_ || !around_depth_ || !around_back_) throw std::runtime_error(std::string("surroundings: ") + SDL_GetError());
+    }
 
     SDL_GPUTextureCreateInfo t{SDL_GPU_TEXTURETYPE_2D, kDepth, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET, Uint32(width), Uint32(height), 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     t.usage |= SDL_GPU_TEXTUREUSAGE_SAMPLER; // (particles)
     depth_ = SDL_CreateGPUTexture(device_, &t);
+    t.format = gt3r::render::Occlusion::kSurface, t.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    surface_ = SDL_CreateGPUTexture(device_, &t);
     t = {SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1, 1, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     none_ = SDL_CreateGPUTexture(device_, &t);
     t = {SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_SAMPLER, SkyPicture::kSize, SkyPicture::kSize, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     sky_map_ = SDL_CreateGPUTexture(device_, &t);
-    t.width = SkyPicture::kAround, t.height = SkyPicture::kHigh * SkyPicture::kRough;
+    t.width = SkyPicture::kSide, t.height = SkyPicture::kSide * SkyPicture::kRough;
     mirrored_ = SDL_CreateGPUTexture(device_, &t);
     t = {SDL_GPU_TEXTURETYPE_3D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER, 1, 1, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     no_table_ = SDL_CreateGPUTexture(device_, &t);
+    t.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, t.width = t.height = t.layer_count_or_depth = Film::kSize;
+    film_ = SDL_CreateGPUTexture(device_, &t);
     t = {SDL_GPU_TEXTURETYPE_2D, kDepth, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, 3 * kShadows, kShadows, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
     shadows_ = SDL_CreateGPUTexture(device_, &t);
     const SDL_GPUTransferBufferCreateInfo u{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, sizeof SkyPicture::half + sizeof SkyPicture::mirrored, 0};
@@ -139,37 +166,44 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     clamped_ = SDL_CreateGPUSampler(device_, &s);
     s.enable_compare = true, s.compare_op = SDL_GPU_COMPAREOP_LESS_OR_EQUAL;
     compared_ = SDL_CreateGPUSampler(device_, &s);
-    if (!depth_ || !none_ || !sky_map_ || !mirrored_ || !no_table_ || !sky_up_ || !clamped_ || !compared_ || !shadows_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
+    s = {};
+    s.address_mode_u = s.address_mode_v = s.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    nearest_ = SDL_CreateGPUSampler(device_, &s);
+    if (!depth_ || !surface_ || !none_ || !sky_map_ || !mirrored_ || !no_table_ || !film_ || !sky_up_ || !clamped_ || !compared_ || !nearest_ || !shadows_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
     glow_ = std::make_unique<Glow>(gpu, clouds_vert_, width, height);
+    near_ = std::make_unique<gt3r::render::Occlusion>(gpu, (width + 1) / 2, (height + 1) / 2), width_ = width, height_ = height;
 }
 
 SceneRenderer::~SceneRenderer() {
     for (const auto* all : {&meshes_, &movers_}) for (const auto& [key, p] : *all) SDL_ReleaseGPUGraphicsPipeline(device_, p);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_);
-    for (SDL_GPUShader* s : {mesh_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_}) SDL_ReleaseGPUShader(device_, s);
-    for (SDL_GPUTexture* t : {cloud_map_, shadows_, depth_, none_, sky_map_, mirrored_, no_table_}) SDL_ReleaseGPUTexture(device_, t);
-    SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, wrapped_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
+    if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
+    SDL_ReleaseGPUTransferBuffer(device_, around_back_);
+    for (SDL_GPUShader* s : {mesh_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_}) SDL_ReleaseGPUTexture(device_, t);
+    SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
     if (bones_) SDL_ReleaseGPUBuffer(device_, bones_), SDL_ReleaseGPUTransferBuffer(device_, bones_up_);
     if (particle_buffer_) SDL_ReleaseGPUBuffer(device_, particle_buffer_), SDL_ReleaseGPUTransferBuffer(device_, particles_up_);
 }
 
 SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to, SDL_GPUTextureFormat depth, bool shadow, Item::Way way, bool depthless) {
-    SDL_GPUColorTargetDescription color[2]{};
-    color[0].format = to == SDL_GPU_TEXTUREFORMAT_INVALID ? format_ : to, color[1].format = Glow::kFormat;
+    SDL_GPUColorTargetDescription color[3]{};
+    color[0].format = to == SDL_GPU_TEXTUREFORMAT_INVALID ? format_ : to, color[1].format = Glow::kFormat, color[2].format = gt3r::render::Occlusion::kSurface;
     if (way != Item::Solid) for (auto& c : color) {
         c.blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, 0, true, false, 0, 0}; // (alpha: the depth of what is solid stays)
     }
+    if (way != Item::Solid) color[2].blend_state = {}, color[2].blend_state.enable_color_write_mask = true; // (nothing: what is solid stays)
     SDL_GPUGraphicsPipelineCreateInfo info{};
     info.vertex_shader = vertex, info.fragment_shader = fragment;
     info.vertex_input_state = input;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
     info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL, info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-    info.rasterizer_state.enable_depth_clip = !shadow; // (what stands before the square's depth casts, too)
+    info.rasterizer_state.enable_depth_clip = true;
     info.depth_stencil_state.compare_op = shadow ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
     info.depth_stencil_state.enable_depth_test = !depthless, info.depth_stencil_state.enable_depth_write = way == Item::Solid;
-    info.target_info.color_target_descriptions = color, info.target_info.num_color_targets = shadow ? 0 : to == SDL_GPU_TEXTUREFORMAT_INVALID ? 2 : 1;
+    info.target_info.color_target_descriptions = color, info.target_info.num_color_targets = shadow ? 0 : to != SDL_GPU_TEXTUREFORMAT_INVALID ? 1 : depthless ? 2 : 3; // (without a depth picture: the particles' pass)
     info.target_info.depth_stencil_format = depth == SDL_GPU_TEXTUREFORMAT_INVALID ? kDepth : depth, info.target_info.has_depth_stencil_target = !depthless;
     SDL_GPUGraphicsPipeline* const p = SDL_CreateGPUGraphicsPipeline(device_, &info);
     if (!p) throw std::runtime_error(std::string("pipeline: ") + SDL_GetError());
@@ -223,7 +257,7 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
     const auto &v = scene.view.view, &p = scene.view.projection;
     const auto outside = [&](const Particle& q) {
         const float x = v[0] * q.at[0] + v[4] * q.at[1] + v[8] * q.at[2] + v[12], y = v[1] * q.at[0] + v[5] * q.at[1] + v[9] * q.at[2] + v[13], far = -(v[2] * q.at[0] + v[6] * q.at[1] + v[10] * q.at[2] + v[14]);
-        const float r = q.size * 1.4143f;
+        const float r = 2 * (std::abs(q.size) + std::abs(q.tall)); // (its middle may be at its side)
         return far + r <= 0 || std::abs(p[0] * x - p[8] * far) > far + r * (1 + p[0]) || std::abs(p[5] * y - p[9] * far) > far + r * (1 + p[5]);
     };
     const Vec3 eye = views(scene).eye[0];
@@ -246,7 +280,17 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
         const Particle& q = *all[i].it;
         const Material& m = scene.materials.at(e.material);
         const bool many = m.scroll[0] > 0;
-        *to++ = {q.at, q.size, q.color, {q.turned, q.picture, e.soft > 0 ? e.soft : 1, m.unlit() ? -1.f : float(m.layers)}, {many ? m.scroll[0] : 1, many ? m.scroll[1] : 1, 0, 0}};
+        ParticleVertex o{q.at, q.size, q.color, {q.turned, q.picture, e.soft > 0 ? e.soft : 1, m.unlit() ? -1.f : float(m.layers + 16 * unsigned(std::clamp(m.around(), 0.f, 8.f) * 32 + 0.5f))}, {many ? m.scroll[0] : 1, many ? m.scroll[1] : 1, e.off[0] * std::abs(q.size), e.off[1] * std::abs(q.tall)}, e.across, q.tall, e.up, 0};
+        if (e.stands != Emitter::Facing) {
+            const Vec3 to = gt3r::render::normalize(eye - Vec3{q.at[0], q.at[1], q.at[2]}), up{e.up[0], e.up[1], e.up[2]};
+            Vec3 across{e.across[0], e.across[1], e.across[2]};
+            if (e.stands == Emitter::Turning) across = gt3r::render::normalize(gt3r::render::cross(up, to));
+            float side = gt3r::render::length(gt3r::render::cross(to, up));
+            if (e.stands == Emitter::Fixed) side = std::min(side, gt3r::render::length(gt3r::render::cross(to, across)));
+            o.fixed = 1, o.across = {across.x, across.y, across.z};
+            if (side < 1) o.color[3] *= std::max(0.f, (side - e.edge) / (1 - e.edge));
+        }
+        *to++ = o;
         if (runs_.empty() || runs_.back().picture != m.color || runs_.back().added != e.added) runs_.push_back({m.color, e.added, i, 0});
         runs_.back().count++;
     }
@@ -272,6 +316,8 @@ void SceneRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene
     FacingBlock f{};
     set(f.right, {v[0], v[4], v[8]}, 0), set(f.top, {v[1], v[5], v[9]}, 0), set(f.back, {v[2], v[6], v[10]}, 0);
     set(f.to_sun, {sun_is_.towards[0], sun_is_.towards[1], sun_is_.towards[2]}, 0), set(f.sun_color, {sun_is_.color[0], sun_is_.color[1], sun_is_.color[2]}, 0);
+    f.ambient = picture_.ambient;
+    for (auto& c : f.ambient) for (int a = 0; a < 3; a++) c[std::size_t(a)] *= 0.8f; // (as light.glsl's all_round())
     f.depth[0] = p[10], f.depth[1] = p[14]; // (the picture's depth is p14 / distance - p10)
     SDL_PushGPUVertexUniformData(cmd, 1, &f, sizeof f);
     SDL_BindGPUGraphicsPipeline(pass, particles_);
@@ -288,6 +334,12 @@ void SceneRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene
     SDL_EndGPURenderPass(pass);
 }
 
+void SceneRenderer::bind_perlin(SDL_GPURenderPass* pass, Resources& resources) {
+    SDL_GPUTexture* const t = resources.texture(sky_is_.perlin).texture;
+    const SDL_GPUTextureSamplerBinding b{t ? t : no_table_, wrapped_};
+    SDL_BindGPUVertexSamplers(pass, 0, &b, 1);
+}
+
 void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources) {
     shadowed_ = scene.cascades.size() == 3;
     if (!shadowed_) return;
@@ -297,6 +349,7 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
     SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &dt);
     work.passes++;
     if (!pass) throw std::runtime_error(std::string("shadow pass: ") + SDL_GetError());
+    bind_perlin(pass, resources);
     for (int k = 0; k < 3; k++) {
         const Cascade& c = scene.cascades[std::size_t(k)];
         const SDL_Rect part{k * kShadows, 0, kShadows, kShadows};
@@ -381,15 +434,98 @@ void SceneRenderer::draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources)
     cloud_frame_++;
 }
 
+void SceneRenderer::draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time) {
+    const Space& s = sky_is_.nebulae;
+    const SDL_GPUTextureSamplerBinding noise{resources.texture(sky_is_.noise).texture, wrapped_};
+    if (!s.nebulae() || !noise.texture) { nebula_frame_ = 0; return; }
+    const NebulaBlock b{s.cloud_color, {s.nebula[0], s.nebula[1], s.nebula[2], s.nebula[3]}, s.grain, s.how, {time}};
+    const bool whole = nebula_frame_ == 0;
+    const int strip = kNebulae / kNebulaStrips;
+    const SDL_Rect part{0, whole ? 0 : int(nebula_frame_ % kNebulaStrips) * strip, kNebulae, whole ? kNebulae : strip};
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = nebula_map_, ct.load_op = whole ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD, ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    if (!pass) throw std::runtime_error(std::string("nebula pass: ") + SDL_GetError());
+    SDL_SetGPUScissor(pass, &part);
+    SDL_BindGPUGraphicsPipeline(pass, space_);
+    SDL_BindGPUFragmentSamplers(pass, 0, &noise, 1);
+    SDL_PushGPUFragmentUniformData(cmd, 0, &b, sizeof b);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0), work.passes++, work.draws++;
+    SDL_EndGPURenderPass(pass);
+    nebula_frame_++;
+}
+
 void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scene) {
     const Vec3 eye = views(scene).eye[0];
     std::array<float, 3> ground{0.1f, 0.1f, 0.1f};
-    if (sky.ground.known) { // about what it is on the whole: the first tile's
-        float c[4];
-        rgb(sky.ground.palette[0], c);
-        ground = wide({c[0] * c[0], c[1] * c[1], c[2] * c[2]});
+    if (sky.ground.known) { // about what it is on the whole: its first tiles'
+        std::array<float, 3> sum{};
+        constexpr std::size_t kTiles = 8;
+        for (std::size_t i = 0; i < kTiles; i++) {
+            float c[4];
+            rgb(sky.ground.palette[i], c);
+            for (std::size_t k = 0; k < 3; k++) sum[k] += c[k] * c[k] / float(kTiles);
+        }
+        ground = wide(sum);
     }
-    sky_is_ = sky, sun_is_ = sun, picture_ = sky_picture(sky, sun, {eye.x, eye.y, eye.z}, ground), sky_new_ = true;
+    sky_is_ = sky, sun_is_ = sun, eye_ = {eye.x, eye.y, eye.z}, ground_is_ = ground;
+    fetch_around();
+    picture();
+}
+void SceneRenderer::picture() { picture_ = sky_picture(sky_is_, sun_is_, eye_, ground_is_, around_is_), sky_new_ = true; }
+
+bool SceneRenderer::fetch_around() {
+    if (!around_fence_ || !SDL_QueryGPUFence(device_, around_fence_)) return false;
+    SDL_ReleaseGPUFence(device_, around_fence_), around_fence_ = nullptr;
+    const void* const from = SDL_MapGPUTransferBuffer(device_, around_back_, false);
+    if (!from) return false;
+    around_is_ = around_next_, around_is_.half.resize(Around::kSize * Around::kSize);
+    std::memcpy(around_is_.half.data(), from, Around::kSize * Around::kSize * 8);
+    SDL_UnmapGPUTransferBuffer(device_, around_back_);
+    return true;
+}
+
+void SceneRenderer::draw_around(const Scene& scene, Resources& resources, const void* light, std::uint32_t light_size, const SDL_GPUTextureSamplerBinding (&maps)[11]) {
+    // (From the second frame on: the first has the uploads in it. The second picture has the first one's light in its own.)
+    const Vec3 eye{eye_[0], eye_[1], eye_[2]}, was{around_eye_[0], around_eye_[1], around_eye_[2]};
+    const auto &s = sun_is_.towards, &o = around_sun_;
+    const bool old = around_is_.half.empty() || frame_ - around_frame_ > (around_frame_ < 16 ? 4u : 300u) || gt3r::render::length(eye - was) > 25 || s[0] * o[0] + s[1] * o[1] + s[2] * o[2] < 0.9995f;
+    if (frame_ < 2 || around_fence_ || !old || scene.around.empty() || !sky_is_.ground.known) return;
+    around_frame_ = frame_, around_eye_ = eye_, around_sun_ = sun_is_.towards;
+    const auto& g = sky_is_.ground;
+    const Vec3 up = gt3r::render::normalize(eye - Vec3{sky_is_.planet[0], sky_is_.planet[1], sky_is_.planet[2]}), ahead{picture_.forward[0], picture_.forward[1], picture_.forward[2]}, side = gt3r::render::cross(up, ahead);
+    around_next_.up = {up.x, up.y, up.z}, around_next_.ahead = picture_.forward, around_next_.side = {side.x, side.y, side.z};
+    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) return;
+    AroundBlock b{};
+    set(b.side, side, Around::kReach), set(b.ahead, ahead, 0), set(b.up, up, 0), set(b.eye, eye, 0);
+    for (std::size_t k = 0; k < 23; k++) { rgb(g.palette[k], b.palette[k]); for (int c = 0; c < 3; c++) { float& x = b.palette[k][c]; x = x * (x * (x * 0.305306011f + 0.682171111f) + 0.012522878f); } }
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = around_map_, ct.load_op = SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo dt{};
+    dt.texture = around_depth_, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = SDL_GPU_STOREOP_DONT_CARE, dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &ct, 1, &dt);
+    if (!pass) { SDL_CancelGPUCommandBuffer(cmd); return; }
+    SDL_BindGPUGraphicsPipeline(pass, around_);
+    bind_perlin(pass, resources);
+    SDL_BindGPUFragmentSamplers(pass, 0, maps, 11);
+    SDL_PushGPUVertexUniformData(cmd, 0, &b, sizeof b), SDL_PushGPUFragmentUniformData(cmd, 0, light, light_size);
+    for (const Item& i : scene.around) {
+        SDL_GPUBuffer* const vertices = resources.buffer(i.mesh.vertices);
+        if (!vertices || !i.count) continue;
+        const PieceBlock piece{i.world, {g.planet[0], g.planet[1], g.planet[2], 0}, g.scales};
+        SDL_PushGPUVertexUniformData(cmd, 1, &piece, sizeof piece);
+        const SDL_GPUBufferBinding v{vertices, 0};
+        SDL_BindGPUVertexBuffers(pass, 0, &v, 1);
+        SDL_DrawGPUPrimitives(pass, i.count, 1, 0, 0), work.draws++, work.triangles += i.count / 3;
+    }
+    SDL_EndGPURenderPass(pass), work.passes++;
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTextureRegion from{around_map_, 0, 0, 0, 0, 0, Around::kSize, Around::kSize, 1};
+    const SDL_GPUTextureTransferInfo to{around_back_, 0, 0, 0};
+    SDL_DownloadFromGPUTexture(copy, &from, &to);
+    SDL_EndGPUCopyPass(copy);
+    around_fence_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
 }
 
 static void push_lamps(SDL_GPUCommandBuffer* cmd, const Scene& scene, const SDL_Rect& part) {
@@ -421,7 +557,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         s.mip_lod_bias = bias_ = bias, s.max_lod = 16, s.enable_anisotropy = gpu_.anisotropy_supported(), s.max_anisotropy = 4;
         sampler_ = SDL_CreateGPUSampler(device_, &s);
     }
-    drawn = left_out = 0, work = {};
+    drawn = left_out = 0, work = {}, frame_++;
+    if (fetch_around()) picture();
     const Vec3 eye = views.eye[0];
     const Vec3 planet{sky_is_.planet[0], sky_is_.planet[1], sky_is_.planet[2]};
     FrameBlock frame{views.view_proj[0], {}};
@@ -432,7 +569,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
     set(light.sun, {sun_is_.towards[0], sun_is_.towards[1], sun_is_.towards[2]}, 0), set(light.sun_color, {sunlight[0] * over, sunlight[1] * over, sunlight[2] * over}, 0);
     set(light.up, gt3r::render::normalize(eye - planet), 0), set(light.eye, eye, scene.time >= 0 ? scene.time : float(SDL_GetTicks() % 3600000) / 1000);
     set(light.forward, {picture_.forward[0], picture_.forward[1], picture_.forward[2]}, std::clamp(-10 * gt3r::render::dot(gt3r::render::normalize(eye - planet), {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}), 0.f, 1.f));
-    light.ambient = picture_.ambient, light.fog = sky_is_.fog, light.fog_color = sky_is_.fog_color, light.low = sky_is_.low_fog, light.low_color = sky_is_.low_fog_color;
+    light.ambient = picture_.ambient, light.upright = {picture_.upright[0], picture_.upright[1], picture_.upright[2], 0}, light.fog = sky_is_.fog, light.fog_color = sky_is_.fog_color, light.low = sky_is_.low_fog, light.low_color = sky_is_.low_fog_color;
     for (std::size_t c = 0; c < 3; c++) light.low_color[c] *= sun_is_.color[c];
     for (auto* const haze : {&light.fog_color, &light.low_color}) { const auto w = wide({(*haze)[0], (*haze)[1], (*haze)[2]}); std::copy_n(w.begin(), 3, haze->begin()); }
     set(light.planet, planet, sky_is_.radius + std::max(sky_is_.water[0], 0.f));
@@ -442,6 +579,22 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
     SDL_GPUTexture *const table = resources.texture(sky_is_.tables[0]).texture, *const table_over = resources.texture(sky_is_.tables[most]).texture;
     light.tables[0] = table_over ? sky_is_.table_strength[most - 1] : 0, light.tables[1] = table ? 1.f : 0.f;
 
+    if (!filmed_) {
+        const Film f = film();
+        const Uint32 size = Uint32(f.half.size() * sizeof f.half[0]);
+        const SDL_GPUTransferBufferCreateInfo u{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, size, 0};
+        SDL_GPUTransferBuffer* const up = SDL_CreateGPUTransferBuffer(device_, &u);
+        if (!up) throw std::runtime_error(std::string("film: ") + SDL_GetError());
+        std::memcpy(SDL_MapGPUTransferBuffer(device_, up, false), f.half.data(), size);
+        SDL_UnmapGPUTransferBuffer(device_, up);
+        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+        const SDL_GPUTextureTransferInfo from{up, 0, 0, 0};
+        const SDL_GPUTextureRegion to{film_, 0, 0, 0, 0, 0, Film::kSize, Film::kSize, Film::kSize};
+        SDL_UploadToGPUTexture(copy, &from, &to, false);
+        SDL_EndGPUCopyPass(copy);
+        SDL_ReleaseGPUTransferBuffer(device_, up);
+        filmed_ = true;
+    }
     if (sky_new_) {
         auto* const up = static_cast<std::byte*>(SDL_MapGPUTransferBuffer(device_, sky_up_, true));
         std::memcpy(up, picture_.half.data(), sizeof picture_.half), std::memcpy(up + sizeof picture_.half, picture_.mirrored.data(), sizeof picture_.mirrored);
@@ -451,7 +604,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         const SDL_GPUTextureRegion to{sky_map_, 0, 0, 0, 0, 0, SkyPicture::kSize, SkyPicture::kSize, 1};
         SDL_UploadToGPUTexture(copy, &from, &to, true);
         const SDL_GPUTextureTransferInfo from2{sky_up_, sizeof picture_.half, 0, 0};
-        const SDL_GPUTextureRegion to2{mirrored_, 0, 0, 0, 0, 0, SkyPicture::kAround, SkyPicture::kHigh * SkyPicture::kRough, 1};
+        const SDL_GPUTextureRegion to2{mirrored_, 0, 0, 0, 0, 0, SkyPicture::kSide, SkyPicture::kSide * SkyPicture::kRough, 1};
         SDL_UploadToGPUTexture(copy, &from2, &to2, true);
         SDL_EndGPUCopyPass(copy);
         sky_new_ = false;
@@ -464,6 +617,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         const float how[4] = {1, 1.f / kShadows, reach, 5};
         std::memcpy(light.shadow_how, how, sizeof how);
     }
+    if (sky_is_.nebulae.cloud_color[3] != nebula_of_) nebula_of_ = sky_is_.nebulae.cloud_color[3], nebula_frame_ = 0; // (another system's)
+    draw_nebulae(cmd, resources, scene.time);
     draw_clouds(cmd, resources);
     SDL_GPUTexture* const cover = clouded_ ? resources.texture(sky_is_.clouds.pictures[0]).texture : nullptr;
     if (clouded_) {
@@ -471,26 +626,37 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         const auto begin = [](float x) { const double p = double(x) * 8e-5; return float(p - std::floor(p)); };
         light.cloud_x = {c.axis[0][0], c.axis[0][1], c.axis[0][2], begin(c.begins[0])}, light.cloud_z = {c.axis[2][0], c.axis[2][1], c.axis[2][2], begin(c.begins[2])};
         light.cloud_how = {sky_is_.radius + 0.5f * (c.heights[1] + c.heights[2]), c.lighting[0] + c.shape[2], c.how[0], 1};
+        for (std::size_t k = 0; k < 3; k++) light.cloud_sun[k] = -(c.light[0] * c.axis[0][k] + c.light[1] * c.axis[1][k] + c.light[2] * c.axis[2][k]);
     }
     light.last_view = last_view_, light.glow_how[0] = glow_->made() ? 1.f : 0.f;
+    if (last_part_.w) { // what the last frame's depth says of what is near
+        const auto& l = last_looks_.m;
+        const auto& s = sun_is_.towards;
+        const Vec3 to{l[0] * s[0] + l[4] * s[1] + l[8] * s[2], l[1] * s[0] + l[5] * s[1] + l[9] * s[2], l[2] * s[0] + l[6] * s[1] + l[10] * s[2]};
+        near_->make(cmd, depth_, surface_, width_, height_, last_part_, last_projection_, last_looks_, to, {}), work.passes += gt3r::render::Occlusion::kPasses, work.draws += gt3r::render::Occlusion::kPasses;
+        light.glow_how[1] = 1;
+    }
+    light.glow_how[2] = float(near_frame_++ % 64);
+    last_part_ = part, last_projection_ = Mat4::from(scene.view.projection), last_looks_ = Mat4::from(scene.view.view);
     last_view_ = views.view_proj[0];
-    SDL_GPUColorTargetInfo ct[2]{};
-    ct[0].texture = color, ct[1].texture = glow_->bright();
+    SDL_GPUColorTargetInfo ct[3]{};
+    ct[0].texture = color, ct[1].texture = glow_->bright(), ct[2].texture = surface_;
     for (auto& t : ct) t.load_op = SDL_GPU_LOADOP_CLEAR, t.store_op = SDL_GPU_STOREOP_STORE, t.clear_color = {0, 0, 0, 0};
     SDL_GPUDepthStencilTargetInfo dt{};
-    dt.texture = depth_, dt.clear_depth = 0, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = runs_.empty() ? SDL_GPU_STOREOP_DONT_CARE : SDL_GPU_STOREOP_STORE;
+    dt.texture = depth_, dt.clear_depth = 0, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = SDL_GPU_STOREOP_STORE; // (for the particles, and the next frame)
     dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, ct, 2, &dt);
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, ct, 3, &dt);
     work.passes++;
     if (!pass) throw std::runtime_error(std::string("scene pass: ") + SDL_GetError());
+    bind_perlin(pass, resources);
     const SDL_GPUViewport viewport{float(part.x), float(part.y), float(part.w), float(part.h), 0, 1};
     SDL_SetGPUViewport(pass, &viewport), SDL_SetGPUScissor(pass, &part);
     SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
     push_lamps(cmd, scene, part);
     SDL_PushGPUFragmentUniformData(cmd, 0, &light, sizeof light);
 
-    const auto bind = [&](const Resources::Texture& a, const Resources::Texture& b, const Resources::Texture& c = {}, const Resources::Texture& d = {}, Uint32 count = 9) {
-        const SDL_GPUTextureSamplerBinding t[] = {{a.texture ? a.texture : none_, sampler_}, {b.texture ? b.texture : none_, sampler_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_},
+    const auto bind = [&](const Resources::Texture& a, const Resources::Texture& b, const Resources::Texture& c = {}, const Resources::Texture& d = {}, Uint32 count = 11) {
+        const SDL_GPUTextureSamplerBinding t[] = {{a.texture ? a.texture : none_, sampler_}, {b.texture ? b.texture : none_, sampler_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_}, {near_->picture(), nearest_}, {film_, clamped_},
             {c.texture ? c.texture : none_, sampler_}, {d.texture ? d.texture : none_, sampler_}};
         SDL_BindGPUFragmentSamplers(pass, 0, t, count);
     };
@@ -503,9 +669,10 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, 0, i.way); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
         const Material& m = scene.materials.at(i.material);
         const auto base = resources.texture(m.color), normal = resources.texture(m.normal), masks = resources.texture(m.masks);
-        bind(base, normal, masks, {}, 10);
+        bind(base, normal, masks, {}, 12);
         SurfaceBlock surface{};
-        surface.layers[0] = m.layers;
+        surface.kinds[0] = m.layers, surface.kinds[1] = masks.texture ? unsigned(m.through()) : 0, surface.kinds[2] = (masks.texture && m.flags & Material::kMetal ? 1u : 0u) | (many && m.upright() ? 2u : 0u);
+        surface.ground[0][3] = m.how[3], surface.ground[1][3] = m.more[3];
         std::memcpy(surface.tint, m.tint.data(), sizeof surface.tint);
         surface.how = {m.how[0], m.how[1], m.how[2], m.more[0]}, surface.more[0] = masks.texture ? 1.f : 0.f;
         surface.has[0] = base.texture ? 1.f : 0.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way == Item::Solid ? 1.f : 0.f;
@@ -545,7 +712,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
             if (!vertices || !i.count) { left_out++; continue; }
             if (i.material != last) {
                 const Material& m = scene.materials.at(i.material);
-                bind(resources.texture(m.color), resources.texture(m.substance), resources.texture(m.normal), resources.texture(m.substance_normal), 11), last = i.material;
+                bind(resources.texture(m.color), resources.texture(m.substance), resources.texture(m.normal), resources.texture(m.substance_normal), 13), last = i.material;
             }
             const PieceBlock piece{i.world, {sky_is_.ground.planet[0], sky_is_.ground.planet[1], sky_is_.ground.planet[2], 0}, sky_is_.ground.scales};
             SDL_PushGPUVertexUniformData(cmd, 1, &piece, sizeof piece);
@@ -564,9 +731,14 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         set(corners.right, right * (1 / v.projection[0]), 0), set(corners.top, top * (1 / v.projection[5]), 0);
         SDL_BindGPUGraphicsPipeline(pass, sky_);
         bind({}, {});
-        const SDL_GPUTextureSamplerBinding clouds{cloud_map_, clamped_};
-        SDL_BindGPUFragmentSamplers(pass, 0, &clouds, 1);
-        SpaceBlock space{{}, sky_is_.space, sky_is_.clouds.axis};
+        const SDL_GPUTextureSamplerBinding maps[] = {{cloud_map_, clamped_}, {nebula_map_, clamped_}};
+        SDL_BindGPUFragmentSamplers(pass, 0, maps, 2);
+        SpaceBlock space{{}, sky_is_.space, sky_is_.clouds.axis, {}};
+        for (std::size_t k = 0; k < 3; k++) {
+            const auto& f = sky_is_.nebulae.frame[k];
+            const Vec3 a = gt3r::render::normalize({f[0], f[1], f[2]});
+            space.far[k] = {a.x, a.y, a.z, nebula_frame_ ? 1.f : 0.f};
+        }
         space.cloud_axis[0][3] = clouded_ ? kCloudReach : 0;
         set(space.to_sun, {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}, 0);
         const float larger = std::clamp(1080.f / float(part.h), 0.5f, 2.f); // (stars, where a pixel is wider)
@@ -599,9 +771,13 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resource
         for (const Item* i : order) mesh(*i, nullptr);
     }
     SDL_EndGPURenderPass(pass);
+    {
+        const SDL_GPUTextureSamplerBinding maps[11] = {{none_, sampler_}, {none_, sampler_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_}, {near_->picture(), nearest_}, {film_, clamped_}};
+        draw_around(scene, resources, &light, sizeof light, maps);
+    }
     draw_particles(cmd, scene, resources, color, part, [&](SDL_GPURenderPass* over_it, const Resources::Texture& picture) {
-        const SDL_GPUTextureSamplerBinding t[] = {{picture.texture, sampler_}, {depth_, clamped_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_}};
-        SDL_BindGPUFragmentSamplers(over_it, 0, t, 9);
+        const SDL_GPUTextureSamplerBinding t[] = {{picture.texture, sampler_}, {depth_, clamped_}, {sky_map_, clamped_}, {table ? table : no_table_, clamped_}, {table_over ? table_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_}, {near_->picture(), nearest_}, {film_, clamped_}};
+        SDL_BindGPUFragmentSamplers(over_it, 0, t, 11);
     });
     glow_->make(cmd, part), work.passes += Glow::kPasses, work.draws += Glow::kPasses;
 }

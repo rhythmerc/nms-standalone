@@ -16,5 +16,5 @@ void main() {
     const vec3 behind = heaven(normalize(v_to), through), c = v_color.rgb / most * (a * through);
     glows(c, 0.0);
     o_bright.a = 0.0;
-    o_color = vec4(max(shown(behind + c) - shown(behind), 0.0), 0.0); // (added)
+    o_color = vec4(max(shown(toned(behind + c)) - shown(toned(behind)), 0.0), 0.0); // (added)
 }

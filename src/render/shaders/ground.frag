@@ -11,8 +11,8 @@ layout(location = 3) in vec4 v_local;
 layout(location = 4) flat in vec3 v_origin;
 layout(set = 2, binding = 0) uniform sampler2DArray tiles;         // hue, saturation, value
 layout(set = 2, binding = 1) uniform sampler2DArray substances;    // and of the tiles from 16 on
-layout(set = 2, binding = 9) uniform sampler2DArray tile_shapes;   // normal, height, roughness
-layout(set = 2, binding = 10) uniform sampler2DArray substance_shapes;
+layout(set = 2, binding = 11) uniform sampler2DArray tile_shapes;   // normal, height, roughness
+layout(set = 2, binding = 12) uniform sampler2DArray substance_shapes;
 layout(set = 3, binding = 1) uniform Tiles { vec4 average[23]; vec4 palette[23]; vec4 whole; uvec4 lamps_on; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color
 
 struct Place { vec2 uv, dx, dy; };

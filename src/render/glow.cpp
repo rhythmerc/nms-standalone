@@ -38,6 +38,7 @@ Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int 
         SDL_GPUGraphicsPipelineCreateInfo info{};
         info.vertex_shader = vertex, info.fragment_shader = fragment_, info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
         info.target_info.color_target_descriptions = &c, info.target_info.num_color_targets = 1;
+        info.rasterizer_state.enable_depth_clip = true;
         (strong ? strong_ : mixed_) = SDL_CreateGPUGraphicsPipeline(device_, &info);
     }
     if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin(), pictures_.end(), nullptr)) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
