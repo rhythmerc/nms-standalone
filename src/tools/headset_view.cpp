@@ -6,6 +6,7 @@
 //   --still           the head does not count: always the same picture, to compare times
 //   --seconds 10      how long each setting is measured, after 2 seconds that are not
 //   --without a,b     leaves parts of the frame out: shadows sky-maps near meshes plants ground heaven over particles glow lamps
+//   --cut a,b         does with less: tools/on_card.h, cuts_of(). Again for another setting to measure after it: --cut lean --cut quest
 //   --parts           each part of the frame in a command buffer of its own, timed by itself (more in all: they cannot overlap)
 //   --sweep           measures the frame whole, by its parts, without each of them in turn, with only one of the scene's, and at smaller sizes; then ends
 //   --once            measures what the other options say, then ends
@@ -43,6 +44,7 @@ namespace {
 struct Setting {
     std::string name = "whole";
     std::uint32_t without = 0;
+    Cuts cuts;
     float drawn = 1;
     bool parts = false;
 };
@@ -51,6 +53,7 @@ struct Options {
     float shown = 1.2f, hz = 72, seconds = 10;
     bool warp = true, still = false, sweep = false, once = false;
     Setting setting;
+    std::vector<std::string> cuts; // for each a setting
 };
 constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants},
     {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}};
@@ -69,6 +72,7 @@ Options read(const std::vector<std::string>& args) {
         else if (a == "--parts") o.setting.parts = true, o.setting.name = "by its parts";
         else if (a == "--sweep") o.sweep = o.still = true;
         else if (a == "--once") o.once = true;
+        else if (a == "--cut") o.cuts.push_back(value());
         else if (a == "--without") {
             std::string all = value() + ",";
             o.setting.name = "without " + args[i];
@@ -128,21 +132,25 @@ int run(const Options& o) {
     int drawn = 0;
     {
         Temporal temporal(*gpu, format, srgb, 2, shown_w, shown_h);
-        SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, 2);
         Loaded resources(device, capture);
         GpuTimer timer;
         const TemporalOptions how;
         std::vector<Setting> all{o.setting};
+        if (!o.cuts.empty()) all.clear();
+        for (const std::string& c : o.cuts) { Setting s = o.setting; s.cuts = cuts_of(c), s.name = o.cuts.size() > 1 || o.setting.name == "whole" ? c : o.setting.name + ", " + c, all.push_back(s); }
+        Cuts cuts = all[0].cuts;
+        auto held = std::make_unique<SceneRenderer>(*gpu, Temporal::kColor, shown_w, shown_h, 2, cuts);
         if (o.sweep) {
-            Setting s = o.setting;
+            const Setting whole = all[0];
+            Setting s = whole;
             s.name = "by its parts", s.parts = true, all.push_back(s);
-            for (const auto& p : kParts) s = o.setting, s.without |= p.part, s.name = std::string("without ") + p.name, all.push_back(s);
+            for (const auto& p : kParts) s = whole, s.without |= p.part, s.name = std::string("without ") + p.name, all.push_back(s);
             // One left out uncovers what is behind it, which is then drawn: so also each of the scene's alone, and none of them.
             constexpr std::uint32_t kScene = SceneRenderer::Meshes | SceneRenderer::Plants | SceneRenderer::Pieces | SceneRenderer::Heaven | SceneRenderer::Over;
-            s = o.setting, s.without |= kScene, s.name = "an empty scene", all.push_back(s);
-            for (const auto& p : kParts) if (p.part & kScene) s = o.setting, s.without |= kScene & ~p.part, s.name = std::string("only ") + p.name, all.push_back(s);
-            for (const float d : {0.85f, 0.7f, 0.5f}) { s = o.setting, s.drawn = d; char name[32]; std::snprintf(name, sizeof name, "drawn at %.2f", double(d)); s.name = name, all.push_back(s); }
-            s = o.setting, s.name = "whole, again", all.push_back(s); // (has the headset grown warm, its clocks changed?)
+            s = whole, s.without |= kScene, s.name = "an empty scene", all.push_back(s);
+            for (const auto& p : kParts) if (p.part & kScene) s = whole, s.without |= kScene & ~p.part, s.name = std::string("only ") + p.name, all.push_back(s);
+            for (const float d : {0.85f, 0.7f, 0.5f}) { s = whole, s.drawn = d; char name[32]; std::snprintf(name, sizeof name, "drawn at %.2f", double(d)); s.name = name, all.push_back(s); }
+            s = whole, s.name = "whole, again", all.push_back(s); // (has the headset grown warm, its clocks changed?)
         }
         // The command buffers' tags: which setting, which part, 255 a whole frame.
         std::vector<std::string> parts;
@@ -160,6 +168,7 @@ int run(const Options& o) {
             for (const Sum& p : by_part) gpu_ms += p.ms;
             gpu_ms /= std::max(frames, 1);
             const double clock = looks ? mhz / looks : 0;
+            const SceneRenderer& renderer = *held;
             std::printf("%-20s %5.1f frames/s  GPU %6.2f ms a frame (%.0f MHz, %.1f million cycles); busy %.0f%%; the runtime's own %.2f; CPU %.2f ms; %d x %d; %d passes, %d draws, %d indirect; %d left out\n", s.name.c_str(), frames / seconds, gpu_ms, clock, gpu_ms * clock / 1000,
                         loads ? busy / loads * 100 : 0.0, loads ? app_ms / loads : 0.0, cpu_ms / std::max(frames, 1), temporal.part().w, temporal.part().h, renderer.work.passes, renderer.work.draws, renderer.work.indirect, renderer.left_out);
             if (s.parts) for (std::size_t k = 0; k < parts.size(); k++) std::printf("    %-20s %6.2f ms%s\n", parts[k].c_str(), by_part[k].ms / std::max(frames, 1), by_part[k].n + 3 < frames ? "  (NOT TIMED every frame)" : "");
@@ -179,6 +188,8 @@ int run(const Options& o) {
             session->set_eye_array_area(shown_w, shown_h), session->set_drawn_size(w, h);
             SDL_GPUTexture* const target = session->eyes_valid() || o.still ? session->eye_array() : nullptr;
             for (const auto& t : timer.take(device)) if (counting && (t.tag >> 8) == now) by_part[t.tag & 255].ms += t.ms, by_part[t.tag & 255].n++;
+            if (target && cuts != s.cuts) SDL_WaitForGPUIdle(device), held.reset(), held = std::make_unique<SceneRenderer>(*gpu, Temporal::kColor, shown_w, shown_h, 2, cuts = s.cuts), lit = false, parts.clear();
+            SceneRenderer& renderer = *held;
             if (target) {
                 for (int k = 0; k < 2; k++) {
                     const gt3r::xr::Eye& e = session->eye(k);
@@ -188,7 +199,7 @@ int run(const Options& o) {
                 if (SDL_GPUFence*& f = under_way[drawn % 2]) SDL_WaitForGPUFences(device, true, &f, 1), SDL_ReleaseGPUFence(device, f), f = nullptr; // (two frames at a time: nothing else holds us back)
                 const Uint64 from = SDL_GetTicksNS();
                 if (!lit) {
-                    std::printf("the left eye sees %.3f %.3f %.3f %.3f (left, right, down, up); the capture %.3f across, %.3f up\n", double(session->eye(0).tan_left), double(session->eye(0).tan_right), double(session->eye(0).tan_down), double(session->eye(0).tan_up),
+                    if (!drawn) std::printf("the left eye sees %.3f %.3f %.3f %.3f (left, right, down, up); the capture %.3f across, %.3f up\n", double(session->eye(0).tan_left), double(session->eye(0).tan_right), double(session->eye(0).tan_down), double(session->eye(0).tan_up),
                                 double(1 / camera.projection[0]), double(1 / camera.projection[5]));
                     renderer.light(sky, sun, scene), lit = true;
                 }
@@ -233,7 +244,7 @@ int run(const Options& o) {
                 if (t - since > 2'000'000'000) counting = true, clear();
             } else if (const double seconds = double(t - last_said) / 1e9; seconds >= double(o.seconds)) {
                 say(s, seconds), clear();
-                if (o.sweep || o.once) { if (++now == all.size()) { std::printf("done\n"); break; } start(); }
+                if (o.sweep || o.once || all.size() > 1) { if (++now == all.size()) { std::printf("done\n"); break; } start(); }
             }
         }
         SDL_WaitForGPUIdle(device);

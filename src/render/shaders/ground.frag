@@ -70,6 +70,9 @@ Mixed both(bool near, Place p, float second, float flatness, float far) {
     }
     return m;
 }
+#ifdef LEAN
+#include "ground_lean.glsl"
+#else
 void main() {
     const vec3 n = normalize(v_normal);
     const float far = distance(v_world, eye.xyz);
@@ -114,3 +117,4 @@ void main() {
     layers = lamps_on.x;
     o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world, vec4(m.rough, 0.0, 0.365, 0.0)), gl_FragCoord.z);
 }
+#endif

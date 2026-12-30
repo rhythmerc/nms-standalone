@@ -15,6 +15,7 @@ layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec3 v_tile; // two, the same at all of a triangle's corners, and how much of the second
 layout(location = 3) out vec4 v_local;       // in the piece; how much of the second kind
 layout(location = 4) flat out vec3 v_origin; // the piece's, from the planet's middle: apart from v_local, as the sum is too coarse for textures
+invariant gl_Position; // (drawn twice at times: depth first)
 void main() {
     const vec2 e = a_normal.zw;
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));

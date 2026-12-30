@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <string>
 
 namespace nms {
 
@@ -100,6 +101,24 @@ inline View seen_by(const View& camera, const EyeLook& e) {
     // As the game's: the depth reversed, without an end, and as near.
     v.projection = {2 / (e.right - e.left), 0, 0, 0, 0, 2 / (e.up - e.down), 0, 0, (e.right + e.left) / (e.right - e.left), (e.up + e.down) / (e.up - e.down), camera.projection[10], -1, 0, 0, camera.projection[14], 0};
     return v;
+}
+
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, lean, depth-first; quest: all of them.
+inline Cuts cuts_of(std::string names) {
+    Cuts c;
+    names += ",";
+    for (std::size_t at; (at = names.find(',')) != std::string::npos; names.erase(0, at + 1)) {
+        const std::string n = names.substr(0, at);
+        const bool all = n == "quest";
+        if (all || n == "shadow-plants") c.shadow_plants = true;
+        if (all || n == "shadow-turns") c.shadow_turns = true;
+        if (all || n == "lean" || n == "depth-first") c.lean = true;
+        if (all || n == "depth-first") c.depth_first = true;
+        if (all) c.shadow_size = 1024;
+        if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);
+        else if (!n.empty() && !all && n != "shadow-plants" && n != "shadow-turns" && n != "lean" && n != "depth-first") throw std::runtime_error("no such cut: " + n);
+    }
+    return c;
 }
 
 } // namespace nms

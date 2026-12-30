@@ -1,6 +1,7 @@
 // Draws a frame the runtime wrote down (NMS_SCENE) with our renderer, without the game:
 //   scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]
 // eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
+// NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
@@ -54,7 +55,7 @@ int run(int argc, char** argv) {
     }
     Temporal temporal(*gpu, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes, shown_w, shown_h);
     temporal.set_part(width, height, shown_w, shown_h);
-    SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes);
+    SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes, cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : ""));
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();
     renderer.light(sky, sun, scene);

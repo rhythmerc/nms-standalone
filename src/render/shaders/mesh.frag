@@ -17,7 +17,9 @@ layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[
 void main() {
     const vec3 uv = vec3(v_uv.xy + fract(more.zw * eye.w), 0.0);
     vec4 t = has.x > 0.0 ? texture(color_map, uv) : vec4(1.0);
+#ifndef WHOLE // (its depth was drawn before, with its holes: so none is hidden, and nothing hidden is lit)
     if (has.z > 0.0 && t.a < 0.35) discard;
+#endif
     if (more.y > 0.5 && has.z <= 0.0) { // lamps, signs and screens
         const vec4 c = t * vec4(linear(tint.rgb), tint.a) * (has.w > 0.5 ? v_color : vec4(1.0));
         const float a = clamp(c.a, 0.0, 1.0);

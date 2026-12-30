@@ -1,5 +1,5 @@
 // The light of a planet and what the frame's picture holds: the color as it is shown, but linear, and the depth in alpha (render/temporal.h).
-// Before it: eyes.glsl.
+// Before it: eyes.glsl. LEAN: for a headset's own GPU, with fewer lookups and terms.
 // Colors are in ACEScg's primaries from wide() to shown().
 #ifdef EYES // a picture with a layer for each eye
 #define OF_EYES sampler2DArray
@@ -11,14 +11,16 @@
 layout(set = 2, binding = 2) uniform sampler2D sky_map; // scene/sky.h, SkyPicture
 layout(set = 2, binding = 3) uniform sampler3D table;   // the game's color tables: the main one, and the one mixed over it
 layout(set = 2, binding = 4) uniform sampler3D table_over;
-layout(set = 2, binding = 5) uniform sampler2DShadow shadows; // three squares side by side, around the player, each about four times as wide as the one before
+layout(set = 2, binding = 5) uniform sampler2DArrayShadow shadows; // three squares, around the player, each about four times as wide as the one before
 layout(set = 2, binding = 6) uniform sampler2DArray cloud_cover;
 layout(set = 2, binding = 7) uniform sampler2D mirrored; // scene/sky.h, SkyPicture::mirrored
 layout(set = 2, binding = 8) uniform OF_EYES glow;       // of the last frame (render/glow.h)
 layout(set = 2, binding = 10) uniform sampler3D film;    // scene/film.h
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_bright;                 // what will glow
+#ifndef LEAN
 layout(location = 2) out float o_surface;               // for the next frame's picture of what is near: the engine's render/occlusion.h
+#endif
 #define eye eyes[EYE]
 #define last_view last_views[EYE]
 layout(set = 3, binding = 0) uniform Light {
@@ -49,15 +51,23 @@ vec3 toned(vec3 c) { // before the glow is added (Hable's curve; the film has it
     c = clamp(c, 0.0, 1e3);
     return clamp(((c * (0.22 * c + 0.03) + 0.002) / (c * (0.22 * c + 0.3) + 0.06) - 1.0 / 30.0) * 2.49283, 0.0, 1.0);
 }
-vec3 shown(vec3 c) {
-    c = max(c, 0.0);
-    c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
+const float kDark = 0.0729055, kBright = 0.77; // what the film has, of the logarithm
+vec3 developed(vec3 c) { // from the logarithm on
     if (tables.y > 0.0) {
         const vec3 at = c * (32.0 / 33.0) + 0.5 / 33.0;
         c = textureLod(table, at, 0.0).rgb;
         if (tables.x > 0.0) c = mix(c, textureLod(table_over, at, 0.0).rgb, tables.x);
     }
-    return textureLod(film, (c - 0.0729055) / (0.77 - 0.0729055) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
+    return textureLod(film, (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
+}
+vec3 shown(vec3 c) {
+    c = max(c, 0.0);
+    c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
+#ifdef LEAN // (`table` is all of it: bake.frag)
+    return textureLod(table, (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
+#else
+    return developed(c);
+#endif
 }
 // The light of a surface as the picture's color; what of it glows. `shines`: 0..1, how much it is a light itself.
 void glows(vec3 c, float shines) {
@@ -73,7 +83,9 @@ float surface_code(vec3 n, float thin) { // (as occlusion.frag reads it: a half'
     return unpackHalf2x16(code % 30720u + 1024u + (code / 30720u << 15)).x;
 }
 vec3 seen(vec3 c, vec3 at, float shines) {
+#ifndef LEAN
     o_surface = 0.0;
+#endif
     if (any(isnan(c))) c = vec3(0.0);
     glows(c, shines);
     c = toned(c);
@@ -112,13 +124,17 @@ float sunlit(vec3 at, vec3 n) { // 0 in the shadow
         const vec3 p = (shadow[k] * vec4(at + n * (texel * (1.0 + 1.5 * (1.0 - abs(dot(n, sun.xyz))))), 1.0)).xyz;
         const vec2 edge = min(p.xy, 1.0 - p.xy);
         if (min(edge.x, edge.y) < shadow_how.y * 2.5) continue;
+#ifdef LEAN // (four samples, blended)
+        const float s = texture(shadows, vec4(p.xy, float(k), p.z - 0.0002));
+#else
         // A tent three texels wide, of four samples that are each blended from four.
         const vec2 t = p.xy / shadow_how.y + 0.5, c = floor(t), f = t - c;
         const vec2 wa = 3.0 - 2.0 * f, wb = 1.0 + 2.0 * f, a = (2.0 - f) / wa - 1.5, b = f / wb + 0.5;
         const vec4 u = vec4((c + a) * shadow_how.y, (c + b) * shadow_how.y);
         const float z = p.z - 0.0002;
-        const float s = (texture(shadows, vec3((u.x + float(k)) / 3.0, u.y, z)) * wa.x * wa.y + texture(shadows, vec3((u.z + float(k)) / 3.0, u.y, z)) * wb.x * wa.y
-                       + texture(shadows, vec3((u.x + float(k)) / 3.0, u.w, z)) * wa.x * wb.y + texture(shadows, vec3((u.z + float(k)) / 3.0, u.w, z)) * wb.x * wb.y) / 16.0;
+        const float s = (texture(shadows, vec4(u.xy, float(k), z)) * wa.x * wa.y + texture(shadows, vec4(u.zy, float(k), z)) * wb.x * wa.y
+                       + texture(shadows, vec4(u.xw, float(k), z)) * wa.x * wb.y + texture(shadows, vec4(u.zw, float(k), z)) * wb.x * wb.y) / 16.0;
+#endif
         return k < 2 ? s : mix(s, 1.0, clamp((distance(at, eye.xyz) / shadow_how.z - 1.0) * shadow_how.w + 1.0, 0.0, 1.0));
     }
     return 1.0;
@@ -129,6 +145,9 @@ vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the r
     vec2 p = o.xy / (abs(o.x) + abs(o.y) + abs(o.z));
     if (o.z < 0.0) p = (1.0 - abs(p.yx)) * vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
     p = clamp((p * 0.5 + 0.5) * 24.0, 0.5, 23.5);
+#ifdef LEAN
+    return textureLod(mirrored, vec2(p.x / 24.0, (p.y + floor(level + 0.5) * 24.0) / 120.0), 0.0).rgb;
+#endif
     return mix(textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0) / 120.0), 0.0).rgb, textureLod(mirrored, vec2(p.x / 24.0, (p.y + k * 24.0 + 24.0) / 120.0), 0.0).rgb, level - k);
 }
 #ifdef LAMPS
@@ -136,6 +155,9 @@ layout(set = 2, binding = 9) uniform OF_EYES near_map; // the engine's render/oc
 float through = 0.0; // how much light the surface lets through
 // How much of what is round a place is free, and how much of the sun something close keeps away: from the last frame, where it saw the same.
 vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's direction to where what is free lies
+#ifdef LEAN
+    return vec2(1.0, 0.0);
+#else
     if (glow_how.y == 0.0) return vec2(1.0, 0.0);
     const vec4 p = last_view * vec4(at, 1.0);
     const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
@@ -152,6 +174,7 @@ vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's dire
         open_to = normalize(vec3(z >= 0.0 ? o : (1.0 - abs(o.yx)) * vec2(o.x >= 0.0 ? 1.0 : -1.0, o.y >= 0.0 ? 1.0 : -1.0), z));
     }
     return all <= 0.0 ? vec2(1.0, 0.0) : vec2(dot(textureGather(near_map, SEEN_AT(uv), 0), w), dot(textureGather(near_map, SEEN_AT(uv), 1), w)) / all;
+#endif
 }
 layout(set = 3, binding = 2) uniform Lamps { // scene/lamps.h
     vec4 lamp_tile;           // from the picture's place to a tile's: times xy, plus zw
@@ -201,10 +224,12 @@ vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
     }
     if (nl + wraps > 0.0 || through > 0.0) {
         vec3 from_ = at;
+#ifndef LEAN
         if (through > 0.0) { // its shadow is taken from further in, more so against the sun
             const float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy + glow_how.z * 5.588238, vec2(0.06711056, 0.00583715))));
             from_ += normalize(sun.xyz * 0.5 - to - n * 0.25) * (through * 4.0 * noise * clamp(0.25 - dot(sun.xyz, to), 0.0, 1.0));
         }
+#endif
         const vec3 plain = body * clamp((nl + wraps) * k_ * k_, 0.0, 1.0), shine = facing > 0.0 ? sent(n, to, sun.xyz, facing, nv, a2, vec3(0.0), first) : vec3(0.0);
         const float open_ = min(sunlit(from_, n), 1.0 - close.y * (1.0 - 0.5 * through));
         light_ += sun_color.rgb * ((plain + shine) * cone_ + behind * clamp(-dot(normalize(to + n * 0.25), sun.xyz), 0.0, 1.0)) * (open_ * under_clouds(at));
@@ -229,7 +254,11 @@ vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
         if (kind >= 64u) cone *= clamp(1.0 - 1.1 * sqrt(max(1.0 - along * along, 0.0) / (1.0 - narrow * narrow)), 0.0, 1.0);
         const float near = inversesqrt(d2 + 0.001), fades = 1.0 - pow(end, 8.0);
         const float falls = (kind & 3u) == 0u ? 1.0 : (kind & 3u) == 1u ? near : (kind & 3u) == 2u ? near * sqrt(near) : near * near;
+#ifdef LEAN
+        light_ += lamp_color[k].rgb * (falls * fades * fades * cone * shines_on) * body;
+#else
         light_ += lamp_color[k].rgb * (falls * fades * fades * cone) * sent(n, to, from, shines_on, nv, a2, body, first);
+#endif
     }
 #endif
     light_ += c * shining(how.w);
@@ -237,7 +266,7 @@ vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
 }
 vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
     const vec3 c = seen(light_of(color, n, at, how), at, sqrt(max(how.w, 0.0) * 0.25));
-#ifdef LAMPS
+#if defined(LAMPS) && !defined(LEAN)
     o_surface = surface_code(n, through);
 #endif
     return c;

@@ -28,9 +28,19 @@ public:
     virtual Texture texture(std::uint64_t which) = 0;
 };
 
+// What a headset's own GPU leaves out or does with less (docs/QUEST.md). The first two for any number of eyes, the others for two.
+struct Cuts {
+    bool shadow_plants = false; // plants cast shadows only on the nearest square
+    bool shadow_turns = false;  // the two larger squares are drawn in turns, one a frame
+    int shadow_size = 2048;     // a square's side
+    bool lean = false;          // simpler shaders (LEAN in shaders/), and nothing of what is near
+    bool depth_first = false;   // with lean: the depth of plants and objects before their light, so that nothing hidden is lit
+    bool operator==(const Cuts&) const = default;
+};
+
 class SceneRenderer {
 public:
-    SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height, int eyes = 1); // eyes 2: Scene::eyes is, too, and both are drawn in one pass into two layers of every picture; throws std::runtime_error
+    SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height, int eyes = 1, const Cuts& cuts = {}); // eyes 2: Scene::eyes is, too, and both are drawn in one pass into two layers of every picture; throws std::runtime_error
     ~SceneRenderer();
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
@@ -52,7 +62,7 @@ public:
 private:
     static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
-    static constexpr int kShadows = 2048; // a side of each of the three
+    enum class Depth { Both, First, After }; // what a pipeline is for: with its color, before it, or once it is there
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
@@ -66,8 +76,9 @@ private:
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     void upload_bones(SDL_GPUCommandBuffer* cmd, const Scene& scene);
-    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid); // shadow: 1 with holes, 2 without
-    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false); // once: a picture that is not an eye's, drawn once for both
+    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both); // shadow: 1 with holes, 2 without
+    void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one
+    SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false, Depth when = Depth::Both); // once: a picture that is not an eye's, drawn once for both
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
@@ -84,6 +95,14 @@ private:
     SDL_GPUFence* around_fence_ = nullptr; // while one is being drawn
     Around around_is_, around_next_;
     int eyes_ = 1;
+    Cuts cuts_;
+    std::array<gt3r::render::Mat4, 3> squares_{}; // as they were drawn
+    bool squared_ = false;                        // all of them were
+    SDL_GPUShader *mesh_whole_frag_ = nullptr, *bake_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* bake_ = nullptr;
+    SDL_GPUTexture* baked_ = nullptr;
+    SDL_GPUTexture* baked_of_[2]{};
+    float baked_over_ = -1;
     SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth) const; // of all eyes
     void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }
     std::uint32_t frame_ = 0, around_frame_ = 0;

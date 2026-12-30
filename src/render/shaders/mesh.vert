@@ -28,6 +28,7 @@ layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec4 v_uv;
 layout(location = 4) out vec3 v_up;    // of grass, its stem's
 layout(location = 3) out vec4 v_color; // for grass, a: which of the ground's two colors
+invariant gl_Position; // (drawn twice at times: depth first)
 void main() {
     const vec2 e = vec2(int(a_frame & 1023u) - 512, int(a_frame >> 10 & 1023u) - 512) / 511.0;
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
