@@ -22,6 +22,7 @@ public:
     const Sunlight& sunlight() const { return sunlight_; }
 
 private:
+    float radius(const Item& i) const;
     struct Call { List list; Address at = 0; std::vector<Buffers> buffers; };
     std::vector<std::byte> file_;
     std::map<Address, std::span<const std::byte>> memory_;

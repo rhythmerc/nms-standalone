@@ -5,6 +5,7 @@
 #include <zlib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
@@ -79,6 +80,27 @@ bool Capture::read(Address at, void* to, std::size_t size) const {
 std::span<const std::byte> Capture::buffer(std::uint64_t which) const { const auto i = buffers_.find(which); return i == buffers_.end() ? std::span<const std::byte>{} : i->second; }
 Picture Capture::picture(std::uint64_t which) const { const auto i = pictures_.find(which); return i == pictures_.end() ? Picture{} : i->second; }
 
+// How far a mesh goes from its own middle: its corners are half floats, 16 bytes apart.
+float Capture::radius(const Item& i) const {
+    const auto indices = buffer(i.mesh.indices), places = buffer(i.mesh.places);
+    const std::size_t each = i.wide ? 4 : 2;
+    float most = 0;
+    for (std::size_t k = 0; k < i.count && (k + 1) * each <= indices.size(); k++) {
+        std::uint32_t at = 0;
+        std::memcpy(&at, &indices[k * each], each);
+        if ((at + std::size_t(1)) * 16 > places.size()) return 0;
+        std::uint16_t h[3];
+        std::memcpy(h, &places[at * std::size_t(16)], sizeof h);
+        float d = 0;
+        for (const std::uint16_t x : h) { const int e = x >> 10 & 31, m = x & 1023; const float v = e ? std::ldexp(float(m | 1024), e - 25) : std::ldexp(float(m), -24); d += v * v; }
+        most = std::max(most, d);
+    }
+    const auto& w = i.world;
+    float scale = 0;
+    for (std::size_t c = 0; c < 3; c++) scale = std::max(scale, std::hypot(w[4 * c], w[4 * c + 1], w[4 * c + 2]));
+    return std::sqrt(most) * scale;
+}
+
 Scene Capture::scene() const {
     Scene s;
     for (const Call& c : calls_) {
@@ -93,6 +115,7 @@ Scene Capture::scene() const {
     }
     s.lamps = lamps_of(*this, of_frame_);
     s.time = clock_;
+    for (Item& i : s.meshes) if (!i.bone_rows) i.radius = radius(i);
     return s;
 }
 

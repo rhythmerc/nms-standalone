@@ -185,7 +185,8 @@ the path 9 to 16% brighter; at night the path is 1.5 to 2 times too bright. The 
 Against the game's picture ours lacks:
 - light shafts; lamps' light in the air; clouds before mountains; bending of what is behind some dust; plants far away (flat pictures); red light on some hills; water; wind and fading of plants,
 - contact shadows as wide as the game's: at the foot of the grass ours keep away about half as much,
-- the visor's effect, menus and the display's text.
+- the visor's effect, menus and the display's text,
+- seen on a second planet (Robitisla, bare and hot, by night): other planets in the sky (one with a ring), a brown haze near the ground, and sunlight that reaches ground behind a mountain, past where the shadows end.
 
 **Both eyes** are drawn in one pass (`SceneRenderer(..., eyes = 2)`; shadows, the sky's maps and the surroundings' picture once for both). `headset_view` draws a captured frame in a headset and
 times it, whole and by parts: `docs/QUEST.md`. The first times on the headset are there too: 238 ms a frame, uncut, against a target of 27.8. Khronos' validation has nothing to say with one eye or two.

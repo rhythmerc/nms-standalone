@@ -64,6 +64,7 @@ struct Item {
     bool wide = false;            // 32-bit indices
     Address material = 0;
     enum Way : std::uint8_t { Solid, Added, Through, Light } way = Solid; // how it is put over what is behind it
+    float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };
 

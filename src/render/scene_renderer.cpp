@@ -784,10 +784,17 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         drawn += when != Depth::First;
     };
+    std::vector<const Item*> seen; // of the objects, those large enough
+    const float pixels = float(part.h) * scene.view.projection[5]; // twice a ball's radius over its distance, of these
+    for (const Item& i : scene.meshes) {
+        const float far = gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye);
+        if (cuts_.small > 0 && i.radius > 0 && far > i.radius && i.radius * pixels < cuts_.small * (far - i.radius)) work.small++;
+        else seen.push_back(&i);
+    }
     for (const Depth when : {Depth::First, Depth::After}) {
         if (when == Depth::First && !cuts_.depth_first) continue;
         const Depth now = cuts_.depth_first ? when : Depth::Both;
-        if (!(without & Meshes)) for (const Item& i : scene.meshes) if (i.way == Item::Solid || when == Depth::After) mesh(i, nullptr, i.way == Item::Solid ? now : Depth::Both);
+        if (!(without & Meshes)) for (const Item* i : seen) if (i->way == Item::Solid || when == Depth::After) mesh(*i, nullptr, i->way == Item::Solid ? now : Depth::Both);
         if (!(without & Plants)) for (const Many& i : scene.many) mesh(i.item, &i, now);
     }
     if (without & Pieces) {
