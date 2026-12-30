@@ -76,6 +76,8 @@ struct Many {
     std::array<float, 3> moved{};                         // added to their places
     std::uint32_t seen = 0, first = 0;                    // how many the draws' arguments say, and from which number on; 0: not known here
     float widest = 0, nearest = 0;                        // the largest one's radius, meters; the largest radius over distance. 0: not known
+    std::array<float, 3> middle{};                        // of a ball that holds all that are seen
+    float reach = 0;                                      // its radius; 0: not known
 };
 
 struct Ground { // what all of a planet's ground shares

@@ -95,13 +95,13 @@ with half the fragments for one of their eyes: their time is triangles. What the
 
 `--drawn auto` draws as large as keeps up, from `--shown` down to `--least` (0.5), by each frame's own time (the engine's `render/dynamic_resolution.h`). With `--cut quest`:
 
-| Scene | drawn at | before the cuts below | GPU ms | CPU ms | frames/s |
-|---|---|---|---|---|---|
-| the usual spot, Low, `--still --without player` | 0.575 | 0.50 (the least) | 25.8 | 7.6 | 36.0 |
-| the same place 150 degrees wide, over the plants, `--without player` | 0.525 | 0.50, with `small=16` | 25.9 | 8.7 | 36.0 |
-| planet 4, Low, `--still --without player` | 0.650 | | 25.8 | 4.1 | 36.0 |
+| Scene | drawn at | after the first round | before both | GPU ms | CPU ms | frames/s |
+|---|---|---|---|---|---|---|
+| the usual spot, Low, `--still --without player` | 0.625 | 0.575 | 0.50 (the least) | 26.0 | 8.9 | 36.0 |
+| the same place 150 degrees wide, over the plants, `--without player` | 0.595 | 0.525 | 0.50, with `small=16` | 25.4 | 9.9 | 36.0 |
+| planet 4, Low, `--still --without player` | 0.675 | 0.650 | | 25.6 | 4.9 | 36.0 |
 
-What raised it, the usual spot at 0.5 (all in `quest`):
+The first round, the usual spot at 0.5 (all in `quest`):
 
 - 1.6 to 2 ms: **the nearest first** (`nearest-first`): the ground before all else, then the objects whose textures have no holes, each once; only what has holes has its depth drawn first. More than 9 in 10 of the objects'
   textures have none (`scene/holes.h`). Either half alone gains nothing, or loses.
@@ -114,6 +114,18 @@ What did not help: the part drawn at the picture's corner instead of its middle,
 colors, plants drawn once without their depth first, `detail=2`.
 
 At 0.5 the scene takes 14.5 ms, the upscaler 5.2, shadows 1.8, particles 1.0, glow 0.8, the sky's maps 0.7, motion 0.3. Three tiles along the horizon take 6.3 of the scene's 9.7 ms of drawing, and sorting into tiles 2.6 to 2.9.
+
+The second round, from 24.1 to 22.3 ms at 0.5, by leaving out parts of the shaders (the scene's 13.9 ms: without any lighting 8.3, without the ground's pictures 12, without the lamps' loop 11):
+
+- About 1 ms: **lamps only where one reaches.** The suit's lamps, which light the player alone, were in every tile, and the ship's in all the tiles behind it: each pixel there went through them to find that none reached it. Now each draw has a mask
+  of the lamps that reach it, a pixel looks only at those at its own distance (`LampDepths`), and what no lamp reaches has shaders without them (`dark`; that last part alone, now, 0.1 to 0.3 ms). The picture is the same, to a level of 255.
+- 0.8 ms: **the upscaler without what is for moving things**, when nothing moves (`STILL` in the engine's temporal.frag): that code cost as much where it was skipped. With something moving it is all there, and costs it.
+
+What did not help: plants' lamps at their corners, the lamps by the draw's mask alone (slower), the lamps' sum first or in half precision, a history of 10 bits a color with its depth apart. What helps and was not taken: 0.6 ms without anisotropic
+filtering (the ground blurs far off), 0.2 with the plain history filter where the picture is even (thin things there would blur). Gloss, clouds, shadows' lookup and haze take 0.3 to 0.6 ms each.
+
+What is left of the scene is mostly not light: 8.3 of about 12.8 ms go with no lighting at all (sorting into tiles 2.2, the tiles' loading and storing 1, the ground's pictures 1.5). The upscaler takes 4.5 ms, of which reading one sample and writing the results are 2.3.
+
 The first setting of a run is always a little faster than the later ones, so repeat it at the end.
 
 To look around in a scene: `SCENE=<name> tools/quest/quest.sh run --drawn auto --without player --cut quest`, and the app starts the same way from the headset afterwards. The view is centred when it is put on and with a trigger. The scene

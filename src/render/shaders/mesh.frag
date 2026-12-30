@@ -1,13 +1,13 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "eyes.glsl"
-#define LAMPS
-#include "light.glsl"
 layout(location = 0) in vec3 v_world;
 layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec4 v_uv;
 layout(location = 3) in vec4 v_color;
 layout(location = 4) in vec3 v_up;
+#define LAMPS
+#include "light.glsl"
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
 layout(set = 2, binding = 1) uniform sampler2DArray normal_map;
 layout(set = 2, binding = 11) uniform sampler2DArray masks; // rough, metal (or how much light goes through), glow
@@ -54,6 +54,6 @@ void main() {
         g.w *= max(sin((eye.w * 0.5 + sin((eye.w + p.x) * 0.7) - sin((0.5 * (p.y + p.z) + eye.w) * 0.3)) * 1.5) * 4.0, 0.0) * forward.w;
     }
     if (more.y > 0.5) { o_color = vec4(seen(hazed(wide(t.rgb * linear(tint.rgb)) * (1.0 + shining(g.w)), v_world), v_world, sqrt(g.w * 0.25)), gl_FragCoord.z); return; }
-    layers = kinds.x;
+    layers = kinds.x, own_lamps = kinds.w;
     o_color = vec4(lit(t.rgb * linear(tint.rgb), n, v_world, g), gl_FragCoord.z);
 }

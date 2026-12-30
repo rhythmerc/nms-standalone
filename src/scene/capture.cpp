@@ -124,7 +124,7 @@ void Capture::measure(Scene& s) const {
         std::memcpy(a, &arguments[m.arguments_at], sizeof a);
         if (a[2] || a[3] || !a[1] || a[0] != m.item.count) return;
         const float r = radius(m.item);
-        float wide = 0, near = 0;
+        float wide = 0, near = 0, low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
         for (std::uint32_t k = 0; k < a[1]; k++) {
             const std::size_t at = m.numbers_at + (a[4] + std::size_t(k)) * 4;
             std::uint32_t n;
@@ -135,8 +135,11 @@ void Capture::measure(Scene& s) const {
             std::memcpy(one.data(), &which[(n >> 12) * std::size_t(176)], sizeof one);
             const float mine = r * widest(one), away = std::hypot(one[16] + m.moved[0] - eye[0], one[17] + m.moved[1] - eye[1], one[18] + m.moved[2] - eye[2]);
             wide = std::max(wide, mine), near = std::max(near, mine / std::max(away - mine, 0.05f));
+            for (std::size_t c = 0; c < 3; c++) low[c] = std::min(low[c], one[16 + c] + m.moved[c] - mine), high[c] = std::max(high[c], one[16 + c] + m.moved[c] + mine);
         }
         m.seen = a[1], m.first = a[4], m.widest = wide, m.nearest = near;
+        for (std::size_t c = 0; c < 3; c++) m.middle[c] = (low[c] + high[c]) / 2;
+        m.reach = std::hypot(high[0] - low[0], high[1] - low[1], high[2] - low[2]) / 2;
     };
     for (Item& i : s.meshes) i.radius = radius(i);
     for (Item& i : s.over) i.radius = radius(i);

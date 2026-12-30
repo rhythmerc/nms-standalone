@@ -44,6 +44,19 @@ std::vector<Lamp> lamps_of(const Memory& memory, Address of_frame) {
     return lamps;
 }
 
+LampDepths depths_of(std::span<const Lamp> lamps, std::span<const std::array<float, 3>> eyes) {
+    LampDepths d;
+    const auto step = [](float away) { return std::clamp(int(std::log2(std::max(away, 1.f)) * (14.f / 3)), 0, LampDepths::kSteps - 1); };
+    for (std::size_t i = 0; i < std::min<std::size_t>(lamps.size(), LampTiles::kLamps); i++) {
+        for (const auto& eye : eyes) {
+            const Lamp& l = lamps[i];
+            const float away = std::hypot(l.at[0] - eye[0], l.at[1] - eye[1], l.at[2] - eye[2]), more = l.reach + 0.01f + away * 1e-4f; // (a little more, as the GPU rounds otherwise)
+            for (int k = step(away - more); k <= step(away + more); k++) d.of[std::size_t(k)] |= 1u << i;
+        }
+    }
+    return d;
+}
+
 LampTiles tiles_of(std::span<const Lamp> lamps, const View& view) {
     LampTiles tiles;
     const auto &v = view.view, &p = view.projection;

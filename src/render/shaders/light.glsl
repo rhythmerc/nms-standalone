@@ -1,5 +1,5 @@
 // The light of a planet and what the frame's picture holds: the color as it is shown, but linear, and the depth in alpha (render/temporal.h).
-// Before it: eyes.glsl. LEAN: for a headset's own GPU, with fewer lookups and terms.
+// Before it: eyes.glsl. LEAN: for a headset's own GPU, with fewer lookups and terms. DARK: for what no lamp reaches.
 // Colors are in ACEScg's primaries from wide() to shown().
 #ifdef EYES // a picture with a layer for each eye
 #define OF_EYES sampler2DArray
@@ -176,11 +176,7 @@ vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's dire
     return all <= 0.0 ? vec2(1.0, 0.0) : vec2(dot(textureGather(near_map, SEEN_AT(uv), 0), w), dot(textureGather(near_map, SEEN_AT(uv), 1), w)) / all;
 #endif
 }
-layout(set = 3, binding = 2) uniform Lamps { // scene/lamps.h
-    vec4 lamp_tile;           // from the picture's place to a tile's: times xy, plus zw
-    vec4 lamp_at[32], lamp_along[32], lamp_color[32]; // and its reach; and its cone; over pi, and how it falls off | layers << 2
-    uvec4 which[144];
-};
+#include "lamps.glsl"
 uint layers = 15u;            // of the surface
 #endif
 // What a surface sends to the eye of light from `from`, without its strength.
@@ -199,6 +195,9 @@ vec3 all_round(vec3 n, float soft) { // what falls on a surface from there; soft
 float angle(float c) { return sqrt(1.0 - c) * (1.57079637 - 0.156582698 * c); } // acos, about, from 0 to 1
 float shining(float glow_) { glow_ = clamp(glow_, 0.0, 4.0); return glow_ * mix(1.0, sqrt(glow_), clamp(glow_ - 1.0, 0.0, 1.0)); }
 vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
+#if defined(LAMPS) && defined(LEAN) && !defined(DARK)
+    const mediump vec3 from_lamps = of_lamps(n, at); // (first, while little else is held)
+#endif
     const float facing = max(dot(n, sun.xyz), 0.0), high = dot(n, up.xyz) * 0.5 + 0.5;
     const vec3 c = wide(color), body = c * (1.0 - how.y), first = mix(vec3(0.16 * how.z * how.z), c, how.y), to = normalize(eye.xyz - at);
     const float rough = clamp(how.x, 0.05, 1.0), a2 = rough * rough * rough * rough, nv = clamp(dot(n, to), 1e-3, 1.0);
@@ -238,10 +237,10 @@ vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
     vec3 light_ = body * all_round(n, 0.0) * kept_in + gloss * sides;
     if (facing > 0.0) light_ += sun_color.rgb * sent(n, to, sun.xyz, facing, nv, a2, body, first) * (sunlit(at, n) * under_clouds(at));
 #endif
-#ifdef LAMPS
-    const uvec2 tile = min(uvec2(max(gl_FragCoord.xy * lamp_tile.xy + lamp_tile.zw, 0.0)), uvec2(31u, 17u));
-    const uint t = tile.y * 32u + tile.x;
-    for (uint left = which[t >> 2][t & 3u]; left != 0u; left &= left - 1u) {
+#if defined(LAMPS) && defined(LEAN) && !defined(DARK)
+    light_ += from_lamps * body;
+#elif defined(LAMPS) && !defined(LEAN)
+    for (uint left = lamps_at(at); left != 0u; left &= left - 1u) {
         const int k = findLSB(left);
         const vec3 way = lamp_at[k].xyz - at;
         const float d2 = dot(way, way), end = d2 / (lamp_at[k].w * lamp_at[k].w);
@@ -254,11 +253,7 @@ vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
         if (kind >= 64u) cone *= clamp(1.0 - 1.1 * sqrt(max(1.0 - along * along, 0.0) / (1.0 - narrow * narrow)), 0.0, 1.0);
         const float near = inversesqrt(d2 + 0.001), fades = 1.0 - pow(end, 8.0);
         const float falls = (kind & 3u) == 0u ? 1.0 : (kind & 3u) == 1u ? near : (kind & 3u) == 2u ? near * sqrt(near) : near * near;
-#ifdef LEAN
-        light_ += lamp_color[k].rgb * (falls * fades * fades * cone * shines_on) * body;
-#else
         light_ += lamp_color[k].rgb * (falls * fades * fades * cone) * sent(n, to, from, shines_on, nv, a2, body, first);
-#endif
     }
 #endif
     light_ += c * shining(how.w);

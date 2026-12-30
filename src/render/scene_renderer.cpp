@@ -13,11 +13,14 @@
 #include "render/shaders/compiled/ground_frag.h"
 #include "render/shaders/compiled/ground_frag_eyes.h"
 #include "render/shaders/compiled/ground_frag_eyes_lean.h"
+#include "render/shaders/compiled/ground_frag_dark_eyes_lean.h"
 #include "render/shaders/compiled/ground_vert.h"
 #include "render/shaders/compiled/ground_vert_eyes.h"
 #include "render/shaders/compiled/mesh_frag.h"
 #include "render/shaders/compiled/mesh_frag_eyes.h"
 #include "render/shaders/compiled/mesh_frag_eyes_lean.h"
+#include "render/shaders/compiled/mesh_frag_dark_eyes_lean.h"
+#include "render/shaders/compiled/mesh_frag_whole_dark_eyes_lean.h"
 #include "render/shaders/compiled/mesh_frag_whole_eyes_lean.h"
 #include "render/shaders/compiled/mesh_vert.h"
 #include "render/shaders/compiled/mesh_vert_eyes.h"
@@ -77,7 +80,7 @@ struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], d
 struct CornersBlock { float middle[2][4], right[2][4], top[2][4]; };
 struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
 struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; };
-struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; };
+struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; LampDepths deep; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
 struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; };
 struct AroundBlock { float side[4], ahead[4], up[4], eye[4], palette[23][4]; };
@@ -114,6 +117,11 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     mesh_vert_ = shader(gpu, mesh_vert_spv, mesh_vert_eyes_spv, eyes, true), many_vert_ = shader(gpu, mesh_vert_many_spv, mesh_vert_many_eyes_spv, eyes, true, 2, 0, 2, 1), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, mesh_vert_skinned_eyes_spv, eyes, true, 1), mesh_frag_ = cuts.lean ? shader(gpu, mesh_frag_eyes_lean_spv, false, 0, 12, 3) : shader(gpu, mesh_frag_spv, mesh_frag_eyes_spv, eyes, false, 0, 12, 3);
     ground_vert_ = shader(gpu, ground_vert_spv, ground_vert_eyes_spv, eyes, true, 0, 0, 2, 1), ground_frag_ = cuts.lean ? shader(gpu, ground_frag_eyes_lean_spv, false, 0, 13, 3) : shader(gpu, ground_frag_spv, ground_frag_eyes_spv, eyes, false, 0, 13, 3);
     if (cuts.depth_first) mesh_whole_frag_ = shader(gpu, mesh_frag_whole_eyes_lean_spv, false, 0, 12, 3);
+    if (cuts.dark && cuts.lean) {
+        mesh_dark_frag_ = shader(gpu, mesh_frag_dark_eyes_lean_spv, false, 0, 12, 3);
+        mesh_whole_dark_frag_ = shader(gpu, mesh_frag_whole_dark_eyes_lean_spv, false, 0, 12, 3);
+        ground_dark_frag_ = shader(gpu, ground_frag_dark_eyes_lean_spv, false, 0, 13, 3);
+    }
     shadow_frag_ = shader(gpu, shadow_frag_spv, false, 0, 1, 0), shadow_solid_frag_ = shader(gpu, shadow_solid_frag_spv, false, 0, 0, 0);
     mover_vert_ = shader(gpu, mover_vert_spv, mover_vert_eyes_spv, eyes, true), mover_skinned_vert_ = shader(gpu, mover_vert_skinned_spv, mover_vert_skinned_eyes_spv, eyes, true, 1), mover_frag_ = shader(gpu, gt3r::render::shaders::movers_frag_spv, false, 0, 1, 1);
     sky_vert_ = shader(gpu, sky_vert_spv, sky_vert_eyes_spv, eyes, true), sky_frag_ = cuts.lean ? shader(gpu, sky_frag_eyes_lean_spv, false) : shader(gpu, sky_frag_spv, sky_frag_eyes_spv, eyes, false), sky_ = make(sky_vert_, sky_frag_, {});
@@ -162,6 +170,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         SDL_ReleaseGPUShader(device_, outline);
     }
     ground_ = make(ground_vert_, ground_frag_, {&buffer, 1, attributes, 3});
+    if (ground_dark_frag_) ground_dark_ = make(ground_vert_, ground_dark_frag_, {&buffer, 1, attributes, 3});
 
     ground_shadow_ = make(ground_vert_, shadow_solid_frag_, {&buffer, 1, attributes, 3}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
     {
@@ -222,6 +231,8 @@ SceneRenderer::~SceneRenderer() {
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_);
+    for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUShader* s : {mesh_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_, baked_}) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
@@ -259,14 +270,15 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     return p;
 }
 
-SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind, int shadow, Item::Way way, Depth when) {
-    SDL_GPUGraphicsPipeline*& p = meshes_[{mesh.stride, mesh.frame_at, mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + 32u * std::uint32_t(when)}];
+SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind, int shadow, Item::Way way, Depth when, bool dark) {
+    dark = dark && mesh_dark_frag_ && !shadow;
+    SDL_GPUGraphicsPipeline*& p = meshes_[{mesh.stride, mesh.frame_at, mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + 32u * std::uint32_t(when) + 256u * dark}];
     if (p) return p;
     const SDL_GPUVertexBufferDescription buffers[] = {{0, 16, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, mesh.stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
     const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 8}, {2, 1, SDL_GPU_VERTEXELEMENTFORMAT_UINT, mesh.frame_at},
         {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, mesh.color_at == ~0u ? 0 : mesh.color_at}, // (none: not looked at)
         {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, mesh.joints_at}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, mesh.weights_at}};
-    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : mesh_vert_, shadow == 1 ? shadow_frag_ : shadow ? shadow_solid_frag_ : when == Depth::After || when == Depth::Once ? mesh_whole_frag_ : mesh_frag_, {buffers, 2, attributes, kind == Kind::Skinned ? 6u : 4u}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
+    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : mesh_vert_, shadow == 1 ? shadow_frag_ : shadow ? shadow_solid_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers, 2, attributes, kind == Kind::Skinned ? 6u : 4u}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
 }
 
 EyeViews SceneRenderer::views(const Scene& scene) {
@@ -638,7 +650,7 @@ static LampTiles tiles_of(std::span<const Lamp> lamps, const Scene& scene) {
     return t;
 }
 
-static void push_lamps(SDL_GPUCommandBuffer* cmd, const Scene& scene, const SDL_Rect& part, bool any) {
+static std::vector<Lamp> push_lamps(SDL_GPUCommandBuffer* cmd, const Scene& scene, const SDL_Rect& part, bool any) {
     std::vector<Lamp> lamps;
     if (any) for (const Lamp& l : scene.lamps) if (const LampTiles t = tiles_of({&l, 1}, scene); std::ranges::any_of(t.of, [](auto b) { return b != 0; })) lamps.push_back(l);
     if (lamps.size() > LampTiles::kLamps) { // the nearest, by how far they reach
@@ -656,7 +668,12 @@ static void push_lamps(SDL_GPUCommandBuffer* cmd, const Scene& scene, const SDL_
         set(b.color[i], Vec3{c[0], c[1], c[2]} * (1 / 3.14159265f), float(l.falloff | l.layers << 2 | unsigned(l.soft) << 6));
     }
     b.which = tiles_of(lamps, scene);
+    const EyeViews from = SceneRenderer::views(scene);
+    std::array<std::array<float, 3>, 2> eyes{};
+    for (std::size_t k = 0; k < 2; k++) eyes[k] = {from.eye[k].x, from.eye[k].y, from.eye[k].z};
+    b.deep = depths_of(lamps, eyes);
     SDL_PushGPUFragmentUniformData(cmd, 2, &b, sizeof b), SDL_PushGPUVertexUniformData(cmd, 2, &b, sizeof b); // (particles are lit at their corners)
+    return lamps;
 }
 
 void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resources& resources, const EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias) {
@@ -775,7 +792,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     const SDL_GPUViewport viewport{float(part.x), float(part.y), float(part.w), float(part.h), 0, 1};
     SDL_SetGPUViewport(pass, &viewport), SDL_SetGPUScissor(pass, &part);
     SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
-    push_lamps(cmd, scene, part, !(without & Lamps));
+    const std::vector<Lamp> lamps = push_lamps(cmd, scene, part, !(without & Lamps));
     SDL_PushGPUFragmentUniformData(cmd, 0, &light, sizeof light);
 
     const auto bind = [&](const Resources::Texture& a, const Resources::Texture& b, const Resources::Texture& c = {}, const Resources::Texture& d = {}, Uint32 count = 11) {
@@ -807,6 +824,15 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         return false;
     };
+    // Which of the lamps may light something in a ball, bits. (`radius` 0: not known)
+    const auto lamps_near = [&](const Vec3& at, float radius, unsigned layers) {
+        std::uint32_t near = 0;
+        for (std::size_t k = 0; k < lamps.size(); k++) {
+            const Lamp& l = lamps[k];
+            if (l.layers & layers && (radius <= 0 || gt3r::render::length(Vec3{l.at[0], l.at[1], l.at[2]} - at) < l.reach + radius)) near |= 1u << k;
+        }
+        return near;
+    };
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both) {
         const Resources::Simpler s = simpler(i, many, many ? many->nearest * pixels : width(i), resources);
         if (s.known && !s.count) return;
@@ -817,14 +843,15 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         if (!vertices || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) { left_out += when != Depth::First; return; }
         const Material& m = scene.materials.at(i.material);
         const auto base = resources.texture(m.color);
-        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid ? 1 : 2, i.way, when); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
+        const std::uint32_t lit_by = many ? lamps_near({many->middle[0], many->middle[1], many->middle[2]}, many->reach, m.layers) : lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, m.layers);
+        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid ? 1 : 2, i.way, when, cuts_.dark && !lit_by); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
         const auto normal = resources.texture(m.normal), masks = resources.texture(m.masks);
         if (when == Depth::First) {
             const SDL_GPUTextureSamplerBinding t{base.texture ? base.texture : none_, sampler_};
             SDL_BindGPUFragmentSamplers(pass, 0, &t, 1);
         } else bind(base, normal, masks, {}, 12);
         SurfaceBlock surface{};
-        surface.kinds[0] = m.layers, surface.kinds[1] = masks.texture ? unsigned(m.through()) : 0, surface.kinds[2] = (masks.texture && m.flags & Material::kMetal ? 1u : 0u) | (many && m.upright() ? 2u : 0u);
+        surface.kinds[3] = lit_by, surface.kinds[0] = m.layers, surface.kinds[1] = masks.texture ? unsigned(m.through()) : 0, surface.kinds[2] = (masks.texture && m.flags & Material::kMetal ? 1u : 0u) | (many && m.upright() ? 2u : 0u);
         surface.ground[0][3] = m.how[3], surface.ground[1][3] = m.more[3];
         std::memcpy(surface.tint, m.tint.data(), sizeof surface.tint);
         surface.how = {m.how[0], m.how[1], m.how[2], m.more[0]}, surface.more[0] = masks.texture ? 1.f : 0.f;
@@ -866,8 +893,9 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         tiles.whole[0] = 1 - std::clamp((sky_is_.ground.distance - 2000) / 2000, 0.f, 1.f);
         std::memcpy(tiles.average, sky_is_.ground.average.data(), sizeof tiles.average), std::memcpy(tiles.palette, sky_is_.ground.palette.data(), sizeof tiles.palette);
         tiles.layers[0] = scene.grounds.empty() ? 3 : scene.materials.at(scene.grounds.front().material).layers;
+        tiles.layers[1] = lamps_near({}, 0, tiles.layers[0]);
         SDL_PushGPUFragmentUniformData(cmd, 1, &tiles, sizeof tiles);
-        SDL_BindGPUGraphicsPipeline(pass, ground_);
+        SDL_GPUGraphicsPipeline* now = nullptr;
         Address last = 0;
         std::vector<std::pair<float, const Item*>> pieces; // the nearest first, where they hide each other
         for (const Item& i : scene.grounds) if (in_view(i)) pieces.emplace_back(cuts_.nearest_first ? gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) : 0.f, &i);
@@ -876,6 +904,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             const Item& i = *piece_of;
             SDL_GPUBuffer* const vertices = resources.buffer(i.mesh.vertices);
             if (!vertices || !i.count) { left_out++; continue; }
+            SDL_GPUGraphicsPipeline* const p = ground_dark_ && !lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, tiles.layers[0]) ? ground_dark_ : ground_;
+            if (p != now) SDL_BindGPUGraphicsPipeline(pass, now = p);
             if (i.material != last) {
                 const Material& m = scene.materials.at(i.material);
                 bind(resources.texture(m.color), resources.texture(m.substance), resources.texture(m.normal), resources.texture(m.substance_normal), 13), last = i.material;
