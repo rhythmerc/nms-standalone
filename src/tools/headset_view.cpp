@@ -162,9 +162,11 @@ int run(const Options& o) {
             const double clock = looks ? mhz / looks : 0;
             std::printf("%-20s %5.1f frames/s  GPU %6.2f ms a frame (%.0f MHz, %.1f million cycles); busy %.0f%%; the runtime's own %.2f; CPU %.2f ms; %d x %d; %d passes, %d draws, %d indirect; %d left out\n", s.name.c_str(), frames / seconds, gpu_ms, clock, gpu_ms * clock / 1000,
                         loads ? busy / loads * 100 : 0.0, loads ? app_ms / loads : 0.0, cpu_ms / std::max(frames, 1), temporal.part().w, temporal.part().h, renderer.work.passes, renderer.work.draws, renderer.work.indirect, renderer.left_out);
-            if (s.parts) for (std::size_t k = 0; k < parts.size(); k++) if (by_part[k].n) std::printf("    %-18s %6.2f ms\n", parts[k].c_str(), by_part[k].ms / std::max(frames, 1));
+            if (s.parts) for (std::size_t k = 0; k < parts.size(); k++) std::printf("    %-20s %6.2f ms%s\n", parts[k].c_str(), by_part[k].ms / std::max(frames, 1), by_part[k].n + 3 < frames ? "  (NOT TIMED every frame)" : "");
+            else if (by_part[255].n + 3 < frames) std::printf("    (NOT TIMED every frame: %d of %d)\n", by_part[255].n, frames);
             std::fflush(stdout);
         };
+        SDL_GPUFence* under_way[2]{};
         clear();
         while (open && !session->exit_requested()) {
             session->poll();
@@ -183,6 +185,7 @@ int run(const Options& o) {
                     EyeLook look{o.still ? translate({k ? 0.0315f : -0.0315f, 0, 0}) : e.pose.matrix(), e.tan_left, e.tan_right, e.tan_down, e.tan_up};
                     (k ? scene.right : scene.view) = seen_by(camera, look);
                 }
+                if (SDL_GPUFence*& f = under_way[drawn % 2]) SDL_WaitForGPUFences(device, true, &f, 1), SDL_ReleaseGPUFence(device, f), f = nullptr; // (two frames at a time: nothing else holds us back)
                 const Uint64 from = SDL_GetTicksNS();
                 if (!lit) {
                     std::printf("the left eye sees %.3f %.3f %.3f %.3f (left, right, down, up); the capture %.3f across, %.3f up\n", double(session->eye(0).tan_left), double(session->eye(0).tan_right), double(session->eye(0).tan_down), double(session->eye(0).tan_up),
@@ -210,7 +213,7 @@ int run(const Options& o) {
                 }
                 temporal.resolve(cmd, views, target, how);
                 if (s.parts && parts.size() <= part) parts.push_back("the upscaler");
-                SDL_SubmitGPUCommandBuffer(cmd);
+                under_way[drawn % 2] = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
                 session->submit_stereo();
                 cpu_ms += double(SDL_GetTicksNS() - from) / 1e6, frames++, drawn++;
                 if (++first_frames == 30) SDL_WaitForGPUIdle(device), std::printf("on the card after %.1f s; %d drawn, %d left out, %d particles\n", double(SDL_GetTicksNS() - began) / 1e9, renderer.drawn, renderer.left_out, renderer.work.particles), start();
@@ -234,6 +237,7 @@ int run(const Options& o) {
             }
         }
         SDL_WaitForGPUIdle(device);
+        for (SDL_GPUFence* const f : under_way) if (f) SDL_ReleaseGPUFence(device, f);
     }
     return 0;
 }

@@ -29,3 +29,24 @@ How to read it:
 
 `out/render/headset_view <scene> [options]` with any OpenXR runtime that can draw both eyes in a pass (tried with Monado's simulated headset). `scene_view ... <frames> 2` draws a Quest 3's two eyes
 side by side into a picture, without a runtime.
+
+## First times (2026-12-29)
+
+Quest 3, the PC's look with nothing cut: the usual spot on a planet by day, 110 degrees, both eyes 1680 x 1760 shown at 2016 x 2112, no foveation. The GPU stayed at 599 MHz and 43 C for the whole sweep; the
+whole frame took 238.2 ms at its start and 238.5 at its end. The target is 27.8.
+
+| By its parts | ms | | Left out | ms | | Only this of the scene | ms |
+|---|---|---|---|---|---|---|---|
+| shadows | 31.6 | | nothing | 238.2 | | nothing | 53.6 |
+| sky's maps | 1.2 | | plants | 152.0 | | plants | 152.6 |
+| what is near (occlusion) | 29.1 | | what is near | 196.9 | | ground | 124.4 |
+| the scene | 163.0 | | shadows | 197.3 | | meshes | 101.7 |
+| particles | 6.9 | | ground | 214.2 | | heaven | 62.1 |
+| glow | 0.8 | | meshes | 222.0 | | over | 58.4 |
+| motion for the warp | 0.8 | | lamps | 223.4 | | | |
+| the upscaler | 5.4 | | particles | 231.0 | | | |
+
+- **Pixels**: 203.2 ms drawn at 0.85 of the size, 175.6 at 0.70, 140.1 at 0.50. A line through them: about 131 ms go with the number of pixels drawn, 107 do not.
+- **Triangles**: the scene has 1.9 million an eye (meshes 0.88, plants 0.60, ground 0.32, over 0.10). The shadows have 14.2 million, 12.0 of them plants: 1.4, 4.5 and 6.1 in the three squares, the largest square's
+  with 1,700 triangles a plant.
+- The processor needs 14 ms a frame to record it, without the game.

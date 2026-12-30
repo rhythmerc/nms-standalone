@@ -188,9 +188,9 @@ Against the game's picture ours lacks:
 - the visor's effect, menus and the display's text.
 
 **Both eyes** are drawn in one pass (`SceneRenderer(..., eyes = 2)`; shadows, the sky's maps and the surroundings' picture once for both). `headset_view` draws a captured frame in a headset and
-times it, whole and by parts: `docs/QUEST.md`. Tried with a simulated headset on the PC only; Khronos' validation has nothing to say with one eye or two.
+times it, whole and by parts: `docs/QUEST.md`. The first times on the headset are there too: 238 ms a frame, uncut, against a target of 27.8. Khronos' validation has nothing to say with one eye or two.
 
-**Next**: the times on the headset, and what to cut by them; the path at night; then what else is missing above.
+**Next**: what to cut by those times; the path at night; then what else is missing above.
 
 ## Phases
 
