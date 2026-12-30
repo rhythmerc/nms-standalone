@@ -93,6 +93,7 @@ static void next_frame(void) { // waits for it
         due.tv_sec = next / 1000000000, due.tv_nsec = next % 1000000000;
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, NULL);
     }
+    else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); } // (a headset, and scripted hands)
     pthread_mutex_lock(&posing);
     now = h;
     to_pose(&poses[0], h.head, 1), to_pose(&poses[1], h.hand[0].hold, h.hand[0].here), to_pose(&poses[2], h.hand[1].hold, h.hand[1].here);
@@ -179,6 +180,8 @@ static void c_last_of(CPU* c) { if (U(1) > 2) GIVE(100); pthread_mutex_lock(&pos
 static void c_submit(CPU* c) {
     static uint8_t told[2];
     const Texture_t* t = P(Texture_t, 2);
+    const NmsRender* r = vulkan_render();
+    if (r && t && t->eType == ETextureType_TextureType_Vulkan) { const VRVulkanTextureData_t* v = t->handle; r->submitted(U(1), v->m_nImage, v->m_nWidth, v->m_nHeight, P(float, 3)); }
     if (U(1) < 2 && !told[U(1)] && t && t->eType == ETextureType_TextureType_Vulkan) {
         const VRVulkanTextureData_t* v = t->handle;
         told[U(1)] = 1;

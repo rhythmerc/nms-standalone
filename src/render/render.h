@@ -51,6 +51,7 @@ typedef struct NmsRender {
     // With a headset (NMS_VR=xr). `headset` waits for its next frame and gives the poses to draw it with; false: there is none, or not now. `shake`: 0..1, Hz (0: any), seconds.
     int (*headset)(NmsHeadset* now);
     void (*shake)(int hand, float how_much, float hz, float seconds);
+    void (*submitted)(int eye, uint64_t image, uint32_t w, uint32_t h, const float* part); // what the game drew for an eye itself; part: left, top, right, bottom of it, or null
 } NmsRender;
 
 __attribute__((visibility("default"))) const NmsRender* nms_render(void);

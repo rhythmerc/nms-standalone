@@ -17,6 +17,7 @@ namespace gt3r::render { class Temporal; }
 
 namespace nms {
 
+class Headset;
 bool vr(); // NMS_VR: the game draws for a headset
 
 class Live : Resources {
@@ -32,7 +33,14 @@ public:
 
     // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
     // submitted, and waited for, by finish() or otherwise, and done() called: until then nothing the game has is destroyed.
-    bool draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h);
+    struct Goal {
+        SDL_GPUTexture* target; // with vr() of two layers, an eye each
+        SDL_GPUTextureFormat format;
+        int width, height, shown_w, shown_h; // as drawn, and `target`'s
+        Headset* headset;                    // or null: the eyes are the game's
+    };
+    bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal);
+    SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
     void finish(SDL_GPUCommandBuffer* cmd);
     void done();
 
@@ -64,6 +72,7 @@ private:
     SDL_GPUTexture* both_ = nullptr;
     std::unique_ptr<gt3r::render::Temporal> temporal_;
     int w_ = 0, h_ = 0;
+    SDL_GPUTextureFormat format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::uint32_t frame_ = 0, last_ = 0;
     bool failed_ = false;
     std::atomic<std::uint64_t> reading_{0}, waited_{0}, drawing_time_{0};

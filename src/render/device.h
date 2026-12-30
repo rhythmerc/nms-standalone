@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL_gpu.h>
 
+#include <functional>
 #include <memory>
 
 namespace gt3r::render { class GpuContext; }
@@ -16,6 +17,7 @@ gt3r::render::GpuContext* gpu(); // there once make_device() has succeeded
 
 VkDevice device();
 uint32_t queue_family();
+void with_queue(const std::function<void()>& what); // nobody else uses it meanwhile
 PFN_vkVoidFunction device_function(const char* name); // the driver's own
 // An SDL texture and the image it is, which may be used in the ways of `usage`, too.
 SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image, VkDeviceMemory* memory); // `memory`: its own, to be freed after it

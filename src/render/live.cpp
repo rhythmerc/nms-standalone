@@ -1,4 +1,5 @@
 #include "render/live.h"
+#include "render/headset.h"
 
 #include "scene/lamps.h"
 
@@ -201,7 +202,8 @@ void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the dr
     SDL_ReleaseGPUTransferBuffer(d, to);
 }
 
-bool Live::draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, int height, int shown_w, int shown_h) {
+bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
+    const auto [target, format, width, height, shown_w, shown_h, headset] = goal;
     Scene scene;
     Sunlight sun;
     Space space;
@@ -216,20 +218,22 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, i
     frame_++;
     scene.time = own.get<float>(0x14724a004);
     if (failed_ || (scene.meshes.empty() && scene.grounds.empty())) return false;
+    if (headset) headset->place(scene.view, scene.right);
     drawing_.lock();
     const Timed timed{drawing_time_};
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
     if (times) SDL_TimeGPUCommandBuffer(cmd, frame_); // (from here to its end)
     try {
-        if (!renderer_ || shown_w != w_ || shown_h != h_) {
-            w_ = shown_w, h_ = shown_h;
+        if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
+            w_ = shown_w, h_ = shown_h, format_ = format;
+            const bool srgb = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
             const char *const cuts = std::getenv("NMS_CUTS"), *const eyes = std::getenv("NMS_EYES");
             eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
-            temporal_ = std::make_unique<Temporal>(*gpu(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, false, eyes_, w_, h_);
+            temporal_ = std::make_unique<Temporal>(*gpu(), format, srgb, eyes_, w_, h_);
             renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
-            both_ = eyes_ > 1 ? SDL_CreateGPUTexture(gpu()->device(), &info) : nullptr;
+            both_ = eyes_ > 1 && !vr() ? SDL_CreateGPUTexture(gpu()->device(), &info) : nullptr;
         }
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && last_ + 1 != frame_ && !SDL_WaitForGPUIdle(gpu()->device())) std::fprintf(stderr, "render: frame %u: the card is lost before ours: %s\n", frame_, SDL_GetError());
         if (!learned_) learned_ = std::make_unique<Learned>(gpu()->device());
@@ -275,7 +279,6 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, SDL_GPUTexture* target, int width, i
             blit.source = {both_, 0, 0, 0, 0, Uint32(w_), Uint32(h_)}, blit.destination = {target, 0, 0, 0, 0, Uint32(w_), Uint32(h_)};
             blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_NEAREST;
             SDL_BlitGPUTexture(cmd, &blit);
-            if (vr()) blit.source.layer_or_depth_plane = 1, blit.destination.x = Uint32(w_), blit.load_op = SDL_GPU_LOADOP_LOAD, SDL_BlitGPUTexture(cmd, &blit); // (beside it)
         }
         learned_->read_back(cmd);
     } catch (const std::exception& e) {

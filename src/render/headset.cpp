@@ -1,0 +1,122 @@
+#include "render/headset.h"
+
+#include "render/device.h"
+#include "render/gpu_context.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+namespace nms {
+namespace {
+
+using gt3r::render::Mat4;
+
+constexpr float kFloor = 1.7f; // the seated space begins at the head: how high that is above the game's floor, meters
+// The game was made for the pose OpenVR gives a Touch controller, and points along a line this far below its -z. With OpenXR the way a hand points is given.
+constexpr float kTilt = 47 * 3.14159265f / 180;
+
+void rows(const Mat4& m, float to[12]) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) to[r * 4 + c] = m.at(r, c); }
+Mat4 from_floor(const Mat4& m) { return gt3r::render::translate({0, kFloor, 0}) * m; }
+Mat4 pitched(float a) { Mat4 m; m.at(1, 1) = m.at(2, 2) = std::cos(a), m.at(1, 2) = -std::sin(a), m.at(2, 1) = std::sin(a); return m; }
+
+} // namespace
+
+Headset* Headset::get() {
+    static const bool wanted = std::getenv("NMS_VR") && !std::strcmp(std::getenv("NMS_VR"), "xr");
+    static Headset one;
+    return wanted && gpu() && gpu()->xr() && !one.failed_ ? &one : nullptr;
+}
+
+bool Headset::next(NmsHeadset* to) {
+    std::unique_lock hold(lock_);
+    if (failed_) return false;
+    if (!session_) {
+        gt3r::xr::Settings s;
+        s.refresh_hz = 72, s.foveation = 0, s.space_warp = std::getenv("NMS_WARP") != nullptr, s.half_rate = !s.space_warp && !std::getenv("NMS_WHOLE_RATE");
+        session_ = gt3r::xr::Session::create(gpu()->device(), gpu()->renderer2d(), gpu()->xr_request(), s);
+        failed_ = !session_ || !session_->multiview();
+        if (failed_) return std::fprintf(stderr, "render: no headset: %s\n", session_ ? "the card does not draw two eyes at once" : SDL_GetError()), session_.reset(), false;
+        std::fprintf(stderr, "render: headset: %s, eyes of %d x %d\n", session_->runtime_name().c_str(), session_->eye(0).width, session_->eye(0).height);
+    }
+    if (!ended_.wait_for(hold, std::chrono::milliseconds(100), [this] { return !begun_; })) return false; // (the game shows nothing just now)
+    auto& s = *session_;
+    s.poll();
+    if (!s.begin_frame()) return false;
+    begun_ = true;
+    s.update_input(s.frame_interval(), false);
+    for (int k = 0; k < 2; k++) if (Shake& v = shakes_[k]; v.seconds > 0) s.vibrate(k, v.how_much, v.hz, v.seconds), v = {};
+    if (!s.eyes_valid()) return false;
+
+    const Mat4 head = from_floor(s.head().matrix());
+    head_ = head;
+    rows(head, to->head);
+    to->hz = float(1 / s.frame_interval()), to->on = 1, to->shown_at = s.display_time();
+    for (int k = 0; k < 2; k++) {
+        const gt3r::xr::Eye& e = s.eye(k);
+        const float t[4] = {e.tan_left, e.tan_right, e.tan_up, e.tan_down};
+        std::copy(t, t + 4, to->tangents[k]);
+        rows(inverse(head) * from_floor(e.pose.matrix()), to->eye[k]);
+        NmsHand& h = to->hand[k];
+        h = {};
+        gt3r::xr::Pose hold_, aim;
+        h.here = s.hand(k, hold_) && s.aim(k, aim);
+        if (h.here) {
+            rows(from_floor(aim.matrix()), h.aim);
+            aim.pos = hold_.pos;
+            rows(from_floor(aim.matrix()) * pitched(kTilt), h.hold);
+        }
+        const auto c = s.controls(k);
+        h.trigger = s.trigger(k), h.grip = s.grip(k), h.stick[0] = c.stick_x, h.stick[1] = c.stick_y;
+        h.pressed = (c.lower ? NMS_LOWER : 0) | (c.upper ? NMS_UPPER : 0) | (c.stick ? NMS_STICK : 0) | (c.menu ? NMS_SYSTEM : 0);
+    }
+    return true;
+}
+
+void Headset::shake(int hand, float how_much, float hz, float seconds) {
+    const std::lock_guard hold(lock_);
+    if (hand == 0 || hand == 1) shakes_[hand] = {how_much, hz, seconds};
+}
+
+bool Headset::begun() { const std::lock_guard hold(lock_); return begun_; }
+
+SDL_GPUTexture* Headset::target(int width, int height) {
+    session_->set_eye_array_size(width, height);
+    return session_->eyes_valid() ? session_->eye_array() : nullptr;
+}
+
+void Headset::place(View& left, View& right) {
+    if (!session_->eyes_valid()) return;
+    // The head in the game's world: between its eyes, which look the same way.
+    Mat4 there = inverse(Mat4::from(left.view));
+    const Mat4 other = inverse(Mat4::from(right.view));
+    for (int r = 0; r < 3; r++) there.at(r, 3) = (there.at(r, 3) + other.at(r, 3)) / 2;
+    const Mat4 world = there * inverse(head_); // (its cameras have the head it was given for this frame: measured with one that moves)
+    for (int k = 0; k < 2; k++) {
+        const gt3r::xr::Eye& e = session_->eye(k);
+        View& v = k ? right : left;
+        v.view = inverse(world * from_floor(e.pose.matrix())).m;
+        const float l = e.tan_left, r = e.tan_right, d = e.tan_down, u = e.tan_up;
+        v.projection[0] = 2 / (r - l), v.projection[5] = 2 / (u - d), v.projection[8] = (r + l) / (r - l), v.projection[9] = (u + d) / (u - d);
+    }
+}
+
+void Headset::end() {
+    SDL_Renderer* const panel = gpu()->renderer2d(); // (the session's own panel in front: empty)
+    SDL_SetRenderTarget(panel, session_->canvas());
+    SDL_SetRenderDrawColor(panel, 0, 0, 0, 0);
+    SDL_RenderClear(panel);
+    SDL_SetRenderTarget(panel, nullptr);
+    SDL_RenderPresent(panel);
+    gpu()->frame_presented();
+    session_->submit_stereo();
+    session_->end_frame();
+    { const std::lock_guard hold(lock_); begun_ = false; }
+    ended_.notify_all();
+}
+
+} // namespace nms

@@ -1,12 +1,15 @@
 // Our renderer's side of what the game shows: our own picture of its frame (live.h), or where there is none, as in the menus, the game's, enlarged to 120%.
 
 #include "render/device.h"
+#include "render/headset.h"
 #include "render/live.h"
 #include "render/gpu_context.h"
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
+#include <map>
 #include <mutex>
 
 namespace nms {
@@ -62,21 +65,28 @@ void drop(NmsTarget* t) {
     *t = {};
 }
 
-void write(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Uint32 w, Uint32 h, const char* file) { // submits `cmd`; slow, and simple
+void write(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_GPUTextureFormat format, Uint32 w, Uint32 h, Uint32 layers, const char* file) { // its layers side by side; submits `cmd`; slow, and simple
     SDL_GPUDevice* const d = gpu()->device();
-    const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 4, 0};
+    const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, w * h * 4 * layers, 0};
     SDL_GPUTransferBuffer* const b = SDL_CreateGPUTransferBuffer(d, &info);
     SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
-    const SDL_GPUTextureRegion region{from, 0, 0, 0, 0, 0, w, h, 1};
-    const SDL_GPUTextureTransferInfo to{b, 0, w, h};
-    SDL_DownloadFromGPUTexture(copy, &region, &to);
+    for (Uint32 k = 0; k < layers; k++) {
+        const SDL_GPUTextureRegion region{from, 0, k, 0, 0, 0, w, h, 1};
+        const SDL_GPUTextureTransferInfo to{b, w * h * 4 * k, w, h};
+        SDL_DownloadFromGPUTexture(copy, &region, &to);
+    }
     SDL_EndGPUCopyPass(copy);
     SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
     if (fence && SDL_WaitForGPUFences(d, true, &fence, 1)) {
         const auto* const p = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(d, b, false));
+        const bool flip = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
         if (FILE* const f = p ? std::fopen(file, "wb") : nullptr) {
-            std::fprintf(f, "P6 %u %u 255\n", w, h);
-            for (Uint32 k = 0; k < w * h; k++) std::fwrite(p + k * 4, 1, 3, f);
+            std::fprintf(f, "P6 %u %u 255\n", w * layers, h);
+            for (Uint32 y = 0; y < h; y++) for (Uint32 k = 0; k < layers; k++) for (Uint32 x = 0; x < w; x++) {
+                const Uint8* const c = p + ((k * h + y) * w + x) * 4;
+                const Uint8 rgb[3] = {c[flip ? 2 : 0], c[1], c[flip ? 0 : 2]};
+                std::fwrite(rgb, 1, 3, f);
+            }
             std::fclose(f);
             std::fprintf(stderr, "render: %s\n", file);
         }
@@ -86,32 +96,83 @@ void write(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Uint32 w, Uint32 h, 
     SDL_ReleaseGPUTransferBuffer(d, b);
 }
 
+// What the game drew for an eye itself, as it hands it to OpenVR.
+struct Theirs { std::uint64_t image = 0; Uint32 x = 0, y = 0, w = 0, h = 0; };
+Theirs theirs[2];
+void submitted(int eye, uint64_t image, uint32_t w, uint32_t h, const float* part) {
+    if (eye != 0 && eye != 1) return;
+    const float whole[4] = {0, 0, 1, 1}, *const p = part ? part : whole; // (left, top, right, bottom)
+    theirs[eye] = {image, Uint32(p[0] * float(w)), Uint32(p[1] * float(h)), Uint32((p[2] - p[0]) * float(w)), Uint32((p[3] - p[1]) * float(h))};
+}
+void submit(VkCommandBuffer b) {
+    VK(vkQueueSubmit);
+    static const VkQueue queue = [] { VK(vkGetDeviceQueue); VkQueue q; vkGetDeviceQueue(device(), queue_family(), 0, &q); return q; }();
+    const VkSubmitInfo i{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &b, 0, nullptr};
+    with_queue([&] { vkQueueSubmit(queue, 1, &i, VK_NULL_HANDLE); });
+}
+void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Uint32 h) { // both eyes, into two layers; submits `cmd`
+    static std::map<std::uint64_t, std::pair<VkCommandBuffer, VkCommandBuffer>> turns; // to where SDL has what it reads, and back
+    const std::uint64_t image = theirs[0].image;
+    SDL_GPUTexture* const from = image && image == theirs[1].image ? live().picture(image) : nullptr;
+    if (!from) { SDL_SubmitGPUCommandBuffer(cmd); return; }
+    auto& t = turns[image];
+    const auto vk = reinterpret_cast<VkImage>(image);
+    if (!t.first) t = {hand_over(vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), hand_over(vk, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)};
+    for (Uint32 k = 0; k < 2; k++) {
+        SDL_GPUBlitInfo blit{};
+        blit.source = {from, 0, 0, theirs[k].x, theirs[k].y, theirs[k].w, theirs[k].h}, blit.destination = {target, 0, k, 0, 0, w, h};
+        blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;
+        SDL_BlitGPUTexture(cmd, &blit);
+    }
+    submit(t.first), SDL_SubmitGPUCommandBuffer(cmd), submit(t.second);
+}
+
 void shown(const NmsTarget* t, uint32_t, const char* file) {
     static SDL_GPUTexture* ours;
     static Uint32 w, h;
+    static SDL_GPUTextureFormat format;
     SDL_GPUDevice* const d = gpu()->device();
-    constexpr Uint32 kEyeW = 1680, kEyeH = 1760; // (as vr.c's made-up headset has them)
-    if (const Uint32 nw = vr() ? kEyeW * 6 / 5 * 2 : t->width * 6 / 5, nh = vr() ? kEyeH * 6 / 5 : t->height * 6 / 5; !ours || nw != w || nh != h) {
-        if (ours) SDL_ReleaseGPUTexture(d, ours);
-        w = nw, h = nh;
-        const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+    Headset* const headset = Headset::get();
+    const bool begun = headset && headset->begun(), two = vr();
+    // An eye's size as drawn: the headset's, or as vr.c's made-up one has it.
+    const Uint32 dw = begun ? Uint32(headset->width()) : two ? 1680 : t->width, dh = begun ? Uint32(headset->height()) : two ? 1760 : t->height;
+    const SDL_GPUTextureFormat nf = begun ? headset->format() : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    const Uint32 mw = begun ? Uint32(headset->most_width()) : ~0u, mh = begun ? Uint32(headset->most_height()) : ~0u;
+    if (const Uint32 nw = std::min(dw * 6 / 5 / 8 * 8, mw), nh = std::min(dh * 6 / 5 / 8 * 8, mh); !ours || nw != w || nh != h || nf != format) {
+        if (ours) SDL_WaitForGPUIdle(d), SDL_ReleaseGPUTexture(d, ours);
+        w = nw, h = nh, format = nf;
+        const SDL_GPUTextureCreateInfo info{two ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, format, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, w, h, two ? 2u : 1u, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         if (!(ours = SDL_CreateGPUTexture(d, &info))) return;
     }
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d);
-    if (!cmd) return;
-    if (vr() ? live().draw(cmd, ours, int(kEyeW), int(kEyeH), int(w / 2), int(h)) : live().draw(cmd, ours, int(t->width), int(t->height), int(w), int(h))) {
-        if (file) write(cmd, ours, w, h, file);
-        else live().finish(cmd);
-        live().done();
-        return;
+    SDL_GPUTexture* const worn = begun ? headset->target(int(w), int(h)) : nullptr;
+    SDL_GPUTexture* const target = worn && !file ? worn : ours;
+    const auto copy = [&](SDL_GPUCommandBuffer* cmd) { // (what is written down is drawn into ours first)
+        for (Uint32 k = 0; worn && target != worn && k < 2; k++) {
+            SDL_GPUBlitInfo blit{};
+            blit.source = {ours, 0, k, 0, 0, w, h}, blit.destination = {worn, 0, k, 0, 0, w, h};
+            blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_NEAREST;
+            SDL_BlitGPUTexture(cmd, &blit);
+        }
+    };
+    if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d)) {
+        if (live().draw(cmd, {target, format, int(dw), int(dh), int(w), int(h), begun ? headset : nullptr})) {
+            copy(cmd);
+            if (file) write(cmd, ours, format, w, h, two ? 2 : 1, file);
+            else live().finish(cmd);
+            live().done();
+        } else {
+            if (two) show_theirs(cmd, target, w, h);
+            else {
+                SDL_GPUBlitInfo blit{};
+                blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height}, blit.destination = {ours, 0, 0, 0, 0, w, h};
+                blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;
+                SDL_BlitGPUTexture(cmd, &blit);
+                SDL_SubmitGPUCommandBuffer(cmd);
+            }
+            if (SDL_GPUCommandBuffer* const more = file ? SDL_AcquireGPUCommandBuffer(d) : nullptr) copy(more), write(more, ours, format, w, h, two ? 2 : 1, file);
+        }
     }
-    SDL_GPUBlitInfo blit{};
-    blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height};
-    blit.destination = {ours, 0, 0, 0, 0, w, h};
-    blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;
-    SDL_BlitGPUTexture(cmd, &blit);
-    if (file) write(cmd, ours, w, h, file);
-    else SDL_SubmitGPUCommandBuffer(cmd);
+    if (begun) headset->end();
 }
 
 } // namespace
@@ -121,6 +182,8 @@ const NmsRender* nms_render(void) {
     static const NmsRender all{nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context) { return int(nms::live().wants(kind, context)); },
-        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown, nullptr, nullptr};
+        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown,
+        [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
+        [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted};
     return &all;
 }

@@ -39,7 +39,6 @@ std::unique_ptr<gt3r::render::GpuContext> context;
 thread_local VkImageUsageFlags more_usage;
 thread_local VkImage last_image;
 thread_local VkDeviceMemory last_memory;
-VkImage targets[64];
 thread_local std::uint64_t borrowed; // the game's, that SDL is to take for one it makes
 
 template <class F> F instance_function(const char* name) { return reinterpret_cast<F>(loader(the_instance, name)); }
@@ -200,15 +199,7 @@ VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAlloc
     VkResult held = kind < kinds.memoryTypeCount ? of_device<PFN_vkAllocateMemory>("vkAllocateMemory")(to, &own, nullptr, &last_memory) : VK_ERROR_OUT_OF_DEVICE_MEMORY;
     if (held == VK_SUCCESS) held = of_device<PFN_vkBindImageMemory>("vkBindImageMemory")(to, *made, last_memory, 0);
     if (held != VK_SUCCESS) return of_device<PFN_vkDestroyImage>("vkDestroyImage")(to, *made, nullptr), held;
-    static int n = 0;
-    std::fprintf(stderr, "render: a screen image for the game: %#lx, %u x %u\n", reinterpret_cast<std::uint64_t>(*made), info.extent.width, info.extent.height), targets[n++ % 64] = *made;
     return last_image = *made, VK_SUCCESS;
-}
-
-void destroy_image(VkDevice d, VkImage i, const VkAllocationCallbacks* a) {
-    static const auto real = of_device<PFN_vkDestroyImage>("vkDestroyImage");
-    if (std::find(std::begin(targets), std::end(targets), i) != std::end(targets) && i) std::fprintf(stderr, "render: SDL destroys the game's screen image %#lx\n", reinterpret_cast<std::uint64_t>(i));
-    real(d, i, a);
 }
 
 struct Held {
@@ -242,7 +233,7 @@ PFN_vkVoidFunction own(const char* name) {
 #define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
     OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
     OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkDestroyDevice, destroy_device)
-    OWN(vkAllocateMemory, allocate) OWN(vkDestroyImage, destroy_image) OWN(vkCreateImage, create_image) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
+    OWN(vkAllocateMemory, allocate) OWN(vkCreateImage, create_image) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
     OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
 #undef OWN
@@ -267,10 +258,11 @@ void open() {
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen"); // (no window yet, on the PC)
     std::unique_ptr<gt3r::render::GpuContext> made;
-    if (SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         gt3r::render::GpuOptions options;
         options.msaa = 1, options.vsync = false, options.multiview = true;
         options.debug = SDL_getenv("NMS_VALIDATE") != nullptr;
+        if (const char* v = SDL_getenv("NMS_VR"); v && !SDL_strcmp(v, "xr")) options.xr = options.xr_multiview = true; // (through the OpenXR runtime)
         made = gt3r::render::GpuContext::create(nullptr, options);
     }
     if (!made) std::fprintf(stderr, "render: no device: %s\n", SDL_GetError());
@@ -310,6 +302,7 @@ VkResult make_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, VkD
 gt3r::render::GpuContext* gpu() { return context.get(); }
 VkDevice device() { return the_device; }
 uint32_t queue_family() { return the_family; }
+void with_queue(const std::function<void()>& what) { const Held held; what(); }
 PFN_vkVoidFunction device_function(const char* name) { return device_loader(the_device, name); }
 
 SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageFlags usage, VkImage* image, VkDeviceMemory* memory) {

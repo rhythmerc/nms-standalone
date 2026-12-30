@@ -164,7 +164,6 @@ static uint32_t memory_kind(uint32_t bits, uint32_t flags) {
 }
 static void v_swapchain(CPU* c) {
     const VkSwapchainCreateInfoKHR* i = P(VkSwapchainCreateInfoKHR, 1);
-    fprintf(stderr, "vulkan: a swapchain, %u x %u\n", i->imageExtent.width, i->imageExtent.height);
     Chain* n = calloc(1, sizeof *n);
     n->format = i->imageFormat, n->size = i->imageExtent, n->count = i->minImageCount < IMAGES ? i->minImageCount : IMAGES;
     VkResult r = VK_SUCCESS;
