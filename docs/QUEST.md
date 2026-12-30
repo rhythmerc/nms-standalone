@@ -10,7 +10,7 @@ what to cut for the Quest: the game itself does not run in it.
   times 0.4667 is the angle up and down in degrees: 236 gives 110.
 - Packed: `NMS_USED=out/used.txt out/render/scene_view out/scene.bin out/a.ppm 1680 1760 4 2`, then `python3 tools/quest/pack.py out/scene.bin out/used.txt out/scene.packed` (830 MB become 234).
   It is the game's data: it goes to your own headset, never into the repository or the app.
-- To build the app: JDK 17, Android SDK 35, NDK 27.0.12077973. `tools/quest/quest.sh build`, `install`, `push out/scene.packed`, `run [options]`, `log`, `stop`.
+- To build the app: JDK 17, Android SDK 35, NDK 27.0.12077973. `tools/quest/quest.sh build`, `install`, `push out/scene.packed [name]`, `run [options]` (`SCENE=<name>` before it picks a scene), `log`, `stop`.
 
 ## What it measures
 
@@ -50,3 +50,26 @@ whole frame took 238.2 ms at its start and 238.5 at its end. The target is 27.8.
 - **Triangles**: the scene has 1.9 million an eye (meshes 0.88, plants 0.60, ground 0.32, over 0.10). The shadows have 14.2 million, 12.0 of them plants: 1.4, 4.5 and 6.1 in the three squares, the largest square's
   with 1,700 triangles a plant.
 - The processor needs 14 ms a frame to record it, without the game.
+
+## Cut (2026-12-29)
+
+`--cut quest` turns all of the headset's cuts on (`src/tools/on_card.h` lists them). The same spot, whole frame:
+
+| | ms |
+|---|---|
+| nothing cut | 238 |
+| all cuts, drawn at 1.0 of the headset's own size | 98 |
+| the same, drawn at 0.6 | 72 |
+| and objects under 8 / 16 pixels across left out | 70 / 64 to 69 |
+| and captured with the game's own settings at Low | 43.8 |
+
+- **The game's settings**: captures are at High unless said. At Low the view has 0.25 million plant triangles for 0.60, ground 0.10 for 0.32, and a packed scene of 40 MB for 234; it looks much the
+  same but for softer ground. Medium has High's triangles. In the captures at Low and Medium our renderer finds no particles, though the game shows its haze: their times are a few ms too low.
+- **Pixels, at Low**: 43.8 ms at 0.6, 52.3 at 0.8, 62 at 1.0: about 29 go with the pixels at full size, 33 do not. Below 0.6 there is little left to win; the fixed part has to shrink.
+- **Where it goes** (High, 0.6, the headset's own `ovrgpuprofiler -t -v`): of the scene pass's 52 ms, 12 are sorting triangles into tiles; the tiles along the horizon take up to 6.4 ms each, those with
+  the large plants close by about 1. Small, far triangles are the cost, not the grass at one's feet.
+- **What did not help**: lighting plants at their corners instead of in each pixel (98 ms for 98), in one pass or with their depth first. Depth first for everything pays at 0.6 too (scene 49 ms, 60 without).
+- **Upscaler** 5.4 ms and **shadows** 3.8 (Low) to 5.7 (High) are the largest fixed parts besides the scene's triangles.
+
+**Planets differ**: triangles of plants in view, at High, where each new game begins (millions): usual spot 0.60, planet 2 0.34, 3 3.25, 4 5.00, 5 0.94, 6 1.41. The usual spot is one of the lighter ones.
+Only the usual spot has been timed on the headset.
