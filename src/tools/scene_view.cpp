@@ -1,7 +1,7 @@
 // Draws a frame the runtime wrote down (NMS_SCENE) with our renderer, without the game:
 //   scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]
 // eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
-// NMS_PARTS=1: what each part of the frame draws.
+// NMS_PARTS=1: what each part of the frame draws. NMS_WITHOUT=<n>: without these parts (SceneRenderer::Part), 16: plants.
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
 // NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; NMS_WIND=1: so do the plants; and NMS_HELD=1: they stand where they are in frame 59 (so: the other with 60 frames), and the picture is the plain mean of all frames, to compare with; =2: with the usual blending.
@@ -81,6 +81,7 @@ int run(int argc, char** argv) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
         if (std::getenv("NMS_FIRST")) renderer.without = SceneRenderer::Player; // as in a headset: without the player
+        if (const char* const w = std::getenv("NMS_WITHOUT")) renderer.without |= std::uint32_t(std::atoi(w)); // SceneRenderer::Part
         if (const char* const lens = std::getenv("NMS_LENS")) { // the headset's outline as a circle this wide, a tangent
             const gt3r::render::Lenses l{{gt3r::render::Lenses::round(std::stof(lens)), gt3r::render::Lenses::round(std::stof(lens))}};
             const Mat4 both[2] = {Mat4::from(scene.view.projection), Mat4::from(scene.eye(scene.eyes - 1).projection)};

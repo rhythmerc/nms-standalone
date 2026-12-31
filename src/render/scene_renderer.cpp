@@ -32,6 +32,11 @@
 #include "render/shaders/compiled/mesh_vert_eyes.h"
 #include "render/shaders/compiled/mesh_vert_cast.h"
 #include "render/shaders/compiled/mesh_vert_cast_eyes.h"
+#include "render/shaders/compiled/impostor_vert.h"
+#include "render/shaders/compiled/impostor_vert_eyes.h"
+#include "render/shaders/compiled/impostor_frag.h"
+#include "render/shaders/compiled/impostor_frag_eyes.h"
+#include "render/shaders/compiled/impostor_frag_eyes_lean.h"
 #include "render/shaders/compiled/mesh_vert_many.h"
 #include "render/shaders/compiled/mesh_vert_many_eyes.h"
 #include "render/shaders/compiled/mesh_vert_skinned.h"
@@ -204,6 +209,8 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     ground_ = make(ground_vert_, ground_frag_, {pieces, 2, attributes, 4});
     const SDL_GPUVertexAttribute turned[] = {attributes[0], attributes[2], {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}, {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 32}, {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 48}};
     rocks_ = make(rock_vert_, rock_frag_, {pieces, 2, turned, 6});
+    card_vert_ = shader(gpu, impostor_vert_spv, impostor_vert_eyes_spv, eyes, true, 2), card_frag_ = cuts.lean ? shader(gpu, impostor_frag_eyes_lean_spv, false, 0, 12, 3) : shader(gpu, impostor_frag_spv, impostor_frag_eyes_spv, eyes, false, 0, 12, 3);
+    cards_ = make(card_vert_, card_frag_, {});
     if (ground_dark_frag_) ground_dark_ = make(ground_vert_, ground_dark_frag_, {pieces, 2, attributes, 4});
 
     ground_shadow_ = make(ground_cast_vert_, shadow_solid_frag_, {pieces, 2, cast, 2}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
@@ -283,9 +290,9 @@ SceneRenderer::~SceneRenderer() {
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_}) SDL_ReleaseGPUShader(device_, s);
-    for (SDL_GPUShader* s : {rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* s : {card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : samples_) if (t) SDL_ReleaseGPUTexture(device_, t);
     if (unsampled_) SDL_ReleaseGPUGraphicsPipeline(device_, unsampled_), SDL_ReleaseGPUShader(device_, unsampled_frag_);
     for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_, baked_}) SDL_ReleaseGPUTexture(device_, t);
@@ -1179,6 +1186,23 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         bind(resources.texture(m.color), {}, resources.texture(m.normal), {}, 13);
         for (const Stretch& p : rock_plan) draw_ground(pass, p, resources), drawn += int(p.count);
     };
+    const auto cards = [&] {
+        SDL_GPUGraphicsPipeline* now = nullptr;
+        for (const Many& i : scene.cards) {
+            const Material& m = scene.materials.at(i.item.material);
+            const auto color = resources.texture(m.color), normal = resources.texture(m.normal);
+            SDL_GPUBuffer *const more[] = {resources.buffer(i.which), resources.buffer(i.numbers)}, *const arguments = resources.buffer(i.arguments);
+            if (!color.texture || !normal.texture || !more[0] || !more[1] || !arguments) { left_out++; continue; }
+            if (!now) SDL_BindGPUGraphicsPipeline(pass, now = cards_);
+            bind(color, normal, resources.texture(m.masks), {}, 12);
+            const struct { float how[4]; std::uint32_t lamps_on[4]; } card{{1 / std::abs(m.card[3]), 0, 0, 0}, {m.layers, 0, 0, 0}};
+            SDL_PushGPUFragmentUniformData(cmd, 1, &card, sizeof card);
+            const ObjectBlock block{i.item.world, {i.moved[0], i.moved[1], i.moved[2], 0}, {i.numbers_at / 4, 0, 0, 0}, m.card};
+            SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
+            SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
+            SDL_DrawGPUPrimitivesIndirect(pass, arguments, i.arguments_at, 1), work.indirect++, drawn++; // (for a draw with indices: its first four numbers do as well)
+        }
+    };
     if (early) ground();
     if (!(without & Meshes)) for (const Copies& c : first) mesh(*c.item, nullptr, Depth::Once, &c);
     for (const Depth when : {Depth::First, Depth::After}) {
@@ -1189,6 +1213,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     if (!early) ground();
     rocks();
+    if (!(without & (Plants | Cards))) cards();
     if (sky_is_.known && !(without & Heaven)) { // last: only where nothing stands before it
         CornersBlock corners{};
         const auto row = [](const View& v, std::size_t r) { return Vec3{v.view[r], v.view[4 + r], v.view[8 + r]}; };

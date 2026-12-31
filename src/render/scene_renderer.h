@@ -79,7 +79,7 @@ public:
     struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0, no_shadow = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
-    enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
+    enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048, Cards = 4096 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
     std::uint32_t without = 0;
     float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
     static constexpr float kLess = 2.5f;
@@ -130,14 +130,14 @@ private:
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
+    SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
     std::unordered_map<const Item*, int> fine_; // what draw() drew, and how finely (across()), for movers() after it
     SDL_GPUTexture* samples_[3]{}; // with msaa: colors, what is bright, depth
     SDL_GPUGraphicsPipeline* unsampled_ = nullptr;
     SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr, *cover_frag_ = nullptr; // Cuts::dark, Cuts::msaa
     SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
-    SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
+    SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
     SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *space_frag_ = nullptr;
     SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;

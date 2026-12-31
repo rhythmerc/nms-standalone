@@ -11,7 +11,7 @@
 namespace nms {
 
 // The parts of a frame that can be left out to measure them.
-inline constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants},
+inline constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants}, {"cards", SceneRenderer::Cards},
     {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}, {"player", SceneRenderer::Player}};
 
 // Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lamp-small=<share>, sway=<meters>, msaa=<2|4>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).

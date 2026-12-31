@@ -269,6 +269,7 @@ void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the dr
     SDL_GPUDevice* const d = gpu()->device();
     std::vector<Many*> all;
     for (Many& m : scene.many) all.push_back(&m);
+    for (Many& m : scene.cards) all.push_back(&m);
     for (auto& c : scene.cascades) for (Many& m : c.many) all.push_back(&m);
     if (all.empty()) return;
     const SDL_GPUTransferBufferCreateInfo info{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(all.size() * 20), 0};

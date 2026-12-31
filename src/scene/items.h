@@ -51,6 +51,7 @@ struct Material {
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
     std::array<float, 4> scroll{};                                 // its picture's coordinates, a second; of one that steps: a part's sizes, parts a second, or which one
     std::array<float, 2> slid(float time) const;                   // by how much they are, over `time`
+    std::array<float, 4> card{};                                   // of the pictures of what is far (Scene::cards): one over their width and height, how high their middle is, how many a side; the last below 0: also from below
     std::array<float, 4> tiles{};                                  // the ground's: scales of the noise its tiles are mixed by
 };
 
@@ -192,7 +193,7 @@ struct Scene {
     Ground rock;                             // their color (its first tile)
     std::vector<Item> around;                // the ground on all sides, also where the view does not reach
     std::vector<Item> panels, body;          // the display and the menus, one over the other as they come; and the player's own body, which can hide them
-    std::vector<Many> many;
+    std::vector<Many> many, cards;           // cards: those so far off that a flat picture stands for each (Material::card)
     std::vector<Lamp> lamps;
     Stars stars;
     Galaxy galaxy;

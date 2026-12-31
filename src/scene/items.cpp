@@ -102,7 +102,7 @@ Many many_item(const Memory& memory, Address entry, const Mesh& mesh, std::span<
     std::copy_n(r.moved, 3, m.moved.begin());
     if (r.flags & 2) m.item.world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     else for (std::size_t k = 0; k < 3; k++) m.item.world[12 + k] -= r.moved[k];
-    if (r.flags & 1 || !r.which || !r.numbers || !r.arguments) m.item.count = 0; // (flat pictures of what is far: not yet)
+    if (!r.which || !r.numbers || !r.arguments) m.item.count = 0;
     return m;
 }
 
@@ -377,6 +377,13 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
         if (group) if (const auto n = memory.get<std::uint32_t>(group + 0x50)) i.count = std::min(i.count, n);
     } else {
         Mesh m{b.vertices, b.places, b.indices};
+        if (kind == List::ManyOfOne && b.many.size() >= 48 && std::to_integer<unsigned>(b.many[44]) & 1) { // (its flat pictures: no mesh)
+            const Many card = many_item(memory, entry, {}, b.many);
+            if (!card.item.count || std::any_of(s.cards.begin(), s.cards.end(), [&](const Many& o) { return same_draw(o, card); })) return;
+            if (!s.materials.contains(card.item.material)) s.materials[card.item.material] = material_of(memory, card.item.material);
+            if (s.materials.at(card.item.material).card[0] > 0) s.cards.push_back(card);
+            return;
+        }
         if (!b.vertices || !b.places || !b.indices || !mesh_layout(memory, entry, m)) return;
         if (kind == List::ManyOfOne) {
             if (b.many.empty()) return;
@@ -431,7 +438,7 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         meshes = &c->meshes, grounds = &c->grounds, many = &c->many;
     } else if (list.around()) grounds = &f.around;
     else if (list.rocks()) grounds = &f.rocks;
-    else f.view = view;
+    else f.view = view, f.cards.insert(f.cards.end(), part.cards.begin(), part.cards.end());
     meshes->insert(meshes->end(), part.meshes.begin(), part.meshes.end());
     many->insert(many->end(), part.many.begin(), part.many.end());
     for (const Item& i : part.grounds) // (its lists have pieces in common)
@@ -475,6 +482,8 @@ Material material_of(const Memory& memory, Address at) {
         if (n == "gUVScrollStepVec4") m.scroll = v;
         if (which == kTint) m.tint = v;
         if (which == kTiles) m.tiles = v;
+        if (n == "gOctahedralImposterDataVec4") m.card[0] = v[0], m.card[1] = v[1], m.card[2] = v[2];
+        if (n == "gImposterDataVec4") m.card[3] = m.name.find("/SPACE/") != std::string::npos ? -v[0] : v[0]; // (the mesh says from where they were taken, by a value not found yet: so far only of what floats in space also from below)
     });
     const auto numbers = memory.get<Address>(at + 0x230), end = memory.get<Address>(at + 0x238); // (its values that are whole numbers)
     if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) {

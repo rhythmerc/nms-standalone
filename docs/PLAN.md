@@ -186,7 +186,7 @@ In the running game with all of it, in one run: ours 4.0 ms by day (the game's o
 the path 9 to 16% brighter; at night the path is 1.5 to 2 times too bright. The game's screenshots have its display over them, so averages are taken from the passes.
 
 Against the game's picture ours lacks:
-- light shafts; lamps' light in the air; clouds before mountains; bending of what is behind some dust; plants far away (flat pictures); red light on some hills; water; wind and fading of plants,
+- light shafts; lamps' light in the air; clouds before mountains; bending of what is behind some dust; shadows of plants far away; red light on some hills; water; wind and fading of plants,
 - contact shadows as wide as the game's: at the foot of the grass ours keep away about half as much,
 - the visor's effect; without a headset also the menus and the display,
 - seen on a second planet (Robitisla, bare and hot, by night): other planets in the sky (one with a ring), a brown haze near the ground, and sunlight that reaches ground behind a mountain, past where the shadows end.
@@ -224,7 +224,10 @@ would translate the calls but present the game's own picture, which we replace; 
 - **What shines** (context `LIT_FORWARD`): a call's kind is at `+0xf0`: 6 draws into the light, 5 the same pieces again for motion and normals only, which is left out. A material's class is at `+0x1cf`: 0x13 is laid over what is behind it, 0x02 and 0x16 are added (matched with the
   blending of the game's pipelines; 0x10, seen once, is taken for added). Vertex colors and moving pictures go by the material's flags (1024; 32768 steps through parts, 65536 slides), as the shader's number is a hash for some.
 - **Glass in VR** comes in a list of its own (`LIT_FRWD_REFR`), drawn like that of flat mode, without bending what is behind it. Not yet seen from near.
-- Not seen yet: the quick menu, the galaxy map. From a ship's cockpit in space one small yellow glow is missing, and the asteroids far off: those are flat pictures, as is what stands far off elsewhere (`many_item()`, not drawn yet). Those near by are drawn (`rock.vert`, `rock.frag`), so far only seen from afar, 300 times as large (`NMS_ROCKS=300`).
+- Not seen yet: the quick menu, the galaxy map. From a ship's cockpit in space one small yellow glow is missing. Asteroids near by are drawn (`rock.vert`, `rock.frag`), so far only seen from afar, 300 times as large (`NMS_ROCKS=300`).
+- **Flat pictures of what is far** (`Scene::cards`, `impostor.vert`, `impostor.frag`): asteroids, trees and rocks. At run time the game makes 8 x 8 pictures of each kind from all round, in one texture each for color (linear), normals (octahedral) and masks; asteroids also from below.
+  An entry of the plants' lists is one if its group has 0xff at `+0xcc`; it has no mesh, only the same lists of places. The game mixes the three pictures nearest to the eye's direction in each pixel; ours takes one of them by noise, and the upscaler mixes. Not found yet: the mesh's
+  `gImposterBounds` (how much of the pictures is used: ours draws cards of the whole size) and `gBboxDepthAndClips` (whether they are also from below: ours goes by the material's name, `/SPACE/`). While one fades in or out only its mesh is drawn. They cast no shadows.
 - When the display first comes up, a few of its pieces (13 of 204) are missing for one frame, until they are read.
 - On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
 
