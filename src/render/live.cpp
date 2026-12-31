@@ -334,6 +334,7 @@ const Live::Tune::Line* Live::tune() {
                 else if (w == "effects=0") l.effects = false;
                 else if (w == "body=0") l.body = false;
                 else if (w == "parts") l.parts = true;
+                else if (w.starts_with("up=")) l.up = value;
                 else if (w.starts_with("without=")) for (const auto& p : kParts) if (("," + value + ",").find("," + std::string(p.name) + ",") != std::string::npos) l.without |= p.part;
             }
             if (!line.empty()) t.lines.push_back(std::move(l));
@@ -350,6 +351,24 @@ const Live::Tune::Line* Live::tune() {
         if (t.at >= t.lines.size()) return std::fprintf(stderr, "tune: done\n"), nullptr;
     }
     return &t.lines[t.at];
+}
+
+// (By the way the engine has for an app's own code in that pass: it adds nothing to it here.)
+void Live::use_upscaler(const std::string& name) {
+    if (name == up_) return;
+    up_ = name;
+    if (name.empty()) return;
+    std::string code[2];
+    for (const int moves : {0, 1}) {
+        const auto file = std::filesystem::path(std::getenv("NMS_TUNE")).parent_path() / "up" / (name + (moves ? ".moves.spv" : ".still.spv"));
+        std::ifstream in(file, std::ios::binary);
+        code[moves].assign(std::istreambuf_iterator<char>(in), {});
+        if (code[moves].empty()) throw std::runtime_error("no " + file.string());
+    }
+    const auto of = [&](int moves) { return gt3r::render::ShaderCode{reinterpret_cast<const unsigned char*>(code[moves].data()), code[moves].size(), "", "", "", ""}; };
+    const gt3r::render::ShaderCode ways[2][3] = {{of(0), of(0), of(0)}, {of(1), of(1), of(1)}};
+    SDL_WaitForGPUIdle(gpu()->device());
+    temporal_->set_added(ways, 0);
 }
 
 float Live::sized(Headset* headset, bool first) {
@@ -564,6 +583,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             w_ = most_w, h_ = most_h, format_ = format;
             const char *const eyes = std::getenv("NMS_EYES");
             eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
+            up_.clear();
             temporal_ = std::make_unique<Temporal>(*gpu(), format, is_srgb(format), eyes_, w_, h_);
             renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_ = cuts);
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
@@ -630,7 +650,11 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             if (!(before_ = SDL_CreateGPUTexture(gpu()->device(), &info))) throw std::runtime_error(SDL_GetError());
         } else if (!reads && before_) SDL_ReleaseGPUTexture(gpu()->device(), before_), before_ = nullptr;
         if (in_parts) renderer_->part_done(cmd, "what moves");
-        temporal_->resolve(cmd, views, both_ ? both_ : reads ? before_ : target, how);
+        use_upscaler(tuned ? tuned->up : std::string());
+        static const std::array<std::byte, 16> nothing{};
+        gt3r::render::TemporalAdded other;
+        other.is = !up_.empty(), other.numbers = nothing;
+        temporal_->resolve(cmd, views, both_ ? both_ : reads ? before_ : target, how, {}, other);
         if (in_parts) renderer_->part_done(cmd, "the upscaler");
         if (frame_ % 100 == 0) std::fprintf(stderr, "render: frame %u: %zu pieces of the display, %zu of the body before it%s%s\n", frame_, scene.panels.size(), scene.body.size(), laid.any() ? ", effects" : "", reads ? " that read the picture" : "");
         if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at))) for (const auto* all : {&scene.body, &scene.panels}) for (const Item& i : *all) {

@@ -210,6 +210,15 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **From a copy of a save**: `NMS_BENCH=home-bench` has the app play in a new copy (`home-test`) of that folder beside the player's own, so that a run by itself never writes to their saves.
 - **What each thing costs, in the running game**: `NMS_TUNE=<file>` waits for that file and then draws by each of its lines in turn, 40 frames to settle and 110 measured: `size=0.5 cuts=quest,small=16 without=lamps,plants lens=0 effects=0 body=0 panels=0 parts`. The log has a `tune:` line for each. Repeat the first line at
   the end: the same line differs by up to 1.5 ms between a run's start and its end.
+- **The upscaler, step by step** (2026-12-31, `home-bench` by day, half size shown at 2016 x 2112, both eyes, 640 MHz). `tools/render/upscaler_steps.py out/steps` makes cut-down versions of its shader; put them into `up` beside the `NMS_TUNE` file, and
+  `up=<name>` in a line uses one. `ovrgpuprofiler -e` before the app starts, then `-t0.12 -s <counters>` (`-m -t` lists them) has the GPU's own counters for each pass; the upscaler's is 2016 x 2112, 64 bits, no depth.
+  Built up, the whole pass in ms: one color written 1.4, one sample read 2.4, five 2.8, with their mean, spread and weights 2.9, the way back and one look at the history 3.7, five looks 4.1, the depths' test and the clamp 4.2, `thin` 6.1, what is for moving things 8.5.
+  All of it without one thing: `thin` 7.1, the movers' lookup 7.4, the last frame's movers 7.5, the history's color 7.6, its four depths 7.7, one look at the history for five 7.75. The full one, six times in turn: 8.4 to 8.6.
+  - It does not wait for memory: with all reads from 16 x 16 texels (`hot-all`; 2 MB read, not 51) it takes 8.4. Shaders are busy 97% of the time and stalled 1%, texture fetches stall 0.0%. It is what the shader has to work out: 624 instructions a pixel.
+  - `thin` is dear for its registers. It adds 13% of instructions and 37% of time: the registers go from 8 to 14 (Qualcomm's compiler, by `VK_KHR_pipeline_executable_properties`), the share of waves that fit from 73 to 37%, and the ALUs' use from 82 to 68%.
+    `thin=0` hides this, as the code is still there: only a shader without it tells.
+  - The same test worked in ratios and half precision needs 10 registers: 5.3 to 4.6 ms (the pass's rendering alone) where nothing moves, 7.8 to 7.6 with what is for moving things. Its pictures are not compared yet.
+  - The results' writing takes 1.4 to 2.4 ms only if the shader is short; under a long one it goes on beside it. Pictures that do not compress cost more: noise 5.3.
 - **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
 
   | | ms |

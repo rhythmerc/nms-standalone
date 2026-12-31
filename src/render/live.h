@@ -97,9 +97,10 @@ private:
         std::size_t at = 0;
     } dev_;
     // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
+    // up=<name>: the upscaler's pass by <name>.still.spv and <name>.moves.spv in the folder `up` beside that file (tools/render/upscaler_steps.py)
     // without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
     struct Tune {
-        struct Line { std::string text, cuts; float size = 0, shown = 1; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
+        struct Line { std::string text, cuts, up; float size = 0, shown = 1; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
         std::vector<Line> lines;
         std::size_t at = 0;
         int frames = 0;            // of this line
@@ -111,6 +112,8 @@ private:
         std::vector<std::pair<std::string, std::pair<double, int>>> by_part;
     } tune_;
     const Tune::Line* tune(); // at a frame's begin
+    std::string up_; // whose shaders the upscaler has: Tune::Line::up
+    void use_upscaler(const std::string& name);
     static constexpr std::uint32_t kUnfilled = ~0u;
     struct Thing {
         std::uint32_t size = 0, least = kUnfilled, from = 0; // `least`: the largest level copied into; `from`: the first that `texture` has
