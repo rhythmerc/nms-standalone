@@ -206,6 +206,12 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   | the effects over the eye in tiles | 1.0 |
   | two pictures under way | 1.8 of the frame |
 
+  Then the display once instead of once for each eye: 1.7 ms (22.6 to 20.9). What is left of it costs 1.1.
+- **When half size is not enough** (`strain_` in `src/render/live.h`): first what is shown goes from 120% of the headset's size to 100%, which the upscaler and the display's pass both go by (3.0 ms, 22.6 to 19.5, measured twice in turn),
+  then the small things go. On foot frames take 28 to 39 ms, the slowest where new ground comes; before all this it was 40 to 65.
+- **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
+  the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
+
   Not worth it: the display within the upscaler's pass (0.65 ms more, measured three times in turn), shadows without plants or with fewer details (0.5 to 0.8, about as much as the measuring varies), `detail=2` (0.2), `moving-parts=0` (0).
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
 

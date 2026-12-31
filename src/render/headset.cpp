@@ -2,6 +2,7 @@
 
 #include "render/device.h"
 #include "render/gpu_context.h"
+#include "render/live.h"
 
 #include <SDL3/SDL.h>
 
@@ -54,7 +55,14 @@ bool Headset::next(NmsHeadset* to) {
     const std::int64_t at = due_ + std::int64_t(each * double(std::max<std::int64_t>(0, std::int64_t(handed_ + 1 - due_is_))));
     given_.any = s.look_ahead(at, given_.at);
     if (!given_.any) return false;
-    s.update_input(s.frame_interval(), false, at);
+    s.update_input(s.frame_interval(), dev_, at);
+    static const bool from_start = [this] { return dev_ = std::getenv("NMS_DEV") != nullptr; }();
+    (void)from_start;
+    const bool both = s.controls(0).stick && s.controls(1).stick;
+    if (both && !dev_held_) dev_ = !dev_;
+    dev_held_ = both;
+    dev_pointer_ = {};
+    if (dev_) dev_pointer_.on = s.pointer(dev_pointer_.u, dev_pointer_.v, dev_pointer_.down);
     for (int k = 0; k < 2; k++) if (Shake& v = shakes_[k]; v.seconds > 0) s.vibrate(k, v.how_much, v.hz, v.seconds), v = {};
 
     // With scripted hands (NMS_HANDS) the game is told of a head that stays where the PC's made-up one is: they are aimed from there, and the headset may lie on a table.
@@ -80,6 +88,8 @@ bool Headset::next(NmsHeadset* to) {
         const auto c = s.controls(k);
         h.trigger = s.trigger(k), h.grip = s.grip(k), h.stick[0] = c.stick_x, h.stick[1] = c.stick_y;
         h.pressed = (c.lower ? NMS_LOWER : 0) | (c.upper ? NMS_UPPER : 0) | (c.stick ? NMS_STICK : 0) | (c.menu ? NMS_SYSTEM : 0);
+        if (dev_held_) h.pressed &= ~NMS_STICK;
+        if (k == 1 && dev_pointer_.on) h.trigger = 0, h.pressed &= ~(NMS_LOWER | NMS_UPPER); // (the panel's, not the game's)
     }
     return true;
 }
@@ -146,10 +156,17 @@ Lenses::Numbers Headset::lenses(const View& left, const View& right, float wider
 }
 
 void Headset::end() {
-    SDL_Renderer* const panel = gpu()->renderer2d(); // (the session's own panel in front: empty)
+    DevPointer pointer;
+    bool dev;
+    {
+        const std::lock_guard hold(lock_);
+        dev = dev_, pointer = dev_pointer_;
+    }
+    SDL_Renderer* const panel = gpu()->renderer2d(); // (the session's own panel in front: empty, or the developer's)
     SDL_SetRenderTarget(panel, session_->canvas());
     SDL_SetRenderDrawColor(panel, 0, 0, 0, 0);
     SDL_RenderClear(panel);
+    if (dev) dev_panel(panel, session_->canvas(), session_->canvas_width(), session_->canvas_height(), pointer, [] { live().controls(); });
     SDL_SetRenderTarget(panel, nullptr);
     SDL_RenderPresent(panel);
     gpu()->frame_presented();

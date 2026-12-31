@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <deque>
 #include <map>
 #include <memory>
@@ -63,6 +64,7 @@ public:
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
     void finish(SDL_GPUCommandBuffer* cmd); // submits; the card may still be at it when this returns: the next take() waits for it, and gone() for what it uses
     void done();
+    void controls(); // the developer's panel's widgets (dev_panel.h)
 
 private:
     // The pictures the card may still be at, the oldest first, with drawing_ held. As the next is taken only the one before the last must be done: the card has the last to do while the
@@ -76,12 +78,25 @@ private:
     Uint64 last_scene_ = 0; // when the last frame of the world began
     std::atomic<float> beside_{0};            // what the card does in a frame beside it, for the game, ms
     float sized(Headset* headset, bool first);
-    float less_ = 0; // SceneRenderer::less
-    int less_wait_ = 0; // frames until it may change again
+    // What gives way where even the smallest size is too much, 0..1: over the first half what is shown, from 120% of the headset's size to all of it; over the second the small things (SceneRenderer::less).
+    float strain_ = 0;
+    int strain_wait_ = 0; // frames until it may change again
+    // What the developer's panel sets (controls()), and what it shows; both on the thread that draws.
+    struct Dev {
+        enum Shown { Follows, All120, All100 };
+        int shown = [] { const char* const v = std::getenv("NMS_DEV"); const int n = v ? std::atoi(v) : 0; return n == 120 ? All120 : n == 100 ? All100 : Follows; }(); // with one of the others strain_ is all for the small things
+        bool fixed = false, panels = true, body = true, effects = true, lens = true;
+        float size = 0.5f; // drawn, while `fixed`
+        std::uint32_t without = 0;
+        int drawn_w = 0, drawn_h = 0, shown_w = 0, shown_h = 0;
+        float card = 0; // ms, smoothed
+        std::array<float, 180> frames{};
+        std::size_t at = 0;
+    } dev_;
     // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
     // without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
     struct Tune {
-        struct Line { std::string text, cuts; float size = 0; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
+        struct Line { std::string text, cuts; float size = 0, shown = 1; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
         std::vector<Line> lines;
         std::size_t at = 0;
         int frames = 0;            // of this line

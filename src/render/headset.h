@@ -2,6 +2,7 @@
 
 // NMS_VR=xr: the headset of an OpenXR runtime, for the game's OpenVR (tools/recomp/runtime/vr.c) and for our pictures of its frames.
 
+#include "render/dev_panel.h"
 #include "render/lenses.h"
 #include "render/render.h"
 #include "scene/items.h"
@@ -51,6 +52,8 @@ private:
     std::int64_t due_ = 0;           // when what begin() last began is shown (XrTime), and which of the game's frames, by count, that is
     std::uint64_t due_is_ = 0, handed_ = 0, ended_count_ = 0;
     bool shows_ = false;
+    bool dev_ = false, dev_held_ = false; // the developer's panel is open (dev_panel.h); both sticks are down
+    DevPointer dev_pointer_;
     Given given_;
     std::mutex lock_;
     std::condition_variable began_;

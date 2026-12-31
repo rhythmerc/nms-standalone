@@ -229,12 +229,13 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
         // (On the way up the air thins out overhead, and from space only that before and beside a planet is seen.)
         const Way way = through_air(from, d);
         Seen air = color_towards(sky, shade, from + d * way.from, d);
-        air.cover *= std::min((way.to - way.from) / 0.04f, 1.f);
+        const float thick = std::min((way.to - way.from) / 0.04f, 1.f);
+        air.cover *= thick;
         const V c = wide(air.color); // (the game's sky and haze are Rec. 709's until they are put into the picture; what lights the rest it takes as they are)
         const float cover = air.cover;
         p.half[std::size_t(y * N + x)] = {half(c[0]), half(c[1]), half(c[2]), half(cover)};
         const float narrow = std::pow(std::max(dot(d, sky.sun), 0.f), std::max(sky.space[1][3], 1e-3f));
-        seen[std::size_t(y * N + x)] = air.color + mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; }) * (0.9f * (1 - clamp01(cover)));
+        seen[std::size_t(y * N + x)] = air.color * thick + mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; }) * (0.9f * (1 - clamp01(cover)));
     }
     // All round: the sky above, and below the ground, lit by the same sky and sun.
     std::vector<std::array<float, 4>> hills(around.half.size());

@@ -18,7 +18,7 @@ layout(set = 3, binding = 0) uniform Effects {
     vec4 hit;   // red; colors gone; -; camouflage
     vec4 fade;  // to a color, how far
     vec4 light; // the sun's color; the time
-    vec4 how;   // 1: an sRGB target
+    vec4 how;   // 1: an sRGB target; how much of `before` is the picture
 };
 layout(location = 0) out vec4 o_color;
 
@@ -54,10 +54,10 @@ void main() {
     }
     const float dark = smoothstep(edges.x, edges.y, 1.0 - uv.y >= 0.4 ? away : abs(from.x - 0.5));
 #ifdef READS
-    const vec3 there = textureLod(before, vec3(uv, EYE), 0.0).rgb;
+    const vec3 there = textureLod(before, vec3(uv * how.yz, EYE), 0.0).rgb;
     vec3 c = light_of(how.x > 0.5 ? coded(there) : there);
     if (much > 0.003) {
-        const vec3 bent = textureLod(before, vec3(clamp(uv + bend * (right ? 0.1 : -0.1), 0.0, 1.0), EYE), 0.0).rgb;
+        const vec3 bent = textureLod(before, vec3(clamp(uv + bend * (right ? 0.1 : -0.1), 0.0, 1.0) * how.yz, EYE), 0.0).rgb;
         const vec3 root = mix(sqrt(c), mix(sqrt(light_of(how.x > 0.5 ? coded(bent) : bent)) * dim, color, solid), much);
         c = root * root;
     }
@@ -73,7 +73,7 @@ void main() {
         vec4 over_it = textureLod(camouflage, vec3(uv, 0.0), 0.0);
         const float comes = hit.w < 1.0 ? clamp((hit.w * 1.07 + over_it.a - 1.0) * 14.28571, 0.0, 1.0) : 0.0;
         if (hit.w < 1.0) over_it = vec4(0.2, 0.25, 1.0, over_it.r * comes);
-        const vec3 moved = textureLod(before, vec3(clamp(uv + (textureLod(camouflage_bumps, vec3(uv, 0.0), 0.0).xy * 1.99218 - 1.0) * 0.0125 * comes, 0.0, 1.0), EYE), 0.0).rgb;
+        const vec3 moved = textureLod(before, vec3(clamp(uv + (textureLod(camouflage_bumps, vec3(uv, 0.0), 0.0).xy * 1.99218 - 1.0) * 0.0125 * comes, 0.0, 1.0) * how.yz, EYE), 0.0).rgb;
         c = mix(mix(c, light_of(how.x > 0.5 ? coded(moved) : moved), hit.w), over_it.rgb, over_it.a);
     }
     c.r = mix(c.r, 0.8, hit.x * 0.4);

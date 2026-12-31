@@ -10,6 +10,8 @@
 #include "render/temporal.h"
 
 #include <utility>
+#include "imgui.h"
+
 #include <SDL3/SDL.h>
 
 #include <cmath>
@@ -164,7 +166,7 @@ bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; 
 bool Live::wants(int kind, const char* context, Address call) const {
     const List l{context, List::Kind(kind), {}, of_pass(own, call)};
     const bool w = !failed_ && wanted(l);
-    if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && frame_ == std::uint32_t(std::atoi(at))) std::fprintf(stderr, "render: not drawn: list %d %s\n", kind, context);
+    if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && !failed_ && frame_ == std::uint32_t(std::atoi(at))) return true; // (list() says what is in it)
     return w;
 }
 
@@ -187,6 +189,15 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     }
     if (const auto& p = view.projection; vr() && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]) return; // (a thing alone, for the display: the game draws it, preview() in tools/recomp/runtime/scene.c)
     const List about{context, List::Kind(kind), {}, of_pass(own, call)};
+    if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at)) && kind == NMS_MESHES && !about.casts()) for (const NmsEntry& e : entries) { // (what each is, and its pictures)
+        const Address m = own.get<Address>(e.entry + 0x60);
+        const auto known = part.materials.find(m);
+        const auto size = [&](std::uint64_t which) { const std::lock_guard hold(things_lock_); const auto t = things_.find(which); return t == things_.end() ? std::string("none") : std::to_string(t->second.image.extent.width) + "x" + std::to_string(t->second.image.extent.height); };
+        const Material none{}, &k = known == part.materials.end() ? none : known->second;
+        std::fprintf(stderr, "render:   %s, pass %u%s: %s, color %s, flags %lx, variant %#lx, shines %d, how %.2f %.2f %.2f %.2f, more %.2f %.2f %.2f %.2f, tint %.2f %.2f %.2f %.2f\n", context, about.pass, wanted(about) ? "" : ", not drawn", name_at(m).c_str(), known == part.materials.end() ? "?" : size(known->second.color).c_str(), known == part.materials.end() ? 0ul : (unsigned long)known->second.flags, k.variant, k.shines, double(k.how[0]), double(k.how[1]), double(k.how[2]), double(k.how[3]), double(k.more[0]), double(k.more[1]), double(k.more[2]), double(k.more[3]), double(k.tint[0]), double(k.tint[1]), double(k.tint[2]), double(k.tint[3]));
+    }
+    if (!wanted(about)) return; // (asked for by wants() to be told)
+    if (vr() && (about.panel() || about.body()) && view.projection[11] == -1 && view.projection[8] > 0) return; // (on the headset's card these come for each eye, too; on the PC's once)
     const std::lock_guard hold(next_lock_);
     if (vr() && (about.panel() || about.galaxy())) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
     if (vr() && !about.casts() && !about.around() && !about.panel() && !about.body() && !about.galaxy()) { // (those have none, or not an eye's)
@@ -311,6 +322,7 @@ const Live::Tune::Line* Live::tune() {
                 else if (w.starts_with("cuts=")) l.cuts = value;
                 else if (w.starts_with("wait=")) l.wait = std::atoi(value.c_str());
                 else if (w == "lens=0") l.lens = false;
+                else if (w.starts_with("shown=")) l.shown = std::stof(w.substr(6));
                 else if (w == "panels=0") l.panels = false;
                 else if (w == "effects=0") l.effects = false;
                 else if (w == "body=0") l.body = false;
@@ -342,13 +354,14 @@ float Live::sized(Headset* headset, bool first) {
     if (last_scene_) {
         const double ms = double(now - last_scene_) / 1e6, budget = headset->frame_ms();
         size_.frame(ms, budget, 0);
-        // At the smallest size, when that is not enough: fewer of the small things, step by step; they come back, slower, once there is room or the size has grown.
+        dev_.frames[dev_.at++ % dev_.frames.size()] = float(ms);
+        // At the smallest size, when that is not enough (strain_), step by step; back, slower, once there is room or the size has grown.
         const double slow = size_.slow_ms();
-        if (less_wait_ > 0) less_wait_--;
+        if (strain_wait_ > 0) strain_wait_--;
         else if (slow > 0) {
             const bool least_size = size_.size() <= std::max(least, 0.5f) + 1e-3f;
-            if (least_size && slow > 0.98 * budget && less_ < 1) less_ = std::min(less_ + (slow > 1.1 * budget ? 0.25f : 0.125f), 1.f), less_wait_ = 12;
-            else if (less_ > 0 && (!least_size || slow < 0.86 * budget)) less_ = std::max(less_ - 0.0625f, 0.f), less_wait_ = 36;
+            if (least_size && slow > 0.98 * budget && strain_ < 1) strain_ = std::min(strain_ + (slow > 1.1 * budget ? 0.25f : 0.125f), 1.f), strain_wait_ = 12;
+            else if (strain_ > 0 && (!least_size || slow < 0.86 * budget)) strain_ = std::max(strain_ - 0.0625f, 0.f), strain_wait_ = 36;
         }
     }
     last_scene_ = now;
@@ -429,7 +442,7 @@ Live::Frame Live::take() {
 }
 
 bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
-    const auto [target, format, own_w, own_h, shown_w, shown_h, headset] = goal;
+    const auto [target, format, own_w, own_h, most_w, most_h, headset] = goal;
     Scene& scene = frame.scene;
     {
         const std::lock_guard hold(drawing_);
@@ -440,13 +453,14 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         const bool galaxy = scene.galaxy.stars.buffer;
         if (!vr() || (scene.panels.empty() && !galaxy)) return false;
         scene.view = frame.there[0], scene.right = frame.there[1], scene.eyes = 2;
-        if (headset) headset->place(scene.view, scene.right), headset->sizes(shown_w, shown_h, shown_w, shown_h);
+        if (headset) headset->place(scene.view, scene.right), headset->sizes(most_w, most_h, most_w, most_h);
         drawing_.lock();
         if (times) SDL_TimeGPUCommandBuffer(cmd, frame_);
         try {
             if (galaxy) {
-                if (!galaxy_ || shown_w != galaxy_w_ || shown_h != galaxy_h_) galaxy_ = std::make_unique<GalaxyPicture>(*gpu(), format, is_srgb(format), galaxy_w_ = shown_w, galaxy_h_ = shown_h);
+                if (!galaxy_ || most_w != galaxy_w_ || most_h != galaxy_h_) galaxy_ = std::make_unique<GalaxyPicture>(*gpu(), format, is_srgb(format), galaxy_w_ = most_w, galaxy_h_ = most_h);
             }
+            if (panels_) panels_->shown(0, 0);
             draw_panels(cmd, scene, goal, !galaxy || !galaxy_->draw(cmd, scene, *this, SceneRenderer::views(scene), target));
         }
         catch (const std::exception& e) { std::fprintf(stderr, "render: %s; no more of ours\n", e.what()), failed_ = true; }
@@ -457,18 +471,24 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     const Timed timed{drawing_time_};
     galaxy_.reset(); // (its pictures are large)
     const Tune::Line* const tuned = tune();
-    const float usual = sized(headset, last_ + 1 != frame_), share = tuned && tuned->size > 0 ? tuned->size : usual;
+    const float usual = sized(headset, last_ + 1 != frame_), share = tuned && tuned->size > 0 ? tuned->size : dev_.fixed ? dev_.size : usual;
     const auto part_of = [&](int own, int most) { return std::clamp(int(std::lround(float(own) * share / 8)) * 8, 8, most); };
+    // (Of the target as much is drawn as is shown: nothing is made anew when it changes.)
+    static const float kept = std::getenv("NMS_STRAIN") ? std::strtof(std::getenv("NMS_STRAIN"), nullptr) : -1; // to try it: held at that
+    if (kept >= 0) strain_ = kept;
+    const float shown = tuned ? tuned->shown : dev_.shown == Dev::All120 ? 1 : dev_.shown == Dev::All100 ? 5 / 6.f : 1 - std::min(strain_ * 2, 1.f) / 6;
+    const int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
     const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
     if (headset) headset->sizes(width, height, shown_w, shown_h);
+    dev_.drawn_w = width, dev_.drawn_h = height, dev_.shown_w = shown_w, dev_.shown_h = shown_h;
     const bool in_parts = tuned && tuned->parts;
     timer_.time(cmd, Uint64(in_parts ? 0 : std::lround(share * 1000)) << 32 | (frame_ & 0xffffff)); // (from here to its end)
     try {
         static const char* const usual_cuts = std::getenv("NMS_CUTS");
         const Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
         if (renderer_ && cuts != cuts_ && frame.sky) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset();
-        if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
-            w_ = shown_w, h_ = shown_h, format_ = format;
+        if (!renderer_ || most_w != w_ || most_h != h_ || format != format_) {
+            w_ = most_w, h_ = most_h, format_ = format;
             const char *const eyes = std::getenv("NMS_EYES");
             eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
             temporal_ = std::make_unique<Temporal>(*gpu(), format, is_srgb(format), eyes_, w_, h_);
@@ -515,18 +535,18 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             if (!(c = SDL_AcquireGPUCommandBuffer(gpu()->device()))) throw std::runtime_error(SDL_GetError());
             timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
         };
-        renderer_->less = tuned ? 0 : less_;
-        renderer_->without = tuned ? tuned->without : 0;
-        const bool lens = headset && cuts.lens && (!tuned || tuned->lens);
+        renderer_->less = tuned ? 0 : dev_.shown != Dev::Follows ? strain_ : std::max(strain_ * 2 - 1, 0.f);
+        renderer_->without = tuned ? tuned->without : dev_.without;
+        const bool lens = headset && cuts.lens && (tuned ? tuned->lens : dev_.lens);
         renderer_->hidden = lens ? headset->lenses(scene.view, scene.right, 0.02f, 1) : Lenses::Numbers{};
         temporal_->lenses = lens ? headset->lenses(scene.view, scene.right, 0, 0) : Lenses::Numbers{};
         TemporalOptions how;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
-        if (tuned && !tuned->panels) scene.panels.clear();
-        if (tuned && !tuned->body) scene.body.clear();
-        const Effects none, &laid = tuned && !tuned->effects ? none : frame.laid;
+        if (!(tuned ? tuned->panels : dev_.panels)) scene.panels.clear();
+        if (!(tuned ? tuned->body : dev_.body)) scene.body.clear();
+        const Effects none, &laid = !(tuned ? tuned->effects : dev_.effects) ? none : frame.laid;
         const bool reads = laid.reads();
         effects_said_ = laid;
         if (reads && !before_) {
@@ -542,11 +562,13 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             const std::lock_guard hold(things_lock_);
             const auto t = things_.find(picture);
             const auto in_view = [&](std::size_t k) { const auto& v = scene.view.view; return v[k] * i.world[12] + v[4 + k] * i.world[13] + v[8 + k] * i.world[14] + v[12 + k]; };
-            std::fprintf(stderr, "render: %s: %u corners, at %.2f %.2f %.2f, axes %.3f %.3f %.3f, radius %.3f; picture %ux%u\n", all == &scene.body ? "body" : "panel", i.count, double(in_view(0)), double(in_view(1)), double(in_view(2)),
+            std::fprintf(stderr, "render: %s: %u corners, at %.2f %.2f %.2f, axes %.3f %.3f %.3f, radius %.3f; mesh %lx %lx, panel %x, flags %x, tint %.2f, color %lx; picture %ux%u\n", all == &scene.body ? "body" : "panel", i.count, double(in_view(0)), double(in_view(1)), double(in_view(2)),
                 double(std::hypot(i.world[0], i.world[1], i.world[2])), double(std::hypot(i.world[4], i.world[5], i.world[6])), double(std::hypot(i.world[8], i.world[9], i.world[10])), double(learned_->radius(i, [&](std::uint64_t which) { SDL_GPUBuffer* const b = things_.contains(which) ? things_[which].buffer : nullptr; return b ? Learned::Bytes{b, things_[which].size} : Learned::Bytes{}; })),
+                (unsigned long)i.mesh.places, (unsigned long)i.mesh.indices, unsigned(scene.materials.at(i.material).panel), unsigned(scene.materials.at(i.material).flags), double(scene.materials.at(i.material).tint[3]), (unsigned long)picture,
                 t == things_.end() ? 0 : t->second.image.extent.width, t == things_.end() ? 0 : t->second.image.extent.height);
         }
         // (In a pass of its own: within the upscaler's, with a depth buffer there, it took 0.65 ms more.)
+        if (!both_ && (!scene.panels.empty() || laid.any())) make_panels(goal, scene.eyes), panels_->shown(shown_w, shown_h);
         if (!both_) draw_panels(cmd, scene, goal, false, laid.any() ? &laid : nullptr, before_);
         if (both_) {
             SDL_GPUBlitInfo blit{};
@@ -567,6 +589,41 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     return true;
 }
 
+void Live::controls() {
+    ImGui::SeparatorText("Shown size (of the headset's own)");
+    ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();
+    ImGui::RadioButton("Static 100%", &dev_.shown, Dev::All100), ImGui::SameLine();
+    ImGui::RadioButton("Dynamic 120-100%", &dev_.shown, Dev::Follows);
+    ImGui::SeparatorText("Drawn size (before the upscaler)");
+    int fixed = dev_.fixed;
+    ImGui::RadioButton("Dynamic", &fixed, 0), ImGui::SameLine();
+    ImGui::RadioButton("Fixed", &fixed, 1), ImGui::SameLine();
+    dev_.fixed = fixed;
+    ImGui::BeginDisabled(!dev_.fixed);
+    ImGui::SetNextItemWidth(400), ImGui::SliderFloat("##size", &dev_.size, 0.4f, 1, "%.2f");
+    ImGui::EndDisabled();
+    ImGui::SeparatorText("Now");
+    double sum = 0;
+    float worst = 0;
+    const std::size_t have = std::min(dev_.at, dev_.frames.size());
+    for (std::size_t k = 0; k < have; k++) sum += double(dev_.frames[k]), worst = std::max(worst, dev_.frames[k]);
+    const double each = have ? sum / double(have) : 0;
+    ImGui::Text("%.1f ms a frame (%.1f fps), slowest %.1f; GPU %.1f ms ours + %.1f the game's", each, each > 0 ? 1000 / each : 0.0, double(worst), double(dev_.card), double(beside_));
+    ImGui::Text("drawn %d x %d, shown %d x %d an eye; strain %.2f", dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h, double(strain_));
+    ImGui::PlotLines("##frames", dev_.frames.data(), int(dev_.frames.size()), int(dev_.at % dev_.frames.size()), nullptr, 0, 60, {ImGui::GetContentRegionAvail().x, 90});
+    ImGui::SeparatorText("Drawn");
+    ImGui::Checkbox("display", &dev_.panels), ImGui::SameLine();
+    ImGui::Checkbox("body", &dev_.body), ImGui::SameLine();
+    ImGui::Checkbox("effects", &dev_.effects), ImGui::SameLine();
+    ImGui::Checkbox("lens outline", &dev_.lens);
+    int k = 0;
+    for (const auto& p : kParts) {
+        bool on = !(dev_.without & p.part);
+        if (k++ % 6) ImGui::SameLine(float((k - 1) % 6) * 205 + 15);
+        if (ImGui::Checkbox(p.name, &on)) dev_.without = on ? dev_.without & ~std::uint32_t(p.part) : dev_.without | std::uint32_t(p.part);
+    }
+}
+
 void Live::wait(std::size_t keep) {
     if (under_way_.size() <= keep) return;
     const Timed timed{waited_};
@@ -578,6 +635,7 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
         if (static const bool alone = std::getenv("NMS_ONE_FRAME") != nullptr; alone) wait(); // (as it was, for comparing)
         for (const auto& t : timer_.take(gpu()->device())) {
             card_ += std::uint64_t(t.ms * 1e6), card_count_++;
+            if (!(std::uint32_t(t.tag >> 24) & 255)) dev_.card += (float(t.ms) - dev_.card) / 16;
             const std::uint32_t part = std::uint32_t(t.tag >> 24) & 255;
             if (tune_.counts && std::uint32_t(t.tag & 0xffffff) >= (tune_.counts & 0xffffff)) {
                 tune_.ms += t.ms, tune_.n += !part;
@@ -586,7 +644,7 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             if (t.tag >> 32) size_.drawn(t.ms + double(beside_), float(t.tag >> 32) / 1000);
         }
         if (frame_ % 100 == 0 && last_ == frame_ && size_.size() > 0)
-            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size, %.2f of the small things left out; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), double(less_), size_.slow_ms(), double(beside_), size_.why());
+            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size, shown %d x %d, strain %.2f; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), dev_.shown_w, dev_.shown_h, double(strain_), size_.slow_ms(), double(beside_), size_.why());
         if (frame_ % 100 == 0 && card_count_) {
             const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);

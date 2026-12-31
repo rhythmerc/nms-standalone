@@ -134,7 +134,7 @@ void Panels::lay(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Effec
     if (!any) return;
     for (auto& b : t) if (!b.texture) b = {any, sampler_};
     t[5] = {before, sampler_};
-    struct { std::array<float, 4> edges, low, hit, fade, light; float how[4]; } block{e.edges, e.low, e.hit, e.fade, e.light, {srgb_ ? 1.f : 0.f, 0, 0, 0}};
+    struct { std::array<float, 4> edges, low, hit, fade, light; float how[4]; } block{e.edges, e.low, e.hit, e.fade, e.light, {srgb_ ? 1.f : 0.f, shown_w_ ? float(shown_w_) / float(width_) : 1, shown_h_ ? float(shown_h_) / float(height_) : 1, 0}};
     if (!all) block.edges[2] = 0;
     if (!hides) block.hit[3] = 0;
     SDL_BindGPUGraphicsPipeline(pass, p);
@@ -189,8 +189,17 @@ void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& reso
     SDL_GPUDepthStencilTargetInfo d{};
     d.texture = depth_, d.clear_depth = 0, d.load_op = SDL_GPU_LOADOP_CLEAR, d.store_op = SDL_GPU_STOREOP_DONT_CARE;
     d.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, d.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    const bool part = shown_w_ && (shown_w_ < width_ || shown_h_ < height_);
+#ifdef SDL_GPU_RENDER_PASS_AREA
+    if (part) SDL_UseGPURenderPassArea(cmd, Uint32(shown_w_), Uint32(shown_h_));
+#endif
     SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &c, 1, &d, Uint32(eyes_));
     if (!pass) fail();
+    if (part) {
+        const SDL_GPUViewport all{0, 0, float(shown_w_), float(shown_h_), 0, 1};
+        const SDL_Rect within{0, 0, shown_w_, shown_h_};
+        SDL_SetGPUViewport(pass, &all), SDL_SetGPUScissor(pass, &within);
+    }
     if (effects && eyes_ > 1) lay(cmd, pass, *effects, resources, before);
     SDL_PushGPUVertexUniformData(cmd, 0, views.view_proj, sizeof views.view_proj);
     SDL_GPUGraphicsPipeline* bound = nullptr;

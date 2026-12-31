@@ -28,6 +28,7 @@ public:
     // `effects`: under them, over the whole picture; `before`: that picture, if they need it (Effects::reads), and nothing is in `target` yet.
     void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear,
               const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr);
+    void shown(int width, int height) { shown_w_ = width, shown_h_ = height; } // as much of the target is drawn, at its top left (0: all)
     static constexpr std::uint32_t kTiles = 16; // of an eye's view, a side (effects.vert)
     gt3r::render::Lenses::Numbers lenses; // what of the views is seen: only there are effects laid
     int drawn = 0, left_out = 0; // of the last draw(); left out: their pictures or meshes were not there
@@ -40,7 +41,7 @@ private:
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
     bool srgb_;
-    int width_, height_, eyes_;
+    int width_, height_, eyes_, shown_w_ = 0, shown_h_ = 0;
     SDL_GPUShader *vertex_ = nullptr, *skinned_ = nullptr, *fragment_ = nullptr, *none_ = nullptr;
     std::map<std::array<std::uint32_t, 4>, SDL_GPUGraphicsPipeline*> pipelines_;
     SDL_GPUGraphicsPipeline* effects_[2]{}; // the second one reads
