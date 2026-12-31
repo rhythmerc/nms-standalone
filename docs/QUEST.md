@@ -212,6 +212,8 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **A menu with a thing in it** (the inventory; `runtime/vulkan.c`, WORLD): for that figure the game's own view is drawn again, but only up to the world's first pass. With the world, which nobody sees, the game's part of the card's time was 18.8 ms; now 7.0,
   3.6 of it the menu itself. Frames there still take 30 to 38 ms: the thread that presents needs 29.6 of them. `NMS_TIMES=3` lists every pass of each 500th frame.
 - **A cockpit in space** (2026-12-31, sitting still): 36 a second at 0.825 of the headset's size.
+  What the menu itself is (`NMS_MENU=<frame>:<count>`, `runtime/menu.c`; the inventory, held still on the PC): 1105 draws with 20,192 corners and 1074 changes of pipeline, all with one pair of shaders, covering the picture 4.2 times, 2.5 of it by three
+  draws as large as the picture. From one frame to the next at most 9 of the draws differ, but no frame was quite the same as the one before. On the headset the presenting thread needs 29 ms with it, 23 without: the menu's page is 6 of them, mostly the game's own layout.
 - **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
   the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
 

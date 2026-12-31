@@ -16,6 +16,8 @@
 #include "textures.h"
 int passes_wanted(void); // passes.c
 void passes_note(CPU* c, const char* name);
+int menu_wanted(void); // menu.c
+void menu_note(CPU* c, const char* name);
 void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
 
 enum { IMAGES = 8 };
@@ -756,11 +758,11 @@ static void v_noted(CPU* c) {
     const char* name = import_name(import_now());
     Import* does = own_of(name);
     (does ? does : v_any)(c);
-    frame_note(c, name), passes_note(c, name);
+    frame_note(c, name), passes_note(c, name), menu_note(c, name);
 }
 Import* find_vulkan(const char* name) {
     if (strncmp(name, "vk", 2)) return NULL;
     Import* does = own_of(name);
     if (!does && host(name)) does = v_any;
-    return does && (frame_recording() || passes_wanted()) ? v_noted : does;
+    return does && (frame_recording() || passes_wanted() || menu_wanted()) ? v_noted : does;
 }
