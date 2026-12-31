@@ -16,6 +16,12 @@ layout(std430, set = 0, binding = 0) readonly buffer Which { One which[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; };
 const vec2 kCorners[6] = vec2[6](vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, 0.5));
 
+#ifdef EYES
+const int kLast = 1;
+#else
+const int kLast = 0;
+#endif
+
 vec2 flat_of(vec3 d, bool below) { // 0..1
     if (!below) d.y = max(d.y, 1e-4);
     d /= abs(d.x) + abs(d.y) + abs(d.z);
@@ -39,8 +45,9 @@ void main() {
     const vec3 x = which[k].x.xyz, z = which[k].z.xyz;
     const mat4 place = mat4(vec4(x, 0.0), vec4(which[k].y.xyz + x * which[k].x.w + z * which[k].y.w, 0.0), vec4(z, 0.0), vec4(which[k].at.xyz + moved.xyz, 1.0)) * world;
     const mat3 turned = mat3(place), back = inverse(turned);
-    const vec3 middle = (place * vec4(0.0, card.z, 0.0, 1.0)).xyz, eye_ = eyes[EYE].xyz - middle;
-    // The card stands across the line of sight, as tall and wide as the pictures are.
+    const vec3 middle = (place * vec4(0.0, card.z, 0.0, 1.0)).xyz, eye_ = (eyes[0].xyz + eyes[kLast].xyz) * 0.5 - middle;
+    // The card stands across the line of sight, as tall and wide as the pictures are. (That from between the eyes: both then see the same card, and only its
+    // corners' places on the screen differ. When all of this differed, a Quest's right eye had other colors than its left.)
     const vec3 to = normalize(eye_), side = normalize(cross(turned[1], to)), top = cross(to, side);
     const vec2 corner = kCorners[gl_VertexIndex] / card.xy * vec2(max(length(turned[0]), length(turned[2])), length(turned[1]));
     const vec3 at = side * corner.x + top * corner.y;

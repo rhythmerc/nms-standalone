@@ -3,6 +3,7 @@
 #include "eyes.glsl"
 #define LAMPS
 #define DARK // (too far off for lamps)
+#define FAR_OFF // (Too far for the eyes to see it differently, and so both get the same. By each eye's own place a Quest's compiler made it wrong: what goes through leaves was missing in the right one.)
 #include "light.glsl"
 // Each pixel takes one of the three pictures, by their shares and a noise that changes with each frame: the upscaler makes the mix. Without that
 // (several samples a pixel: glow_how.z < 0) it is the one with the largest share.

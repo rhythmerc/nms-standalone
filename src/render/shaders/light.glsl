@@ -21,7 +21,11 @@ layout(location = 1) out vec4 o_bright;                 // what will glow
 #ifndef LEAN
 layout(location = 2) out float o_surface;               // for the next frame's picture of what is near: the engine's render/occlusion.h
 #endif
+#if defined(FAR_OFF) && defined(EYES) // alike for both eyes, as from between them
+#define eye ((eyes[0] + eyes[1]) * 0.5)
+#else
 #define eye eyes[EYE]
+#endif
 #define last_view last_views[EYE]
 layout(set = 3, binding = 0) uniform Light {
     vec4 sun, sun_color;      // towards it; its color, over pi

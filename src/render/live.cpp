@@ -376,7 +376,8 @@ float Live::sized(Headset* headset, bool first) {
 }
 
 // NMS_MOVERS=1: whether what the engine says of the last frame, of all that moves, is what it said was then: each hundredth frame how many are, how many are not, and the first of those.
-static void check_movers(const Scene& scene, unsigned long long frame_) {
+static void check_movers(const Scene& scene, unsigned long long frame_, const gt3r::render::Vec3& shift) {
+    static int shifts = 0;
     struct Was { std::array<float, 16> world; std::vector<std::array<float, 4>> rows; };
     using All = std::map<std::pair<std::uint64_t, std::uint32_t>, std::vector<Was>>; // (alike ones change their order from frame to frame)
     struct Off { int count = 0; float said = 0, truly = 0; };
@@ -412,6 +413,23 @@ static void check_movers(const Scene& scene, unsigned long long frame_) {
             static const bool every = std::string(std::getenv("NMS_WHERE")) == "all"; if ((every || i.world != i.was) && cw > 1 && std::abs(cx) < cw && std::abs(cy) < cw) std::fprintf(stderr, "where: frame %llu %.0f,%.0f at %.1f depth %.6f radius %.2f %s%s\n", (unsigned long long)frame_, double(cx/cw*0.5f+0.5f)*2016, double(0.5f-cy/cw*0.5f)*2112, double(cw), double(cz/cw), double(i.radius), i.world != i.was ? "MOVES " : "", n.c_str());
         }
     }
+    { // what is about the player, a cockpit or hands: how far it seems to have gone since the last frame by what the engine says, by the views we have; and how far the eye went
+        static EyeViews before;
+        const EyeViews v = SceneRenderer::views(scene);
+        if (shift.x != 0 || shift.y != 0 || shift.z != 0) before.view_proj[0] = before.view_proj[0] * gt3r::render::translate({-shift.x, -shift.y, -shift.z}), before.eye[0] = before.eye[0] + shift, shifts++;
+        const auto at = [](const gt3r::render::Mat4& m, const std::array<float, 16>& w) { float c[4]; for (int r = 0; r < 4; r++) c[r] = m.at(r, 0) * w[12] + m.at(r, 1) * w[13] + m.at(r, 2) * w[14] + m.at(r, 3); return std::array{c[0] / c[3], c[1] / c[3], c[3]}; };
+        float most = 0, deeper = 0;
+        int near = 0;
+        if (before.count) for (const Item& i : scene.meshes) if (gt3r::render::length(gt3r::render::Vec3{i.world[12], i.world[13], i.world[14]} - v.eye[0]) < 3) {
+            const auto a = at(v.view_proj[0], i.world), b = at(before.view_proj[0], i.was);
+            if (a[2] < 0.3f || std::abs(a[0]) > 1 || std::abs(a[1]) > 1) continue;
+            near++, most = std::max(most, std::hypot(a[0] - b[0], a[1] - b[1]) * 1000), deeper = std::max(deeper, std::abs(a[2] / b[2] - 1));
+        }
+        static float worst = 0;
+        worst = std::max(worst, most);
+        if (frames % 20 == 0) std::fprintf(stderr, "render: worst %.2f; about the player %d, gone %.2f thousandths of half the view, %.5f in depth; the eye %.3f m, now at %.1f %.1f %.1f; the origin moved %d times\n", double(std::exchange(worst, 0.f)), near, double(most), double(deeper), double(gt3r::render::length(v.eye[0] - before.eye[0])), double(v.eye[0].x), double(v.eye[0].y), double(v.eye[0].z), shifts);
+        before = v;
+    }
     if (++frames % 100) return;
     int off = 0, n = 0;
     for (const auto& [name, o] : names) off += o.count;
@@ -425,6 +443,36 @@ static void check_movers(const Scene& scene, unsigned long long frame_) {
     if (frames == 200) for (const auto& [name, count] : all) std::fprintf(stderr, "render:   has %d %s\n", count, name.c_str());
     for (const auto& [name, m] : often) std::fprintf(stderr, "render:   moved %d of %d: %s\n", m.second, m.first, name.c_str());
     same = still = unknown = 0, names.clear(), often.clear();
+}
+
+// The engine moves its world's origin when the player gets far from it: with a ship's pulse drive in nearly each frame. What it says of where things were in the last frame
+// is then in the new place's numbers, and so is all else; only what is kept here is not. How far it moved: what most things say.
+static gt3r::render::Vec3 origin_shift(const Scene& scene) {
+    using All = std::map<std::pair<std::uint64_t, std::uint64_t>, std::pair<int, std::array<float, 3>>>;
+    static All last;
+    All now;
+    for (const Item& i : scene.meshes) {
+        auto& n = now[{i.mesh.places, i.mesh.indices}];
+        n.first++, n.second = {i.world[12], i.world[13], i.world[14]};
+    }
+    std::array<std::vector<float>, 3> all;
+    for (const Item& i : scene.meshes) { // (of several alike it is not known which is which)
+        const auto l = last.find({i.mesh.places, i.mesh.indices});
+        if (l != last.end() && l->second.first == 1 && now[l->first].first == 1) for (std::size_t k = 0; k < 3; k++) all[k].push_back(i.was[12 + k] - l->second.second[k]);
+    }
+    last = std::move(now);
+    const std::size_t count = all[0].size();
+    if (count < 3) return {};
+    float by[3];
+    for (std::size_t k = 0; k < 3; k++) {
+        std::vector<float> one = all[k];
+        std::nth_element(one.begin(), one.begin() + std::ptrdiff_t(count / 2), one.end());
+        by[k] = one[count / 2];
+    }
+    std::size_t agree = 0;
+    for (std::size_t n = 0; n < count; n++) agree += std::abs(all[0][n] - by[0]) + std::abs(all[1][n] - by[1]) + std::abs(all[2][n] - by[2]) < 0.1f;
+    if (agree * 2 < count || std::abs(by[0]) + std::abs(by[1]) + std::abs(by[2]) < 8) return {};
+    return {std::round(by[0]), std::round(by[1]), std::round(by[2])}; // (it goes by whole meters, hundreds at a time)
 }
 
 Live::Frame Live::take() {
@@ -456,8 +504,9 @@ Live::Frame Live::take() {
         find_passes();
         f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), f.sky->nebulae = space;
     }
+    f.shift = origin_shift(scene);
     if (vr()) f.laid = effects(f.sun, scene.time);
-    if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene, frame_);
+    if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene, frame_, f.shift);
     return f;
 }
 
@@ -538,6 +587,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             for (const auto* l : {&scene.meshes, &scene.grounds, &scene.over, &scene.around}) for (const Item& i : *l) corners += i.count, most = std::max<std::size_t>(most, i.count);
             std::fprintf(stderr, "render: frame %u: %zu meshes, %zu ground, %zu around, %zu over, %zu plants, %zu casting, %zu lamps, %u stars, %zu emitters with %zu, %zu rows; %zu corners, the most %zu\n", frame_, scene.meshes.size(), scene.grounds.size(), scene.around.size(), scene.over.size(), scene.many.size(), cast, scene.lamps.size(), scene.stars.count, scene.emitters.size(), particles, bones, corners, most);
         }
+        if (const auto& s = frame.shift; s.x != 0 || s.y != 0 || s.z != 0) temporal_->shifted(s), renderer_->shifted(s);
         const EyeViews views = SceneRenderer::views(scene);
         if (frame.sky) renderer_->light(*frame.sky, frame.sun, scene);
         renderer_->part_done = nullptr;
@@ -566,6 +616,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         temporal_->lenses = lens ? headset->lenses(scene.view, scene.right, 0, 0) : Lenses::Numbers{};
         TemporalOptions how;
         if (samples) how.spread = 0;
+        how.thin = !tuned && !dev_.thin ? 0 : cuts.thin;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         if (!samples) renderer_->movers(cmd, scene, *this, *temporal_, views);
@@ -620,7 +671,8 @@ void Live::controls() {
     ImGui::RadioButton("MSAA 2x", &dev_.samples, 2), ImGui::SameLine();
     ImGui::RadioButton("MSAA 4x", &dev_.samples, 4), ImGui::SameLine();
     ImGui::BeginDisabled(dev_.samples > 1);
-    ImGui::Checkbox("plants' own motion", &dev_.sway);
+    ImGui::Checkbox("plants' own motion", &dev_.sway), ImGui::SameLine();
+    ImGui::Checkbox("thin things steadied", &dev_.thin);
     ImGui::EndDisabled();
     ImGui::SeparatorText("Shown size (of the headset's own)");
     ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();

@@ -4,6 +4,9 @@
 #include <cmath>
 #include <bit>
 #include <cstring>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace nms {
 namespace {
@@ -31,6 +34,12 @@ std::uint64_t target(const Memory& memory, std::uint32_t n) {
     const std::uint32_t k = n - 1, first = memory.get<std::uint32_t>(all + 0x898), later = k - first;
     const Address at = k < first ? memory.get<Address>(all + 8) + 0x1858ull * k : memory.get<Address>(all + 0x18 + 16ull * (later >> 10)) + 0x1858ull * (later & 1023);
     return memory.get<std::uint64_t>(at + 0xab0);
+}
+// The image in one of a material's places for pictures.
+std::uint64_t picture_at(const Memory& memory, Address place) {
+    const auto texture = memory.get<Address>(place + 0x48);
+    const auto drawn = texture ? memory.get<std::uint32_t>(texture + 0x1e0) : 0; // (one that the game draws itself, as the display's)
+    return drawn ? target(memory, drawn) : texture ? memory.get<std::uint64_t>(texture + 0x268) : 0;
 }
 
 } // namespace
@@ -441,8 +450,12 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     else f.view = view, f.cards.insert(f.cards.end(), part.cards.begin(), part.cards.end());
     meshes->insert(meshes->end(), part.meshes.begin(), part.meshes.end());
     many->insert(many->end(), part.many.begin(), part.many.end());
-    for (const Item& i : part.grounds) // (its lists have pieces in common)
-        if (std::none_of(grounds->begin(), grounds->end(), [&](const Item& o) { return o.mesh.vertices == i.mesh.vertices; })) grounds->push_back(i);
+    if (!part.grounds.empty()) { // (its lists have pieces in common)
+        static thread_local std::unordered_set<std::uint64_t> had;
+        had.clear();
+        for (const Item& o : *grounds) had.insert(o.mesh.vertices);
+        for (const Item& i : part.grounds) if (had.insert(i.mesh.vertices).second) grounds->push_back(i);
+    }
 }
 
 View view_of(const Memory& memory, Address call) {
@@ -468,36 +481,67 @@ std::array<View, 2> eyes_of(const Memory& memory, Address frame) {
     return eyes;
 }
 
+// Which of a material's values and pictures are wanted, and where: found by their names once, as those stay. (A frame has a few hundred materials in dozens of lists, and
+// this is read on the engine's own thread: by the names each time it took it milliseconds.) A material is the same if its name, its shader and all its tables' places are.
+namespace {
+struct Shape {
+    std::array<Address, 6> tables{};
+    std::uint64_t variant = 0;
+    std::array<char, 0x100> name{};
+    std::vector<std::pair<Address, std::array<float, 4> Material::*>> values;
+    std::vector<std::pair<Address, std::uint64_t Material::*>> pictures;
+    Address own = 0, card = 0, sides = 0, layers = 0, flags = 0;
+    bool from_below = false;
+};
+}
 Material material_of(const Memory& memory, Address at) {
     Material m;
-    char name[0x100]{};
-    memory.read(at + 0xc, name, sizeof name - 1);
-    m.name = name;
+    struct { std::array<char, 0x100> name{}; std::array<Address, 6> tables{}; } now;
+    memory.read(at + 0xc, now.name.data(), now.name.size() - 1);
+    std::fill(std::find(now.name.begin(), now.name.end(), '\0'), now.name.end(), '\0');
+    memory.read(at + 0x1f8, &now.tables[0], 16), memory.read(at + 0x230, &now.tables[2], 16), memory.read(at + 0x268, &now.tables[4], 16);
+    m.name = now.name.data();
     m.variant = memory.get<std::uint64_t>(at + 0x1d0);
     m.shines = memory.get<std::uint8_t>(at + 0x1cf) == 0x13;
-    each_value(memory, at, [&](std::uint64_t which, std::string_view n, const std::array<float, 4>& v) {
-        if (n == "gMaterialParamsVec4") m.how = v;
-        if (n == "gMaterialParams2Vec4") m.more = v;
-        if (which == kRefraction && m.variant >> 29 & 1 && !m.hashed()) m.own = v[3];
-        if (n == "gUVScrollStepVec4") m.scroll = v;
-        if (which == kTint) m.tint = v;
-        if (which == kTiles) m.tiles = v;
-        if (n == "gOctahedralImposterDataVec4") m.card[0] = v[0], m.card[1] = v[1], m.card[2] = v[2];
-        if (n == "gImposterDataVec4") m.card[3] = m.name.find("/SPACE/") != std::string::npos ? -v[0] : v[0]; // (the mesh says from where they were taken, by a value not found yet: so far only of what floats in space also from below)
-    });
-    const auto numbers = memory.get<Address>(at + 0x230), end = memory.get<Address>(at + 0x238); // (its values that are whole numbers)
-    if (end - numbers < 0x38 * 32) for (Address u = numbers; u < end; u += 0x38) {
-        if (memory.get<std::uint64_t>(u) == kLightLayers) m.layers = memory.get<std::uint32_t>(u + 8);
-        if (memory.get<std::uint64_t>(u) == kFlags) m.flags = memory.get<std::uint32_t>(u + 8), m.panel = memory.get<std::uint32_t>(u + 0xc);
+    static thread_local std::unordered_map<Address, Shape> known;
+    if (known.size() > 8192) known.clear();
+    Shape& f = known[at];
+    if (f.tables != now.tables || f.variant != m.variant || f.name != now.name) {
+        f = {}, f.tables = now.tables, f.variant = m.variant, f.name = now.name;
+        f.from_below = m.name.find("/SPACE/") != std::string::npos; // (the mesh says from where its pictures were taken, by a value not found yet: so far only of what floats in space also from below)
+        const auto [values, values_end, numbers, numbers_end, pictures, pictures_end] = f.tables;
+        if (values_end - values < 0x40 * 64) for (Address c = values; c < values_end; c += 0x40) {
+            char n[64]{};
+            memory.read(memory.get<Address>(c + 0x30), n, sizeof n - 1);
+            const std::string_view name = n;
+            const auto which = memory.get<std::uint64_t>(c);
+            if (name == "gMaterialParamsVec4") f.values.push_back({c + 0x10, &Material::how});
+            if (name == "gMaterialParams2Vec4") f.values.push_back({c + 0x10, &Material::more});
+            if (name == "gUVScrollStepVec4") f.values.push_back({c + 0x10, &Material::scroll});
+            if (which == kTint) f.values.push_back({c + 0x10, &Material::tint});
+            if (which == kTiles) f.values.push_back({c + 0x10, &Material::tiles});
+            if (which == kRefraction && m.variant >> 29 & 1 && !m.hashed()) f.own = c + 0x1c;
+            if (name == "gOctahedralImposterDataVec4") f.card = c + 0x10;
+            if (name == "gImposterDataVec4") f.sides = c + 0x10;
+        }
+        if (numbers_end - numbers < 0x38 * 32) for (Address u = numbers; u < numbers_end; u += 0x38) { // (its values that are whole numbers)
+            if (memory.get<std::uint64_t>(u) == kLightLayers) f.layers = u + 8;
+            if (memory.get<std::uint64_t>(u) == kFlags) f.flags = u + 8;
+        }
+        if (pictures_end - pictures < 0x68 * 32) for (Address u = pictures; u < pictures_end; u += 0x68) {
+            const std::string n = text(memory, u);
+            for (const auto& [name, to] : {std::pair<const char*, std::uint64_t Material::*>{"gDiffuseMap", &Material::color}, {"gNormalMap", &Material::normal}, {"gMasksMap", &Material::masks}, {"gSubstanceDiffuseMap", &Material::substance}, {"gSubstanceNormalMap", &Material::substance_normal}})
+                if (n == name) f.pictures.push_back({u, to});
+        }
     }
+    for (const auto& [from, to] : f.values) memory.read(from, (m.*to).data(), sizeof(m.*to));
+    if (f.own) m.own = memory.get<float>(f.own);
+    if (f.card) memory.read(f.card, m.card.data(), 12);
+    if (f.sides) m.card[3] = memory.get<float>(f.sides) * (f.from_below ? -1.f : 1.f);
+    if (f.layers) m.layers = memory.get<std::uint32_t>(f.layers);
+    if (f.flags) m.flags = memory.get<std::uint32_t>(f.flags), m.panel = memory.get<std::uint32_t>(f.flags + 4);
     if (!(m.flags & (Material::kSteps | Material::kSlides)) && (m.hashed() || !(m.variant >> 12 & 1))) m.scroll = {};
-    each_picture(memory, at, [&](std::string_view n, std::uint64_t image) {
-        if (n == "gDiffuseMap") m.color = image;
-        else if (n == "gNormalMap") m.normal = image;
-        else if (n == "gMasksMap") m.masks = image;
-        else if (n == "gSubstanceDiffuseMap") m.substance = image;
-        else if (n == "gSubstanceNormalMap") m.substance_normal = image;
-    });
+    for (const auto& [from, to] : f.pictures) m.*to = picture_at(memory, from);
     return m;
 }
 
@@ -530,9 +574,7 @@ void each_value(const Memory& memory, Address material, const std::function<void
 void each_picture(const Memory& memory, Address material, const std::function<void(std::string_view, std::uint64_t)>& tell) {
     const auto from = memory.get<Address>(material + 0x268), end = memory.get<Address>(material + 0x270);
     if (end - from < 0x68 * 32) for (Address s = from; s < end; s += 0x68) {
-        const auto texture = memory.get<Address>(s + 0x48);
-        const auto drawn = texture ? memory.get<std::uint32_t>(texture + 0x1e0) : 0; // (one that the game draws itself, as the display's)
-        tell(text(memory, s), drawn ? target(memory, drawn) : texture ? memory.get<std::uint64_t>(texture + 0x268) : 0);
+        tell(text(memory, s), picture_at(memory, s));
     }
 }
 

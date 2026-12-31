@@ -22,6 +22,9 @@ using gt3r::render::Mat4;
 constexpr float kFloor = 1.7f; // the seated space begins at the head: how high that is above the game's floor, meters
 // The game was made for the pose OpenVR gives a Touch controller, and points along a line this far below its -z. With OpenXR the way a hand points is given.
 constexpr float kTilt = 47 * 3.14159265f / 180;
+// And that pose is not the palm's: the palm (OpenXR's grip) is this far to the right (of the left one), up and back from it, by SteamVR's own files for Touch controllers.
+// The game hangs its hand behind that point: given the palm for it, the hand turned about the thumb, not the wrist.
+constexpr float kPalm[3] = {0.007f, -0.00183f, 0.10195f};
 
 void rows(const Mat4& m, float to[12]) { for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) to[r * 4 + c] = m.at(r, c); }
 Mat4 from_floor(const Mat4& m) { return gt3r::render::translate({0, kFloor, 0}) * m; }
@@ -83,7 +86,7 @@ bool Headset::next(NmsHeadset* to) {
         if (h.here) {
             rows(from_floor(aim.matrix()), h.aim);
             aim.pos = hold_.pos;
-            rows(from_floor(aim.matrix()) * pitched(kTilt), h.hold);
+            rows(from_floor(aim.matrix()) * pitched(kTilt) * gt3r::render::translate({k ? kPalm[0] : -kPalm[0], -kPalm[1], -kPalm[2]}), h.hold);
         }
         const auto c = s.controls(k);
         h.trigger = s.trigger(k), h.grip = s.grip(k), h.stick[0] = c.stick_x, h.stick[1] = c.stick_y;

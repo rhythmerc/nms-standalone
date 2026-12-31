@@ -1298,6 +1298,11 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mover_pipeline(const Mesh& mesh, bool sk
     return p = make(many ? mover_many_vert_ : skinned ? mover_skinned_vert_ : mover_vert_, mover_frag_, {buffers, 2, attributes, skinned ? 3u : 1u}, Temporal::kMoved, Temporal::kMovedDepth);
 }
 
+void SceneRenderer::shifted(const Vec3& by) {
+    const Mat4 back = gt3r::render::translate({-by.x, -by.y, -by.z});
+    for (int k = 0; k < eyes_; k++) last_view_[k] = last_view_[k] * back, last_looks_[k] = last_looks_[k] * back;
+}
+
 void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const EyeViews& views) {
     std::vector<const Item*> all;
     const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)

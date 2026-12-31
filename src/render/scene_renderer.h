@@ -55,6 +55,7 @@ struct Cuts {
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
     int msaa = 1;               // samples a pixel, 2 or 4 (with lean): instead of the upscaler
     float sway = 30;            // plants no more meters away are looked at for how the wind moved them, for the upscaler; 0: none, and those that sway are a blur
+    float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
@@ -72,6 +73,7 @@ public:
     static gt3r::render::EyeViews views(const Scene& scene); // without jitter
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
     // `part`: of `color`. `views`: what is drawn from, with jitter.
+    void shifted(const gt3r::render::Vec3& by); // the world's origin moved since the last frame: what was at p is at p + by now
     void draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias);
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);

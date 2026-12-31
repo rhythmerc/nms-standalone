@@ -80,7 +80,10 @@ static Object* of(uint64_t handle) {
 }
 // (All below with the lock held.)
 static void drop(Object* o) { if (!--o->refs) o->magic = 0, free(o); }
-static int ready(const Object* o, uint32_t thread) { return o->kind == MUTEX ? !o->count || o->owner == thread : o->count > 0; }
+static int ready(const Object* o, uint32_t thread) { // (also asked without the lock: wait_with)
+    const int64_t count = __atomic_load_n(&o->count, __ATOMIC_ACQUIRE);
+    return o->kind == MUTEX ? !count || __atomic_load_n(&o->owner, __ATOMIC_RELAXED) == thread : count > 0;
+}
 static void take(Object* o, uint32_t thread) {
     if (o->kind == MUTEX) o->owner = thread, o->count++;
     else if (o->kind == SEMAPHORE || (o->kind == EVENT && !o->manual)) o->count--;
@@ -127,6 +130,7 @@ static void let_go(Waiter* w) { // without the lock
 static uint32_t wait_with(Object** all_of, uint32_t n, int all, uint32_t ms, uint32_t thread) {
     Waiter w = {.thread = thread, .n = n, .all = all, .objects = all_of};
     Link links[n];
+    if (!ms && n == 1 && !ready(all_of[0], thread)) return WAIT_LATE; // (only a look, in loops: not at the cost of all the others' lock)
     pthread_mutex_lock(&objects);
     if (given(&w)) { pthread_mutex_unlock(&objects); return w.got; }
     if (!ms) { pthread_mutex_unlock(&objects); return WAIT_LATE; }

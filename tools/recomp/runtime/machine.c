@@ -3,6 +3,7 @@
 #include "windows.h"
 #include <dlfcn.h>
 #include <unwind.h>
+#include <sched.h>
 #include <time.h>
 #include <sys/prctl.h>
 
@@ -131,6 +132,20 @@ void guest_pause_lock(void) {
         nanosleep(&(struct timespec){0, 20000}, NULL);
         waiting.last = ticks();
     } else one_pause();
+    last = ticks();
+}
+// The game's own thread waits for its jobs, and for the picture before, in loops that look for a job it could do itself and then whether it is time, some with Sleep(0). A good part of a frame
+// can go by in that, on a core that those it waits for could use: the same for it. `yields`: Sleep(0) itself.
+void guest_idle(int yields) {
+    static __thread uint64_t from, last;
+    static __thread int ready;
+    const uint64_t now = ticks(), second = ticks_a_second();
+    if ((now - last) * 100000 > second) from = now; // (10 us: something was done between them)
+    const uint32_t us = patience;
+    if (us && (now - from) * 1000000 > us * second) {
+        if (!ready) prctl(PR_SET_TIMERSLACK, 1000), ready = 1;
+        nanosleep(&(struct timespec){0, 20000}, NULL);
+    } else if (yields) sched_yield();
     last = ticks();
 }
 void short_wait(CPU* c) { if (patience && rd32(c->rcx + 8) > 200) wr32(c->rcx + 8, 200); } // a semaphore of Havok's: how often it looks before it sleeps, some 0.1 us each

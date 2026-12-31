@@ -40,3 +40,4 @@ MEMORY(8) MEMORY(16) MEMORY(32) MEMORY(64)
 
 void guest_pause(void); // x86's pause: a turn of a loop that waits for another thread
 void guest_pause_lock(void); // the same in a loop that only tries for a lock
+void guest_idle(int yields);  // the same where one waits by Sleep(0), or looks again and again whether an event has come

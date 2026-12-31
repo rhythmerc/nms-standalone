@@ -71,12 +71,15 @@ int run(int argc, char** argv) {
     const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4 * eyes), 0};
     SDL_GPUTransferBuffer* const back = SDL_CreateGPUTransferBuffer(device, &bi);
     TemporalOptions how;
+    how.thin = cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : "").thin;
     const float turn = std::getenv("NMS_TURN") ? std::stof(std::getenv("NMS_TURN")) : 0; // degrees a frame
     std::optional<Swaying> swaying; // so many things
     const bool held = std::getenv("NMS_HELD") != nullptr, wind = std::getenv("NMS_WIND") != nullptr;
     if (const char* const n = std::getenv("NMS_SWAY")) swaying.emplace(scene, std::atoi(n));
     if (held && std::atoi(std::getenv("NMS_HELD")) < 2) how.blend = how.moving = how.fresh = 0.02f, how.clamp = how.trusted = 1e3f; // (the plain mean of all its frames: the true picture)
     Uint64 start = 0;
+    const bool crawl = std::getenv("NMS_CRAWL") != nullptr;
+    std::vector<float> sums, squares;
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -95,8 +98,9 @@ int run(int argc, char** argv) {
         } else renderer.part_done = nullptr;
         if (wind) resources.lean(scene, held ? 59 : f, held);
         if (swaying) swaying->step(scene, held ? 59 : f, held);
-        if (turn != 0 && f) { // and the head turns and moves
-            const Mat4 pose = gt3r::render::translate({turn * 0.02f * float(f), 0, 0}) * gt3r::render::rotate_y(turn * 0.0174533f * float(f));
+        if (turn != 0 && (f || held)) { // and the head turns and moves
+            const float n = float(held ? 59 : f);
+            const Mat4 pose = gt3r::render::translate({turn * 0.02f * n, 0, 0}) * gt3r::render::rotate_y(turn * 0.0174533f * n);
             EyeLook left, right;
             left.pose = pose * gt3r::render::translate({eyes > 1 ? -0.0315f : 0, 0, 0}), right.pose = pose * gt3r::render::translate({0.0315f, 0, 0});
             if (eyes > 1) right.left = -left.right, right.right = -left.left;
@@ -118,6 +122,28 @@ int run(int argc, char** argv) {
             SDL_EndGPUCopyPass(copy);
         }
         SDL_SubmitGPUCommandBuffer(cmd);
+        if (crawl && f + 8 >= frames) { // NMS_CRAWL=1: how much each pixel changes over the last eight frames (of what stands still: how much it crawls)
+            SDL_GPUCommandBuffer* const c = SDL_AcquireGPUCommandBuffer(device);
+            SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(c);
+            for (int e = 0; e < eyes; e++) {
+                const SDL_GPUTextureRegion from{target, 0, Uint32(e), 0, 0, 0, Uint32(shown_w), Uint32(shown_h), 1};
+                const SDL_GPUTextureTransferInfo to{back, Uint32(shown_w * shown_h * 4 * e), 0, 0};
+                SDL_DownloadFromGPUTexture(copy, &from, &to);
+            }
+            SDL_EndGPUCopyPass(copy);
+            SDL_SubmitGPUCommandBuffer(c), SDL_WaitForGPUIdle(device);
+            const auto* const p = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
+            const std::size_t n = std::size_t(shown_w) * std::size_t(shown_h) * std::size_t(eyes);
+            sums.resize(n), squares.resize(n);
+            for (std::size_t k = 0; k < n; k++) { const float l = 0.3f * float(p[k * 4]) + 0.6f * float(p[k * 4 + 1]) + 0.1f * float(p[k * 4 + 2]); sums[k] += l, squares[k] += l * l; }
+            SDL_UnmapGPUTransferBuffer(device, back);
+        }
+    }
+    if (crawl) {
+        double all = 0;
+        std::size_t much = 0;
+        for (std::size_t k = 0; k < sums.size(); k++) { const float v = std::sqrt(std::max(squares[k] / 8 - sums[k] * sums[k] / 64, 0.f)); all += double(v), much += v > 6; }
+        std::printf("crawls: %.3f levels of 255, %.2f%% by more than 6\n", all / double(sums.size()), 100 * double(much) / double(sums.size()));
     }
     SDL_WaitForGPUIdle(device);
     std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);

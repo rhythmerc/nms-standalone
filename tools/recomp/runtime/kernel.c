@@ -141,7 +141,12 @@ static uint32_t wait_for(const uint64_t* handles, uint32_t n, int all, uint32_t 
     for (uint32_t i = 0; i < n; i++) if (!(o[i] = of(handles[i]))) { fail(6); return ~0u; }
     return wait_with(o, n, all, ms, thread_number);
 }
-static void k_WaitForSingleObject(CPU* c) { const uint64_t h = A(0); GIVE(wait_for(&h, 1, 0, U(1))); }
+static void k_WaitForSingleObject(CPU* c) {
+    const uint64_t h = A(0);
+    const uint32_t ms = U(1), r = wait_for(&h, 1, 0, ms);
+    if (!ms && r == WAIT_LATE) guest_idle(0);
+    GIVE(r);
+}
 static void k_WaitForMultipleObjects(CPU* c) { GIVE(wait_for(P(uint64_t, 1), U(0), I(2), U(3))); }
 static void k_CreateEvent(CPU* c) { GIVE(PTR(object(EVENT, I(2) != 0, 1, I(1) != 0))); }
 static void k_CreateSemaphore(CPU* c) { GIVE(PTR(object(SEMAPHORE, I(1), I(2), 0))); }
@@ -203,7 +208,7 @@ static void k_GetCurrentThreadId(CPU* c) { GIVE(thread_number); }
 static void k_GetCurrentProcessId(CPU* c) { GIVE(4); }
 static void k_GetCurrentThread(CPU* c) { GIVE(-2ll); }
 static void k_GetCurrentProcess(CPU* c) { GIVE(-1ll); }
-static void k_Sleep(CPU* c) { if (!U(0)) sched_yield(); else { const struct timespec t = span(U(0)); nanosleep(&t, NULL); } GIVE(0); }
+static void k_Sleep(CPU* c) { if (!U(0)) guest_idle(1); else { const struct timespec t = span(U(0)); nanosleep(&t, NULL); } GIVE(0); }
 static void k_SwitchToThread(CPU* c) { sched_yield(); GIVE(1); }
 static int cores(void) { return (int)sysconf(_SC_NPROCESSORS_ONLN); }
 static void k_GetProcessAffinityMask(CPU* c) { wr64(A(1), (1ull << cores()) - 1); wr64(A(2), (1ull << cores()) - 1); GIVE(1); }

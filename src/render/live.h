@@ -57,6 +57,7 @@ public:
         std::array<View, 2> there{};
         std::optional<Sky> sky; // when it is time for it
         Effects laid;
+        gt3r::render::Vec3 shift{}; // how far the world's origin moved since the last one
         bool world = false;
     };
     Frame take();
@@ -86,7 +87,7 @@ private:
         enum Shown { Follows, All120, All100 };
         int shown = [] { const char* const v = std::getenv("NMS_DEV"); const int n = v ? std::atoi(v) : 0; return n == 120 ? All120 : n == 100 ? All100 : Follows; }(); // with one of the others strain_ is all for the small things
         int samples = 1; // instead of the upscaler; 1: that
-        bool sway = true;
+        bool sway = true, thin = true;
         bool fixed = false, panels = true, body = true, effects = true, lens = true;
         float size = 0.5f; // drawn, while `fixed`
         std::uint32_t without = 0;
