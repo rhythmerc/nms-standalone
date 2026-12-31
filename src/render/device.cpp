@@ -309,10 +309,12 @@ VkResult create_view(VkDevice d, const VkImageViewCreateInfo* asked, const VkAll
     return real(d, &info, a, made);
 }
 
-struct Held {
-    Held() { pthread_mutex_lock(queue_lock); }
-    ~Held() { pthread_mutex_unlock(queue_lock); }
+struct Held { // (again on the same thread: the headset's runtime may submit by way of us, in a call it is given the queue for)
+    static thread_local int times;
+    Held() { if (!times++) pthread_mutex_lock(queue_lock); }
+    ~Held() { if (!--times) pthread_mutex_unlock(queue_lock); }
 };
+thread_local int Held::times = 0;
 VkResult queue_submit(VkQueue q, uint32_t n, const VkSubmitInfo* i, VkFence f) {
     static const auto real = of_device<PFN_vkQueueSubmit>("vkQueueSubmit");
     const Held held;

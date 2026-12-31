@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace nms {
 namespace {
@@ -38,31 +39,34 @@ bool Headset::next(NmsHeadset* to) {
     if (!session_) {
         gt3r::xr::Settings s;
         s.refresh_hz = 72, s.foveation = 0, s.space_warp = std::getenv("NMS_WARP") != nullptr, s.half_rate = !s.space_warp && !std::getenv("NMS_WHOLE_RATE");
+        gt3r::xr::Session::guard_queue(with_queue); // (the game submits beside us)
         session_ = gt3r::xr::Session::create(gpu()->device(), gpu()->renderer2d(), gpu()->xr_request(), s);
         failed_ = !session_ || !session_->multiview();
         if (failed_) return std::fprintf(stderr, "render: no headset: %s\n", session_ ? "the card does not draw two eyes at once" : SDL_GetError()), session_.reset(), false;
         std::fprintf(stderr, "render: headset: %s, eyes of %d x %d\n", session_->runtime_name().c_str(), session_->eye(0).width, session_->eye(0).height);
     }
-    if (!ended_.wait_for(hold, std::chrono::milliseconds(100), [this] { return !begun_; })) return false; // (the game shows nothing just now)
     auto& s = *session_;
-    s.poll();
-    if (!s.begin_frame()) return false;
-    begun_ = true;
-    s.update_input(s.frame_interval(), false);
+    ready_ = true;
+    if (!due_) began_.wait_for(hold, std::chrono::milliseconds(100), [this] { return due_ != 0; });
+    if (!due_ || !shows_) return false; // (the game shows nothing just now)
+    const double each = s.frame_interval() * s.refreshes_per_frame() * 1e9;
+    const std::int64_t at = due_ + std::int64_t(each * double(std::max<std::int64_t>(0, std::int64_t(handed_ + 1 - due_is_))));
+    given_.any = s.look_ahead(at, given_.at);
+    if (!given_.any) return false;
+    s.update_input(s.frame_interval(), false, at);
     for (int k = 0; k < 2; k++) if (Shake& v = shakes_[k]; v.seconds > 0) s.vibrate(k, v.how_much, v.hz, v.seconds), v = {};
-    if (!s.eyes_valid()) return false;
 
     // With scripted hands (NMS_HANDS) the game is told of a head that stays where the PC's made-up one is: they are aimed from there, and the headset may lie on a table.
     static const bool scripted = std::getenv("NMS_HANDS") != nullptr;
-    const Mat4 real = from_floor(s.head().matrix()), head = scripted ? from_floor(Mat4{}) : real;
-    head_ = real;
+    const Mat4 real = from_floor(given_.at.head.matrix()), head = scripted ? from_floor(Mat4{}) : real;
+    given_.head = real;
     rows(head, to->head);
-    to->hz = float(1 / s.frame_interval()), to->on = 1, to->shown_at = s.display_time();
+    to->hz = float(1 / s.frame_interval()), to->on = 1, to->shown_at = at;
     for (int k = 0; k < 2; k++) {
-        const gt3r::xr::Eye& e = s.eye(k);
-        const float t[4] = {e.tan_left, e.tan_right, e.tan_up, e.tan_down};
+        const auto& a = given_.at.tangents[k];
+        const float t[4] = {a[0], a[1], a[3], a[2]};
         std::copy(t, t + 4, to->tangents[k]);
-        rows(inverse(real) * from_floor(e.pose.matrix()), to->eye[k]);
+        rows(inverse(real) * from_floor(given_.at.eye[k].matrix()), to->eye[k]);
         NmsHand& h = to->hand[k];
         h = {};
         gt3r::xr::Pose hold_, aim;
@@ -84,7 +88,28 @@ void Headset::shake(int hand, float how_much, float hz, float seconds) {
     if (hand == 0 || hand == 1) shakes_[hand] = {how_much, hz, seconds};
 }
 
-bool Headset::begun() { const std::lock_guard hold(lock_); return begun_; }
+Headset::Given Headset::handed() {
+    const std::lock_guard hold(lock_);
+    handed_++;
+    return std::exchange(given_, {});
+}
+
+bool Headset::begin() {
+    if (!ready_) return false;
+    session_->poll();
+    const bool begun = session_->begin_frame();
+    {
+        const std::lock_guard hold(lock_);
+        due_ = begun ? session_->display_time() : 0, due_is_ = ended_count_ + 1, shows_ = begun && session_->eyes_valid();
+    }
+    began_.notify_all();
+    return begun;
+}
+
+void Headset::wear(const Given& given) {
+    if (given.any) session_->use(given.at), head_ = given.head;
+    else head_ = from_floor(session_->head().matrix());
+}
 
 SDL_GPUTexture* Headset::target(int width, int height) {
     session_->set_eye_array_size(width, height);
@@ -117,8 +142,6 @@ void Headset::end() {
     gpu()->frame_presented();
     session_->submit_stereo();
     session_->end_frame();
-    { const std::lock_guard hold(lock_); begun_ = false; }
-    ended_.notify_all();
 }
 
 } // namespace nms

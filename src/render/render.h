@@ -56,8 +56,9 @@ typedef struct NmsRender {
     int (*wants)(int kind, const char* context, uint64_t call);
     void (*list)(int kind, const char* context, uint64_t call, const NmsEntry* entries, uint32_t count);
     void (*space)(const float* values); // what the sky behind the air was drawn with: 19 vectors, Space in src/scene/sky.h
-    // The game has shown `target` and `to_us` is submitted. `file`: also write our picture there (.ppm), or null.
+    // The game has shown `target` and `to_us` is submitted; not called with the queue held. `file`: also write our picture there (.ppm), or null.
     void (*shown)(const NmsTarget* target, uint32_t frame, const char* file);
+    void (*settle)(void); // before the game submits anything: waits until our picture of the frame shown last is submitted (it may be drawn beside the game)
     // With a headset (NMS_VR=xr). `headset` waits for its next frame and gives the poses to draw it with; false: there is none, or not now. `shake`: 0..1, Hz (0: any), seconds.
     int (*headset)(NmsHeadset* now);
     void (*shake)(int hand, float how_much, float hz, float seconds);

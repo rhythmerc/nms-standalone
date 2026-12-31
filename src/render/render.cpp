@@ -11,6 +11,12 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
+#include <thread>
+#include <functional>
+#include <condition_variable>
+#include <chrono>
+#include <atomic>
 #include <map>
 #include <mutex>
 
@@ -139,13 +145,13 @@ void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Ui
     submit(t.first), SDL_SubmitGPUCommandBuffer(cmd), submit(t.second);
 }
 
-void shown(const NmsTarget* t, uint32_t, const char* file) {
+// A picture of a frame of the game's; with a headset's frame `begun` for it.
+void picture(const NmsTarget* t, const char* file, Live::Frame&& frame, Headset* const headset, const bool begun, const std::function<void()>& submitted) {
     static SDL_GPUTexture* ours;
     static Uint32 w, h;
     static SDL_GPUTextureFormat format;
     SDL_GPUDevice* const d = gpu()->device();
-    Headset* const headset = Headset::get();
-    const bool begun = headset && headset->begun(), two = vr();
+    const bool two = vr();
     // An eye's size as drawn: the headset's, or as vr.c's made-up one has it.
     const Uint32 dw = begun ? Uint32(headset->width()) : two ? 1680 : t->width, dh = begun ? Uint32(headset->height()) : two ? 1760 : t->height;
     const SDL_GPUTextureFormat nf = begun ? headset->format() : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -168,7 +174,7 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
     };
     if (SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(d)) {
         const Live::Goal goal{target, format, int(dw), int(dh), int(w), int(h), begun ? headset : nullptr};
-        if (live().draw(cmd, goal)) {
+        if (live().draw(cmd, goal, std::move(frame))) {
             copy(cmd);
             if (file) write(cmd, ours, format, w, h, two ? 2 : 1, file);
             else live().finish(cmd);
@@ -185,7 +191,85 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
             if (SDL_GPUCommandBuffer* const more = file ? SDL_AcquireGPUCommandBuffer(d) : nullptr) copy(more), write(more, ours, format, w, h, two ? 2 : 1, file);
         }
     }
+    submitted();
     if (begun) headset->end();
+}
+
+// With NMS_VR the pictures are drawn on a thread of their own, while the game makes its next frame. That is as if it were done at once, for what the game does with the card
+// and its things: settle() is called before it submits anything, and Live::gone() sees to what it lets go of.
+class Drawing {
+public:
+    static Drawing& get() { static Drawing* const one = new Drawing; return *one; } // (it runs on while the program ends)
+    void settle() { // what was shown last is submitted
+        if (submitted_.load(std::memory_order_acquire)) return;
+        const Uint64 from = SDL_GetTicksNS();
+        std::unique_lock hold(lock_);
+        changed_.wait(hold, [this] { return submitted_.load(); });
+        held_up_ += SDL_GetTicksNS() - from, times_++;
+    }
+    void show(const NmsTarget* t, const char* file) {
+        static const bool at_once = std::getenv("NMS_GAME_DRAWS") || std::getenv("NMS_ONE_FRAME");
+        const Uint64 from = SDL_GetTicksNS();
+        finished();
+        const Uint64 waited = SDL_GetTicksNS();
+        Live::Frame frame = live().take();
+        Headset* const headset = Headset::get();
+        {
+            const std::lock_guard hold(lock_);
+            given_ = headset ? headset->handed() : Headset::Given{};
+            frame_ = std::move(frame), target_ = t, file_ = file, there_ = true, submitted_ = false;
+            if (!started_) started_ = true, std::thread([this] { run(); }).detach();
+        }
+        changed_.notify_all();
+        if (file || at_once) finished();
+        in_line_ += waited - from;
+        if (++count_ % 100 == 0)
+            std::fprintf(stderr, "render: of the game's time, a frame: %.2f ms until the picture before was done, %.2f before it submits (%.1f times)\n", double(std::exchange(in_line_, 0)) / 1e8,
+                         double(held_up_.exchange(0)) / 1e8, double(times_.exchange(0)) / 100);
+    }
+
+private:
+    void finished() { std::unique_lock hold(lock_); changed_.wait(hold, [this] { return !there_; }); }
+    void run() {
+        for (bool begun = false;;) {
+            Headset* const headset = Headset::get();
+            if (!begun) begun = headset && headset->begin();
+            Live::Frame frame;
+            Headset::Given given;
+            {
+                std::unique_lock hold(lock_);
+                const auto any = [this] { return there_; };
+                if (begun || !headset) changed_.wait(hold, any);
+                else if (!changed_.wait_for(hold, std::chrono::milliseconds(5), any)) continue; // (the headset may be back)
+                frame = std::move(frame_), given = given_;
+            }
+            if (begun) headset->wear(given);
+            const auto submitted = [this] {
+                { const std::lock_guard hold(lock_); submitted_ = true; }
+                changed_.notify_all();
+            };
+            picture(target_, file_, std::move(frame), headset, begun, submitted);
+            if (headset) headset->drawn();
+            begun = false;
+            { const std::lock_guard hold(lock_); there_ = false; }
+            changed_.notify_all();
+        }
+    }
+    std::mutex lock_;
+    std::condition_variable changed_;
+    std::atomic<bool> submitted_{true};
+    std::atomic<std::uint64_t> held_up_{0}, times_{0};
+    std::uint64_t in_line_ = 0, count_ = 0;
+    bool there_ = false, started_ = false; // there_: until it is drawn and shown
+    Live::Frame frame_;
+    Headset::Given given_;
+    const NmsTarget* target_ = nullptr;
+    const char* file_ = nullptr;
+};
+
+void shown(const NmsTarget* t, uint32_t, const char* file) {
+    if (vr()) return Drawing::get().show(t, file);
+    picture(t, file, live().take(), nullptr, false, [] {});
 }
 
 } // namespace
@@ -195,7 +279,7 @@ const NmsRender* nms_render(void) {
     static const NmsRender all{[](const NmsGame* game) { nms::the_game = game; }, nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t image, uint32_t level) { nms::live().filled(image, level); }, [](uint32_t which) -> uint64_t { return which < NMS_ASKS ? nms::live().asks(which) : 0; }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
-        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown,
+        [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown, [] { nms::Drawing::get().settle(); },
         [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
         [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted, nms::sound_open, nms::sound_put, nms::sound_waiting};
     return &all;

@@ -447,6 +447,7 @@ static int times_ready(void) {
     return 1;
 }
 static void v_submit(CPU* c) {
+    if (render) render->settle();
     textures_submit(U(1), P(VkSubmitInfo, 2));
     pthread_mutex_lock(&queues);
     textures_before(P(void, 0));
@@ -584,7 +585,27 @@ static void picture(VkQueue queue, const Chain* n, VkImage image, uint32_t frame
     }
     HOST(vkDestroyCommandPool)(device, pool, NULL), HOST(vkDestroyBuffer)(device, buffer, NULL), HOST(vkFreeMemory)(device, memory, NULL);
 }
+// NMS_TIMES: when in a frame the game shows its last one (0, 1: that is done), asks for the head's place (2) and has it (3): ms after it began to show one, on the average.
+static int64_t moments[4];
+static double after[4];
+static uint32_t times_of[4], by[4];
+void moment(int which) {
+    if (!timing()) return;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    const int64_t is = t.tv_sec * 1000000000ll + t.tv_nsec;
+    pthread_mutex_lock(&parting);
+    after[which] += (double)(is - moments[0]) / 1e6, times_of[which]++, by[which] = thread_number;
+    if (!which) moments[0] = is;
+    if (!which && times_of[0] >= 100) {
+        fprintf(stderr, "vulkan: a frame's moments, ms after it begins to show one: that done %.2f (thread %u), asks for the head's place %.2f (thread %u), has it %.2f, shows the next %.2f\n", after[1] / (times_of[1] + !times_of[1]), by[1], after[2] / (times_of[2] + !times_of[2]), by[2], after[3] / (times_of[3] + !times_of[3]), after[0] / times_of[0]);
+        memset(after, 0, sizeof after), memset(times_of, 0, sizeof times_of);
+    }
+    pthread_mutex_unlock(&parting);
+}
 static void v_present(CPU* c) {
+    moment(0);
+    if (render) render->settle();
     const VkPresentInfoKHR* p = P(VkPresentInfoKHR, 1);
     const uint32_t frame = ++frames;
     window_frame(frame);
@@ -625,6 +646,7 @@ static void v_present(CPU* c) {
         render->shown(&n->ours[which], frame, shot ? path : NULL);
     }
     if (p->pResults) for (uint32_t k = 0; k < p->swapchainCount; k++) p->pResults[k] = r;
+    moment(1);
     GIVE((uint32_t)r);
 }
 

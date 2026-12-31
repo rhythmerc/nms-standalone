@@ -81,8 +81,11 @@ static void to_pose(TrackedDevicePose_t* p, const float m[12], int here) {
     memcpy(p->mDeviceToAbsoluteTracking.m, m, 48);
     p->eTrackingResult = here ? ETrackingResult_TrackingResult_Running_OK : ETrackingResult_TrackingResult_Running_OutOfRange, p->bPoseIsValid = here != 0, p->bDeviceIsConnected = 1;
 }
+extern void moment(int which); // vulkan.c
+enum { M_PRESENT, M_SHOWN, M_ASKS, M_POSES };
 static void next_frame(void) { // waits for it
     NmsHeadset h;
+    moment(M_ASKS);
     pthread_mutex_lock(&posing);
     h = now;
     pthread_mutex_unlock(&posing);
@@ -101,6 +104,7 @@ static void next_frame(void) { // waits for it
     else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); } // (a headset, and scripted hands)
     pthread_mutex_lock(&posing);
     now = h;
+    moment(M_POSES);
     to_pose(&poses[0], h.head, 1), to_pose(&poses[1], h.hand[0].hold, h.hand[0].here), to_pose(&poses[2], h.hand[1].hold, h.hand[1].here);
     pthread_mutex_unlock(&posing);
 }

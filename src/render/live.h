@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <unordered_set>
 
@@ -45,9 +46,19 @@ public:
         int width, height, shown_w, shown_h; // as drawn, and `target`'s
         Headset* headset;                    // or null: the eyes are the game's
     };
-    bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal);
+    // The first half, on the game's thread as it shows a frame: takes the lists, and all that is read from its memory; waits for the card to be done with the frame before.
+    struct Frame {
+        Scene scene;
+        Sunlight sun;
+        std::array<View, 2> there{};
+        std::optional<Sky> sky; // when it is time for it
+        Effects laid;
+        bool world = false;
+    };
+    Frame take();
+    bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame);
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
-    void finish(SDL_GPUCommandBuffer* cmd); // submits; the card may still be at it when this returns: the next draw() waits for it, and gone() for what it uses
+    void finish(SDL_GPUCommandBuffer* cmd); // submits; the card may still be at it when this returns: the next take() waits for it, and gone() for what it uses
     void done();
 
 private:
@@ -79,6 +90,7 @@ private:
 
     std::mutex drawing_, things_lock_, next_lock_;
     std::unordered_map<std::uint64_t, Thing> things_;
+    std::unordered_set<std::uint64_t> lost_; // gone since the last take(): not to be found by the frame that has them
     Scene next_;
     Sunlight sun_;
     Space space_;

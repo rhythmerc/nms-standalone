@@ -15,6 +15,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <tuple>
+#include <map>
 #include <cstring>
 #include <stdexcept>
 #include <sys/uio.h>
@@ -83,6 +85,13 @@ void Live::filled(std::uint64_t image, std::uint32_t level) {
     if (const auto i = things_.find(image); i != things_.end() && level < i->second.least) i->second.least = level;
 }
 void Live::gone(std::uint64_t handle) {
+    {
+        const std::lock_guard hold(things_lock_);
+        const auto i = things_.find(handle);
+        if (i == things_.end()) return;
+        lost_.insert(handle); // (a frame that is taken and not yet drawn may name it, and soon another may have its number)
+        if (!i->second.tried) { things_.erase(i); return; } // never one of ours, as what the game loads by way of: it frees those by the hundred
+    }
     const std::lock_guard still(drawing_);
     bool in_use = false;
     {
@@ -99,7 +108,7 @@ void Live::gone(std::uint64_t handle) {
 SDL_GPUBuffer* Live::buffer(std::uint64_t which) {
     const std::lock_guard hold(things_lock_);
     const auto i = things_.find(which);
-    if (i == things_.end() || i->second.is_image) return nullptr;
+    if (i == things_.end() || i->second.is_image || lost_.contains(which)) return nullptr;
     Thing& t = i->second;
     t.used = frame_;
     if (!t.tried) t.tried = true, t.buffer = borrow(reinterpret_cast<VkBuffer>(which), t.size);
@@ -109,7 +118,7 @@ Resources::Texture Live::texture(std::uint64_t which) {
     if (the_game) the_game->use(which);
     const std::lock_guard hold(things_lock_);
     const auto i = things_.find(which);
-    if (i == things_.end() || !i->second.is_image) return {};
+    if (i == things_.end() || !i->second.is_image || lost_.contains(which)) return {};
     Thing& t = i->second;
     t.used = frame_;
     // The game fills a texture's small levels first, and the larger ones once it is asked for: until then they hold whatever was in that memory.
@@ -294,38 +303,97 @@ float Live::sized(Headset* headset, bool first) {
     return size_.size();
 }
 
-bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
-    const auto [target, format, own_w, own_h, shown_w, shown_h, headset] = goal;
-    Scene scene;
-    Sunlight sun;
+// NMS_MOVERS=1: whether what the engine says of the last frame, of all that moves, is what it said was then: each hundredth frame how many are, how many are not, and the first of those.
+static void check_movers(const Scene& scene) {
+    struct Was { std::array<float, 16> world; std::vector<std::array<float, 4>> rows; };
+    using All = std::map<std::pair<std::uint64_t, std::uint32_t>, std::vector<Was>>; // (alike ones change their order from frame to frame)
+    struct Off { int count = 0; float said = 0, truly = 0; };
+    static All last;
+    static int frames, same, still, unknown;
+    static std::map<std::string, Off> names;
+    All now;
+    for (const Item& i : scene.meshes) {
+        const std::pair key{i.mesh.places, i.bone_rows};
+        const auto rows = scene.bones.begin() + i.bones;
+        now[key].push_back({i.world, {rows, rows + i.bone_rows}});
+        const auto l = last.find(key);
+        if (l == last.end()) { unknown++; continue; }
+        float said = 1e9f, truly = 1e9f; // (how far the nearest of the last frame's is from what is said of it, and from where this is now)
+        for (const Was& w : l->second) {
+            float a = 0, b = 0;
+            for (std::size_t k = 0; k < 16; k++) a = std::max(a, std::abs(w.world[k] - i.was[k])), b = std::max(b, std::abs(w.world[k] - i.world[k]));
+            for (std::size_t k = 0; k < i.bone_rows; k++) for (std::size_t c = 0; c < 4; c++) a = std::max(a, std::abs(w.rows[k][c] - rows[std::ptrdiff_t(i.bone_rows + k)][c])), b = std::max(b, std::abs(w.rows[k][c] - rows[std::ptrdiff_t(k)][c]));
+            said = std::min(said, a), truly = std::min(truly, b);
+        }
+        if (said > 1e-3f) { Off& o = names[scene.materials.at(i.material).name + (i.bone_rows ? " (bones)" : "")]; o.count++, o.said = std::max(o.said, said), o.truly = std::max(o.truly, truly); }
+        else truly > 0 ? same++ : still++;
+    }
+    last = std::move(now);
+    if (++frames % 100) return;
+    int off = 0, n = 0;
+    for (const auto& [name, o] : names) off += o.count;
+    std::fprintf(stderr, "render: of a hundred frames' meshes: %d moved as said, %d stood still, %d new, %d were not where it is said\n", same, still, unknown, off);
+    for (const auto& [name, o] : names) if (n++ < 14) std::fprintf(stderr, "render:   %d of %s: by up to %.4f, moved %.4f\n", o.count, name.c_str(), double(o.said), double(o.truly));
+    std::map<std::string, int> all;
+    const auto add = [&](const char* list, const Item& i) { if (const std::string& n = scene.materials.at(i.material).name; i.world != i.was || i.bone_rows || *list != 'm') all[std::string(list) + (i.world != i.was ? ", moves" : "") + (i.bone_rows ? ", bones" : "") + ": " + n]++; };
+    for (const Item& i : scene.meshes) add("meshes", i);
+    for (const Item& i : scene.over) add("over", i);
+    for (const Many& m : scene.many) add("instances", m.item);
+    if (frames == 200) for (const auto& [name, count] : all) std::fprintf(stderr, "render:   has %d %s\n", count, name.c_str());
+    same = still = unknown = 0, names.clear();
+}
+
+Live::Frame Live::take() {
+    Frame f;
+    Scene& scene = f.scene;
     Space space;
     Address of_frame;
-    std::array<View, 2> there;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), sun = sun_, space = space_, of_frame = of_frame_, there = eyes_there_;
+        std::swap(scene, next_), f.sun = sun_, space = space_, of_frame = of_frame_, f.there = eyes_there_;
         if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
         if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(); // (a menu)
         eyes_known_ = 0;
     }
+    const std::lock_guard hold(drawing_);
+    { const std::lock_guard things(things_lock_); lost_.clear(); }
+    wait();
+    if (failed_) return f;
+    scene.time = own.get<float>(0x14724a004);
+    f.world = !scene.meshes.empty() || !scene.grounds.empty();
+    if (!f.world) {
+        if (vr() && scene.galaxy.stars.buffer) color_galaxy(scene.galaxy);
+        return f;
+    }
+    if (of_frame) scene.lamps = lamps_of(own, of_frame);
+    if (last_ != frame_ || (frame_ + 1) % 8 == 0) { // (it changes slowly)
+        const EyeViews views = SceneRenderer::views(scene);
+        find_passes();
+        f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), f.sky->nebulae = space;
+    }
+    if (vr()) f.laid = effects(f.sun, scene.time);
+    if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene);
+    return f;
+}
+
+bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
+    const auto [target, format, own_w, own_h, shown_w, shown_h, headset] = goal;
+    Scene& scene = frame.scene;
     {
         const std::lock_guard hold(drawing_);
-        wait();
         frame_++;
     }
-    scene.time = own.get<float>(0x14724a004);
     if (failed_) return false;
-    if (scene.meshes.empty() && scene.grounds.empty()) { // a menu, or loading
+    if (!frame.world) { // a menu, or loading
         const bool galaxy = scene.galaxy.stars.buffer;
         if (!vr() || (scene.panels.empty() && !galaxy)) return false;
-        scene.view = there[0], scene.right = there[1], scene.eyes = 2;
-        if (headset) headset->place(scene.view, scene.right);
+        scene.view = frame.there[0], scene.right = frame.there[1], scene.eyes = 2;
+        if (headset) headset->place(scene.view, scene.right), headset->sizes(shown_w, shown_h, shown_w, shown_h);
         drawing_.lock();
         if (times) SDL_TimeGPUCommandBuffer(cmd, frame_);
         try {
             if (galaxy) {
                 if (!galaxy_ || shown_w != galaxy_w_ || shown_h != galaxy_h_) galaxy_ = std::make_unique<GalaxyPicture>(*gpu(), format, is_srgb(format), galaxy_w_ = shown_w, galaxy_h_ = shown_h);
-                color_galaxy(scene.galaxy);
             }
             draw_panels(cmd, scene, goal, !galaxy || !galaxy_->draw(cmd, scene, *this, SceneRenderer::views(scene), target));
         }
@@ -336,10 +404,10 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     drawing_.lock();
     const Timed timed{drawing_time_};
     galaxy_.reset(); // (its pictures are large)
-    if (of_frame) scene.lamps = lamps_of(own, of_frame);
     const float share = sized(headset, last_ + 1 != frame_);
     const auto part_of = [&](int own, int most) { return std::clamp(int(std::lround(float(own) * share / 8)) * 8, 8, most); };
     const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
+    if (headset) headset->sizes(width, height, shown_w, shown_h);
     timer_.time(cmd, Uint64(std::lround(share * 1000)) << 32 | frame_); // (from here to its end)
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
@@ -370,12 +438,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
             std::fprintf(stderr, "render: frame %u: %zu meshes, %zu ground, %zu around, %zu over, %zu plants, %zu casting, %zu lamps, %u stars, %zu emitters with %zu, %zu rows; %zu corners, the most %zu\n", frame_, scene.meshes.size(), scene.grounds.size(), scene.around.size(), scene.over.size(), scene.many.size(), cast, scene.lamps.size(), scene.stars.count, scene.emitters.size(), particles, bones, corners, most);
         }
         const EyeViews views = SceneRenderer::views(scene);
-        if (first || frame_ % 8 == 0) { // (it changes slowly)
-            find_passes();
-            Sky sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z});
-            sky.nebulae = space;
-            renderer_->light(sky, sun, scene);
-        }
+        if (frame.sky) renderer_->light(*frame.sky, frame.sun, scene);
         renderer_->part_done = nullptr;
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
             const auto part = [this](SDL_GPUCommandBuffer*& c, const char* name) {
@@ -392,7 +455,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
-        const Effects laid = vr() ? effects(sun, scene.time) : Effects{};
+        const Effects& laid = frame.laid;
         const bool reads = laid.reads();
         if (reads && !before_) {
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, format, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
