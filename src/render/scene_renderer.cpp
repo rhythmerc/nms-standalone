@@ -17,6 +17,11 @@
 #include "render/shaders/compiled/ground_vert.h"
 #include "render/shaders/compiled/ground_vert_cast.h"
 #include "render/shaders/compiled/ground_vert_eyes.h"
+#include "render/shaders/compiled/rock_frag.h"
+#include "render/shaders/compiled/rock_frag_eyes.h"
+#include "render/shaders/compiled/rock_frag_eyes_lean.h"
+#include "render/shaders/compiled/rock_vert.h"
+#include "render/shaders/compiled/rock_vert_eyes.h"
 #include "render/shaders/compiled/mesh_frag.h"
 #include "render/shaders/compiled/mesh_frag_eyes.h"
 #include "render/shaders/compiled/mesh_frag_eyes_lean.h"
@@ -97,6 +102,7 @@ struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kL
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
 struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; float heights[46][4]; };
 struct AroundBlock { float side[4], ahead[4], up[4], eye[4], palette[23][4]; };
+struct RockBlock { std::array<float, 4> average, palette; std::uint32_t layers[4]; };
 struct GroundBlock { float middle[4]; std::array<float, 4> scales; };
 struct PieceBlock { std::array<float, 16> world; float middle[4]; std::array<float, 4> scales; };
 struct MoverViews { Mat4 now[2], last[2]; };
@@ -130,6 +136,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     if (cuts.depth_first && !cuts.lean) throw std::runtime_error("depth first is for the lean shaders");
     mesh_vert_ = shader(gpu, mesh_vert_spv, mesh_vert_eyes_spv, eyes, true), cast_vert_ = shader(gpu, mesh_vert_cast_spv, mesh_vert_cast_eyes_spv, eyes, true), many_vert_ = shader(gpu, mesh_vert_many_spv, mesh_vert_many_eyes_spv, eyes, true, 2, 0, 2, 1), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, mesh_vert_skinned_eyes_spv, eyes, true, 1), mesh_frag_ = cuts.lean ? shader(gpu, mesh_frag_eyes_lean_spv, false, 0, 12, 3) : shader(gpu, mesh_frag_spv, mesh_frag_eyes_spv, eyes, false, 0, 12, 3);
     ground_vert_ = shader(gpu, ground_vert_spv, ground_vert_eyes_spv, eyes, true, 0, 0, 2, 1), ground_cast_vert_ = shader(gpu, ground_vert_cast_spv, true), ground_frag_ = cuts.lean ? shader(gpu, ground_frag_eyes_lean_spv, false, 0, 13, 3) : shader(gpu, ground_frag_spv, ground_frag_eyes_spv, eyes, false, 0, 13, 3);
+    rock_vert_ = shader(gpu, rock_vert_spv, rock_vert_eyes_spv, eyes, true, 0, 0, 1), rock_frag_ = cuts.lean ? shader(gpu, rock_frag_eyes_lean_spv, false, 0, 13, 3) : shader(gpu, rock_frag_spv, rock_frag_eyes_spv, eyes, false, 0, 13, 3);
     if (cuts.depth_first) mesh_whole_frag_ = shader(gpu, mesh_frag_whole_eyes_lean_spv, false, 0, 12, 3);
     if (cuts.dark && cuts.lean) {
         mesh_dark_frag_ = shader(gpu, mesh_frag_dark_eyes_lean_spv, false, 0, 12, 3);
@@ -187,6 +194,8 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         SDL_ReleaseGPUShader(device_, outline);
     }
     ground_ = make(ground_vert_, ground_frag_, {pieces, 2, attributes, 4});
+    const SDL_GPUVertexAttribute turned[] = {attributes[0], attributes[2], {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0}, {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 32}, {6, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 48}};
+    rocks_ = make(rock_vert_, rock_frag_, {pieces, 2, turned, 6});
     if (ground_dark_frag_) ground_dark_ = make(ground_vert_, ground_dark_frag_, {pieces, 2, attributes, 4});
 
     ground_shadow_ = make(ground_cast_vert_, shadow_solid_frag_, {pieces, 2, cast, 2}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
@@ -248,9 +257,9 @@ SceneRenderer::~SceneRenderer() {
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_);
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_}) SDL_ReleaseGPUShader(device_, s);
-    for (SDL_GPUShader* s : {mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* s : {rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_, baked_}) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
@@ -975,6 +984,12 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         for (const auto& [away, i] : pieces) all.emplace_back(i, ground_dark_ && !lamps_near({i->world[12], i->world[13], i->world[14]}, i->radius, layers));
         ground_plan = plan_ground(all, false, resources);
     }
+    std::vector<Stretch> rock_plan;
+    if (!(without & Pieces) && !scene.rocks.empty()) {
+        std::vector<std::pair<const Item*, bool>> all;
+        for (const Item& i : scene.rocks) if (in_view(i)) all.emplace_back(&i, false);
+        rock_plan = plan_ground(all, true, resources);
+    }
     upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene);
     if (without & Shadows) shadowed_ = false; else draw_shadows(cmd, scene, resources);
     done(cmd, "shadows");
@@ -1121,6 +1136,15 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             drawn += int(p.count);
         }
     };
+    const auto rocks = [&] {
+        if (rock_plan.empty() || !scene.rock.known) { left_out += int(rock_plan.size()); return; }
+        const Material& m = scene.materials.at(scene.rocks.front().material);
+        const RockBlock color{scene.rock.average[0], scene.rock.palette[0], {m.layers, lamps_near({}, 0, m.layers), 0, 0}};
+        SDL_PushGPUFragmentUniformData(cmd, 1, &color, sizeof color);
+        SDL_BindGPUGraphicsPipeline(pass, rocks_);
+        bind(resources.texture(m.color), {}, resources.texture(m.normal), {}, 13);
+        for (const Stretch& p : rock_plan) draw_ground(pass, p, resources), drawn += int(p.count);
+    };
     if (early) ground();
     if (!(without & Meshes)) for (const Copies& c : first) mesh(*c.item, nullptr, Depth::Once, &c);
     for (const Depth when : {Depth::First, Depth::After}) {
@@ -1130,6 +1154,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         if (!(without & Plants)) for (const Many& i : scene.many) mesh(i.item, &i, now);
     }
     if (!early) ground();
+    rocks();
     if (sky_is_.known && !(without & Heaven)) { // last: only where nothing stands before it
         CornersBlock corners{};
         const auto row = [](const View& v, std::size_t r) { return Vec3{v.view[r], v.view[4 + r], v.view[8 + r]}; };

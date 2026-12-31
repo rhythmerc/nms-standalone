@@ -103,6 +103,7 @@ struct List {
     std::vector<Address> entries;
     std::uint32_t pass = 0; // what the call draws into, of_pass()
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
+    bool rocks() const { return kind == Ground && context == "LIT_DEFER_ASTEROID"; }
     bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
     bool galaxy() const { return (kind == Stars && context == "PSTREAM_STARS") || kind == Paths; }
     bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD" && pass != 2; } // what can hide those (2: the world's depth)
@@ -187,6 +188,8 @@ struct Scene {
     const View& eye(int k) const { return k ? right : view; }
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
+    std::vector<Item> rocks;                 // asteroids: pieces as the ground's
+    Ground rock;                             // their color (its first tile)
     std::vector<Item> around;                // the ground on all sides, also where the view does not reach
     std::vector<Item> panels, body;          // the display and the menus, one over the other as they come; and the player's own body, which can hide them
     std::vector<Many> many;

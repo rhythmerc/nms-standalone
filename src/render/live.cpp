@@ -156,6 +156,9 @@ void Live::learn(Scene& scene) {
     for (Item& i : scene.meshes) i.radius = learned_->radius(i, find);
     for (Item& i : scene.over) i.radius = learned_->radius(i, find);
     for (Item& i : scene.grounds) i.radius = learned_->ground_radius(i, find);
+    for (Item& i : scene.rocks) i.radius = learned_->ground_radius(i, find) * std::hypot(i.world[0], i.world[1], i.world[2]);
+    static const float larger = std::getenv("NMS_ROCKS") ? std::strtof(std::getenv("NMS_ROCKS"), nullptr) : 1; // to see them from far off, for tests: so many times their size
+    if (larger != 1) for (Item& i : scene.rocks) { i.radius *= larger; for (std::size_t k = 0; k < 12; k++) i.world[k] *= larger; }
     for (Cascade& c : scene.cascades) {
         for (Item& i : c.meshes) i.radius = learned_->radius(i, find);
         for (Item& i : c.grounds) i.radius = learned_->ground_radius(i, find);
@@ -190,6 +193,8 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     }
     if (const auto& p = view.projection; vr() && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]) return; // (a thing alone, for the display: the game draws it, preview() in tools/recomp/runtime/scene.c)
     const List about{context, List::Kind(kind), {}, of_pass(own, call)};
+    if (const char* const at = std::getenv("NMS_VIEWS"); at && about.rocks() && frame_ == std::uint32_t(std::atoi(at))) for (const Item& i : part.grounds)
+        std::fprintf(stderr, "render:   asteroid: %u corners at %.0f %.0f %.0f, axis %.3f %.3f %.3f\n", i.count, double(i.world[12]), double(i.world[13]), double(i.world[14]), double(i.world[0]), double(i.world[1]), double(i.world[2]));
     if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at)) && kind == NMS_MESHES && !about.casts()) for (const NmsEntry& e : entries) { // (what each is, and its pictures)
         const Address m = own.get<Address>(e.entry + 0x60);
         const auto known = part.materials.find(m);
@@ -418,7 +423,7 @@ Live::Frame Live::take() {
         const std::lock_guard hold(next_lock_);
         std::swap(scene, next_), f.sun = sun_, space = space_, of_frame = of_frame_, f.there = eyes_there_;
         if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
-        if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(); // (a menu)
+        if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(), scene.rocks.clear(); // (a menu)
         eyes_known_ = 0;
     }
     const std::lock_guard hold(drawing_);
@@ -432,6 +437,7 @@ Live::Frame Live::take() {
         return f;
     }
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
+    if (!scene.rocks.empty()) scene.rock = ground_of(own, scene.rocks.front().material);
     if (last_ != frame_ || (frame_ + 1) % 8 == 0) { // (it changes slowly)
         const EyeViews views = SceneRenderer::views(scene);
         find_passes();

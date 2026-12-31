@@ -53,7 +53,7 @@ bool wanted(const List& l) {
     if (l.galaxy()) return true;
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
-    return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER"
+    return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER" || l.rocks()
                     : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD" || l.context == "LIT_FRWD_REFR"; // (the last two: glass, the last in VR and where the engine has no MBOIT)
 }
 
@@ -430,6 +430,7 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         if (c == f.cascades.end() || c->view.projection[0] != view.projection[0]) c = f.cascades.insert(c, Cascade{view, {}, {}, {}});
         meshes = &c->meshes, grounds = &c->grounds, many = &c->many;
     } else if (list.around()) grounds = &f.around;
+    else if (list.rocks()) grounds = &f.rocks;
     else f.view = view;
     meshes->insert(meshes->end(), part.meshes.begin(), part.meshes.end());
     many->insert(many->end(), part.many.begin(), part.many.end());
