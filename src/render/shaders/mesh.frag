@@ -63,7 +63,7 @@ void main() {
         const vec3 p = v_world - planet.xyz;
         g.w *= max(sin((eye.w * 0.5 + sin((eye.w + p.x) * 0.7) - sin((0.5 * (p.y + p.z) + eye.w) * 0.3)) * 1.5) * 4.0, 0.0) * forward.w;
     }
-    if (more.y > 0.5) { o_color = vec4(seen(hazed(wide(t.rgb * linear(tint.rgb)) * (1.0 + shining(g.w)), v_world), v_world, sqrt(g.w * 0.25)), gl_FragCoord.z); return; }
+    if (more.y > 0.5) { o_color = vec4(seen(hazed(wide(t.rgb * linear(tint.rgb)) * (1.0 + shining(g.w)), v_world), v_world, sqrt(g.w * 0.25)), sqrt(gl_FragCoord.z)); return; }
     layers = kinds.x, own_lamps = kinds.w;
-    o_color = vec4(lit(t.rgb * linear(tint.rgb), n, v_world, g), gl_FragCoord.z);
+    o_color = vec4(lit(t.rgb * linear(tint.rgb), n, v_world, g), sqrt(gl_FragCoord.z));
 }

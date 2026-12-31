@@ -272,5 +272,5 @@ vec3 laid_over(vec3 c) {
     const vec3 under = 0.2 * (all_round(up.xyz, 0.0) + sun_color.rgb * max(dot(sun.xyz, up.xyz), 0.0));
     return max(shown(toned(under + c)) - shown(toned(under)), 0.0);
 }
-// The alpha of what does so, for a pipeline that keeps the least: the depth of what is behind, below 0, by which the upscaler (shaders/temporal.frag) knows not to trust its history.
-float laid_depth(vec3 c, float behind) { return max(c.r, max(c.g, c.b)) > 0.02 ? -max(behind, 1e-6) : 6e4; }
+// The alpha of what does so, for a pipeline that keeps the least: the square root of the depth of what is behind, below 0, by which the upscaler (shaders/temporal.frag) knows not to trust its history.
+float laid_depth(vec3 c, float behind) { return max(c.r, max(c.g, c.b)) > 0.02 ? -max(sqrt(behind), 1e-4) : 6e4; }

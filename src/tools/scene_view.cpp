@@ -4,7 +4,7 @@
 // NMS_PARTS=1: what each part of the frame draws.
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
-// NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; and NMS_HELD=1: they stand where they are in the last frame, to compare with.
+// NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; NMS_WIND=1: so do the plants; and NMS_HELD=1: they stand where they are in frame 59 (so: the other with 60 frames), and the picture is the plain mean of all frames, to compare with; =2: with the usual blending.
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
@@ -70,11 +70,12 @@ int run(int argc, char** argv) {
     SDL_GPUTexture* const target = SDL_CreateGPUTexture(device, &ti);
     const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4 * eyes), 0};
     SDL_GPUTransferBuffer* const back = SDL_CreateGPUTransferBuffer(device, &bi);
-    const TemporalOptions how;
+    TemporalOptions how;
     const float turn = std::getenv("NMS_TURN") ? std::stof(std::getenv("NMS_TURN")) : 0; // degrees a frame
     std::optional<Swaying> swaying; // so many things
-    const bool held = std::getenv("NMS_HELD") != nullptr;
+    const bool held = std::getenv("NMS_HELD") != nullptr, wind = std::getenv("NMS_WIND") != nullptr;
     if (const char* const n = std::getenv("NMS_SWAY")) swaying.emplace(scene, std::atoi(n));
+    if (held && std::atoi(std::getenv("NMS_HELD")) < 2) how.blend = how.moving = how.fresh = 0.02f, how.clamp = how.trusted = 1e3f; // (the plain mean of all its frames: the true picture)
     Uint64 start = 0;
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
@@ -91,7 +92,8 @@ int run(int argc, char** argv) {
                 std::printf("  %-14s %4d draws, %3d indirect, %.3f M triangles\n", part, w.draws - was.draws, w.indirect - was.indirect, double(w.triangles - was.triangles) / 1e6), was = w;
             };
         } else renderer.part_done = nullptr;
-        if (swaying) swaying->step(scene, held ? frames - 1 : f, held);
+        if (wind) resources.lean(scene, held ? 59 : f, held);
+        if (swaying) swaying->step(scene, held ? 59 : f, held);
         if (turn != 0 && f) { // and the head turns and moves
             const Mat4 pose = gt3r::render::translate({turn * 0.02f * float(f), 0, 0}) * gt3r::render::rotate_y(turn * 0.0174533f * float(f));
             EyeLook left, right;
@@ -102,7 +104,7 @@ int run(int argc, char** argv) {
         }
         const EyeViews views = SceneRenderer::views(scene);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
-        if (swaying) renderer.movers(cmd, scene, resources, temporal, views);
+        if ((swaying || wind) && !held) renderer.movers(cmd, scene, resources, temporal, views);
         temporal.resolve(cmd, views, target, how);
         if (swaying && f + 1 == frames) std::printf("%zu things sway: %.0f%% of the view has the dearer shader\n", swaying->count(), double(temporal.moving_share() * 100));
         if (f + 1 == frames) {

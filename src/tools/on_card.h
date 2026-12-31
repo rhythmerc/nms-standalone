@@ -121,6 +121,26 @@ private:
         if (!bytes.empty()) write(b, 0, bytes);
         return b;
     }
+public:
+    // The wind: each plant leans so far, each at its own moment; and in the last frame.
+    void lean(const nms::Scene& scene, int frame, bool held, float far = 0.12f) {
+        std::vector<std::uint64_t> done;
+        for (const auto& m : scene.many) {
+            if (!m.which || std::ranges::find(done, m.which) != done.end()) continue;
+            done.push_back(m.which);
+            const auto from = capture_.buffer(m.which);
+            std::vector<std::byte> all(from.begin(), from.end());
+            for (std::size_t at = 0; at + 176 <= all.size(); at += 176) {
+                float one[20]; // (mesh.vert's One: x, y, z, four numbers, at)
+                std::memcpy(one, all.data() + at, sizeof one);
+                const auto way = [&](int f, float turn) { return far * std::sin(float(f) * 0.15f + one[16] * 0.7f + one[18] * 0.9f + turn); };
+                one[3] = way(frame, 0), one[7] = way(frame, 1), one[11] = way(held ? frame : frame - 1, 0), one[19] = way(held ? frame : frame - 1, 1);
+                std::memcpy(all.data() + at, one, sizeof one);
+            }
+            if (SDL_GPUBuffer* const b = buffer(m.which)) write(b, 0, all);
+        }
+    }
+private:
     void write(SDL_GPUBuffer* b, std::size_t at, std::span<const std::byte> bytes) {
         upload(bytes, [&](SDL_GPUCopyPass* copy, SDL_GPUTransferBuffer* up) {
             const SDL_GPUTransferBufferLocation from{up, 0};

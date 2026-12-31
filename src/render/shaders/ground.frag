@@ -115,6 +115,6 @@ void main() {
     r.z *= tn.z < 0.0 ? -1.0 : 1.0;
     r = side == 0 ? r.zxy : side == 1 ? r.yzx : r;
     layers = lamps_on.x, own_lamps = lamps_on.y;
-    o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world, vec4(m.rough, 0.0, 0.365, 0.0)), gl_FragCoord.z);
+    o_color = vec4(lit(linear(m.color), normalize(mix(n, r, 0.85)), v_world, vec4(m.rough, 0.0, 0.365, 0.0)), sqrt(gl_FragCoord.z));
 }
 #endif

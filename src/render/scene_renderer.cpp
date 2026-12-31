@@ -982,7 +982,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     // What is drawn, in what order, and which copies at once.
     const auto far = [&](const Item& i) { return gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye); };
-    const auto wanted = [&](const Item& i) { return Wanted{&i, across(width(i), cuts_.detail), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
+    fine_.clear();
+    const auto wanted = [&](const Item& i) { return Wanted{&i, fine_[&i] = across(width(i), cuts_.detail), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
     const bool early = cuts_.nearest_first && cuts_.depth_first;
     rows_ = scene.bones, rows_.resize((rows_.size() + 3) / 4 * 4);
     commands_.clear();
@@ -1091,7 +1092,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr) {
-        const int fine = copies ? copies->across : many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
+        const int fine = copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
         const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
         if (s.known && !s.count) return;
         work.simpler += s.known && when != Depth::First ? copies ? int(copies->count) : 1 : 0;
@@ -1275,7 +1276,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mover_pipeline(const Mesh& mesh, bool sk
 void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const EyeViews& views) {
     std::vector<const Item*> all;
     const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)
-    for (const Item& i : scene.meshes) if (i.count && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
+    for (const Item& i : scene.meshes) if (i.count && fine_.contains(&i) && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
     moving = int(all.size());
     std::vector<gt3r::render::Ball> where;
     for (const Item* i : all) if (i->radius > 0) where.push_back({{i->world[12], i->world[13], i->world[14]}, i->radius});
@@ -1293,14 +1294,23 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             const MoverBlock block{i->world, i->was, {i->bones, i->bones + i->bone_rows, 0, 0}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             if (i->bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &rows_there_.buffer, 1);
-            const SDL_GPUBufferBinding v[] = {{resources.buffer(i->mesh.places), 0}, {resources.buffer(i->mesh.vertices), 0}}, x{resources.buffer(i->mesh.indices), 0};
+            const SDL_GPUBufferBinding v[] = {{resources.buffer(i->mesh.places), 0}, {resources.buffer(i->mesh.vertices), 0}};
+            // (The very triangles that were drawn: else their depths are not the frame's, and what moves is not found again.)
+            const int fine = fine_.at(i);
+            const Resources::Simpler s = fine ? resources.simpler(*i, fine) : Resources::Simpler{};
+            if (s.known && !s.count) continue;
+            const std::uint32_t count = s.known ? s.count : i->count;
+            const SDL_GPUBufferBinding x{s.known ? s.indices : resources.buffer(i->mesh.indices), 0};
             SDL_BindGPUVertexBuffers(pass, 0, v, 2);
             SDL_BindGPUIndexBuffer(pass, &x, i->wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
-            SDL_DrawGPUIndexedPrimitives(pass, i->count, 1, 0, 0, 0), work.draws++, work.triangles += i->count / 3;
+            SDL_DrawGPUIndexedPrimitives(pass, count, 1, s.first, 0, 0), work.draws++, work.triangles += count / 3;
         }
         if (sways) for (const Many& m : scene.many) { // (which of them are near, and lean otherwise than in the last frame, only the card knows)
             SDL_GPUBuffer* const more[] = {resources.buffer(m.which), resources.buffer(m.numbers)};
-            SDL_GPUBuffer *const places = resources.buffer(m.item.mesh.places), *const indices = resources.buffer(m.item.mesh.indices), *const arguments = resources.buffer(m.arguments);
+            const auto f = fine_.find(&m.item);
+            const Resources::Simpler s = f != fine_.end() && f->second ? resources.simpler(m.item, f->second) : Resources::Simpler{};
+            if (s.known && !s.count) continue;
+            SDL_GPUBuffer *const places = resources.buffer(m.item.mesh.places), *const indices = s.known ? s.indices : resources.buffer(m.item.mesh.indices), *const arguments = resources.buffer(m.arguments);
             if (!m.item.count || !more[0] || !more[1] || !places || !indices || !arguments) continue;
             if (SDL_GPUGraphicsPipeline* const p = mover_pipeline(m.item.mesh, false, true); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
             const MoverBlock block{m.item.world, {m.moved[0], m.moved[1], m.moved[2], cuts_.sway}, {m.numbers_at / 4, 0, 0, 0}};
@@ -1309,7 +1319,8 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             const SDL_GPUBufferBinding v{places, 0}, x{indices, 0};
             SDL_BindGPUVertexBuffers(pass, 0, &v, 1);
             SDL_BindGPUIndexBuffer(pass, &x, m.item.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
-            SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, m.arguments_at, 1), work.indirect++;
+            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, m.seen, s.first, 0, m.first), work.draws++, work.triangles += int(s.count / 3 * m.seen);
+            else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, m.arguments_at, 1), work.indirect++;
         }
     }, where);
 }

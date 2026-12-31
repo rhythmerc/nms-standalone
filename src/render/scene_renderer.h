@@ -54,7 +54,7 @@ struct Cuts {
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
     int msaa = 1;               // samples a pixel, 2 or 4 (with lean): instead of the upscaler
-    float sway = 12;            // plants no more meters away are looked at for how the wind moved them, for the upscaler; 0: none, and those that sway are a blur
+    float sway = 30;            // plants no more meters away are looked at for how the wind moved them, for the upscaler; 0: none, and those that sway are a blur
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
@@ -132,6 +132,7 @@ private:
     SDL_GPUTextureFormat format_;
     SDL_GPUShader *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
+    std::unordered_map<const Item*, int> fine_; // what draw() drew, and how finely (across()), for movers() after it
     SDL_GPUTexture* samples_[3]{}; // with msaa: colors, what is bright, depth
     SDL_GPUGraphicsPipeline* unsampled_ = nullptr;
     SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr, *cover_frag_ = nullptr; // Cuts::dark, Cuts::msaa
