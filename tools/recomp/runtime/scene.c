@@ -204,7 +204,8 @@ void textures_said(FILE* f) { // for NMS_MEMORY: all of the game's: bytes, the s
     }
 }
 // A request is needed until the size is there: while its loader is busy the game turns it down. After that each one loads the same file again: asked for each frame all the same, it read 200 MB
-// a second from the archives for as long as one stood still. So as long as a texture has less than it should, each frame, and after some seconds without a change (its file has no more) now and then.
+// a second from the archives for as long as one stood still. One the game paints itself is painted anew, some twenty passes each time.
+// So as long as a texture has less than it should, every 16th frame, and after some seconds without a change (there is no more of it) hardly ever.
 extern int quality_left_out; // quality.c
 static int worth_asking(uint32_t number, uint32_t round) {
     static struct { uint64_t is; uint32_t since; int16_t had; } asked[NUMBERS];
@@ -213,11 +214,10 @@ static int worth_asking(uint32_t number, uint32_t round) {
     const int has = (int16_t)rd16(t + 0x25a), should = (int16_t)rd16(t + 0x3e8) + quality_left_out; // (levels left out)
     if (asked[number].is != t || asked[number].had != has) asked[number].is = t, asked[number].had = (int16_t)has, asked[number].since = round;
     const uint32_t waited = round - asked[number].since;
-    return has > (should > 0 ? should : 0) && (waited < 600 || !((waited + number) % 1024));
+    return has > (should > 0 ? should : 0) && !((waited + number) % (waited < 600 ? 16 : 1024));
 }
 void scene_textures(const CPU* c) {
     static uint32_t textures[NOTED], from, round;
-    if (getenv("NMS_NO_ASKS")) return; // (for tests)
     for (uint32_t k = 0; render && k < NMS_ASKS; k++) { const uint64_t of = render->asks(k); if (of && rd32(of + 8) == 7) note_texture(of); else note_textures(of); }
     pthread_mutex_lock(&noted.lock);
     const uint32_t n = noted.count;
@@ -236,6 +236,23 @@ void scene_textures(const CPU* c) {
     }
 }
 
+// The plants' lists have an entry for each patch of ground they stand on, all with the same draw: by what tells draws apart, the first of each. (In the renderer they would be found alike only
+// after most of the work.) NMS_ALIKE=1 does the work for all, and says which was not alike after all.
+typedef struct { uint32_t round, first; uint64_t e; uint8_t flat; } Alike;
+static int alike(uint64_t e, uint64_t group, uint32_t n, uint32_t* first) {
+    enum { ROOM = 4096 };
+    static __thread Alike* seen;
+    static __thread uint32_t round;
+    if (!seen && !(seen = calloc(ROOM, sizeof *seen))) return 0;
+    if (!n) round++;
+    const uint8_t flat = rd8(group + 0xcc) == 0xff;
+    for (uint32_t k = (rd32(e + 0xf4) * 2654435761u ^ rd32(e + 0xf0) * 40503u) >> 20, left = 64; left; k = (k + 1) % ROOM, left--) {
+        Alike* const s = &seen[k];
+        if (s->round != round) { *s = (Alike){round, n, e, flat}; return 0; }
+        if (rd64(s->e + 0xf0) == rd64(e + 0xf0) && s->flat == flat && rd64(s->e + 0xc0) == rd64(e + 0xc0) && rd64(s->e + 0x60) == rd64(e + 0x60) && rd64(s->e + 0x6c) == rd64(e + 0x6c) && !memcmp((void*)s->e, (void*)e, 64)) { *first = s->first; return 1; }
+    }
+    return 0;
+}
 static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that draws the list
     static __thread NmsEntry* entries;
     static __thread uint32_t room;
@@ -245,15 +262,26 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
     const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
     const uint32_t count = rd32(list + 0x50);
     if (count > room) { room = count + count / 2, entries = realloc(entries, room * sizeof *entries); if (!entries) stop(c, "no memory for a list", count); }
+    static int check = -1;
+    if (check < 0) check = getenv("NMS_ALIKE") != NULL;
     uint32_t n = 0;
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t k = order ? rd32(order + 4 * i) : i;
         const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = no_mesh(kind) ? 0 : rd64(e + 0xc0);
         if (!no_mesh(kind) && !geometry) continue;
+        uint32_t first = 0;
+        const int again = kind == MANY_OF_ONE && (!has_many(e) || alike(e, more, n, &first));
+        if (again && !(check && has_many(e))) continue;
         const Geometry g = kind == PARTICLES || kind == EMITTERS || kind == LINES || kind == PATHS ? (Geometry){0} : kind == STARS ? stars_of(more) : geometry_of(c, e, geometry, more);
         note_textures(rd64(kind == PARTICLES ? more + 0xe0 : kind == EMITTERS ? more + 0x190 : kind == LINES || kind == PATHS || kind == STARS ? more + 0x40 : e + 0x60));
         entries[n] = (NmsEntry){e, more, g.vertices, g.second, g.indices, {0}};
-        if (kind == MANY_OF_ONE) { if (!has_many(e)) continue; entries[n].many = many_of(e, more, call); }
+        if (kind == MANY_OF_ONE) entries[n].many = many_of(e, more, call);
+        if (again) {
+            static _Atomic uint32_t same, other;
+            const int is = !memcmp(&entries[n].many, &entries[first].many, sizeof entries->many) && entries[n].vertices == entries[first].vertices && entries[n].indices == entries[first].indices && entries[n].places == entries[first].places;
+            if ((is ? ++same + other : ++other + same) % 100000 == 0) fprintf(stderr, "scene: %u alike, %u not\n", same, other);
+            continue;
+        }
         if (kind == EMITTERS || kind == LINES || kind == PATHS) entries[n].many = moved_by(call);
         n++;
     }
