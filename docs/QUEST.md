@@ -198,6 +198,10 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **Waiting for a lock**: Havok's queue of tasks has a lock its threads only ever try for. Whoever has it can lose its core for a millisecond and more, and the others then burned 13.7 ms of the processors' time a frame. After 20 us
   they now sleep between tries (`guest_pause_lock()`; the lifter marks such loops, `lift_all.py`): 82 ms of the processors' time a frame became 69, a frame 30.5 ms became 29 (`home-cpu`). `NMS_PAUSES=1` says how long each of the game's
   loops waits; `NMS_LOCKS=0,20` takes turns, 500 frames each, between never sleeping and after 20 us.
+- **The game's own loops, too**: its drawing thread waits for its simulation, and that for its jobs, by looking again and again whether they are done, some with `Sleep(0)`, some without even a pause. A third of the first's
+  time and 40% of the second's went there, on cores the jobs could have used. They now sleep between looks after 20 us (`guest_idle()`; `WAITS` in `lift_all.py`), and a look at one event does without the lock all waits share.
+  `home-cpu`, in turns within one run, this and the locks above against neither: 27.8 ms a frame against 29.4 to 33.2, 58 to 60 ms of the processors' time against 79 to 91; walking 29.0 to 30.0 against 33.5 to 37.2.
+  Then the GPU has as little to spare: walking there 21 to 24 ms and 2.7 of the game's, at half size and shown at 1680 x 1760.
 - **Far depth**: this GPU makes half floats below 6.1e-5 zero. With the near plane at 0.1 m that is all beyond 1.6 km, so the scene's alpha holds the square root of the depth.
 - **Judging the upscaler on the PC**: `scene_view` with `NMS_WIND=1` leans the plants, `NMS_HELD=1` holds the view and takes the mean of all frames (the true picture), `NMS_HELD=2` holds it with the usual blending.
 - **Steering a running game**: `NMS_HANDS=@<file>` reads the script from a file again whenever it changes, its frames counted from then; `head.left` and `head.up` turn the head. `NMS_SLOW=<frames a second>@<frame>` has the PC's
