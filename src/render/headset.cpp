@@ -52,15 +52,17 @@ bool Headset::next(NmsHeadset* to) {
     for (int k = 0; k < 2; k++) if (Shake& v = shakes_[k]; v.seconds > 0) s.vibrate(k, v.how_much, v.hz, v.seconds), v = {};
     if (!s.eyes_valid()) return false;
 
-    const Mat4 head = from_floor(s.head().matrix());
-    head_ = head;
+    // With scripted hands (NMS_HANDS) the game is told of a head that stays where the PC's made-up one is: they are aimed from there, and the headset may lie on a table.
+    static const bool scripted = std::getenv("NMS_HANDS") != nullptr;
+    const Mat4 real = from_floor(s.head().matrix()), head = scripted ? from_floor(Mat4{}) : real;
+    head_ = real;
     rows(head, to->head);
     to->hz = float(1 / s.frame_interval()), to->on = 1, to->shown_at = s.display_time();
     for (int k = 0; k < 2; k++) {
         const gt3r::xr::Eye& e = s.eye(k);
         const float t[4] = {e.tan_left, e.tan_right, e.tan_up, e.tan_down};
         std::copy(t, t + 4, to->tangents[k]);
-        rows(inverse(head) * from_floor(e.pose.matrix()), to->eye[k]);
+        rows(inverse(real) * from_floor(e.pose.matrix()), to->eye[k]);
         NmsHand& h = to->hand[k];
         h = {};
         gt3r::xr::Pose hold_, aim;

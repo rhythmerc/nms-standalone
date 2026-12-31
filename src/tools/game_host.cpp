@@ -50,7 +50,8 @@ int host_game(const std::filesystem::path& files, const std::vector<std::string>
     if (failed) return std::printf("host: no thread for the game\n"), 1;
     while (!ended) {
         SDL_Event event;
-        while (SDL_WaitEventTimeout(&event, 100)) if (event.type == SDL_EVENT_QUIT) std::printf("host: closed\n"), std::fflush(nullptr), _exit(0); // (the game has its own way to end; it saves when it wants to)
+        while (SDL_PollEvent(&event)) if (event.type == SDL_EVENT_QUIT) std::printf("host: closed\n"), std::fflush(nullptr), _exit(0); // (the game has its own way to end; it saves when it wants to)
+        SDL_Delay(10); // (not SDL_WaitEventTimeout(): on Android it looks again and again without a pause, and took a whole core from the game)
     }
     return 0;
 }

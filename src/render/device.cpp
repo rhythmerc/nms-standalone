@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
@@ -340,8 +341,9 @@ void open() {
     if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         gt3r::render::GpuOptions options;
         options.msaa = 1, options.vsync = false, options.multiview = true;
-        options.debug = SDL_getenv("NMS_VALIDATE") != nullptr;
-        if (const char* v = SDL_getenv("NMS_VR"); v && !SDL_strcmp(v, "xr")) options.xr = options.xr_multiview = true; // (through the OpenXR runtime)
+        options.debug = std::getenv("NMS_VALIDATE") != nullptr;
+        // (Not SDL_getenv: SDL keeps the environment as it found it, and on a headset the app adds to it later.)
+        if (const char* v = std::getenv("NMS_VR"); v && !SDL_strcmp(v, "xr")) options.xr = options.xr_multiview = true; // (through the OpenXR runtime)
         made = gt3r::render::GpuContext::create(nullptr, options);
     }
     if (!made) std::fprintf(stderr, "render: no device: %s\n", SDL_GetError());

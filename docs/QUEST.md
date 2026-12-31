@@ -174,7 +174,15 @@ has only what the game's camera saw, so write one down with a wide camera (`FoVO
 
 ## The game itself
 
-**Not run on a headset yet.** What there is:
+**It runs on a Quest 3** (first on 2026-12-30): logos, notice, menu at 27.8 ms (36 a second) with the real controllers and head tracking, the flight through the galaxy while it loads at 38-55 ms, and the planet's first frames. There Android ends it (31 December): it allows an app 6.58 GB,
+processor and graphics together, and landing takes more. In the galaxy just before: 5.3 GB, of which graphics 2.5 (the game's blocks 2.0) and the game's own memory and the rest 2.8.
+
+- **Memory filled by itself** until `buffers_kinds` in `runtime/vulkan.c`: the game copies its textures by way of the first kind of memory the processor can write, and on this headset no buffer may be in that one. Each such copy failed, left its buffer behind, and was tried again: some 5 a frame.
+- **The game's own pipelines** (`runtime/pipelines.c`) are made at the first draw that is seen, and the driver's work is kept in `home/pipelines.cache`: 116 of them took 15.3 s the first time, 1.4 s the second.
+- **By itself, without anyone wearing it**: `NMS_HANDS` scripts the controllers as on the PC, and then the game is told of a head that stays where the PC's made-up one is. `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps the headset awake on a table.
+- **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
+
+What there is:
 
 - `tools/recomp/arm.sh out/all` compiles the lifted code (188 MB of objects), `tools/recomp/quest.sh out/all` links it with the runtime: `out/all/quest/libnms.so`, 157 MB. It is made from the game: it goes to your own headset beside the game's files, never into the app or the repository.
 - What a PC and the headset do differently is in `runtime/machine.c`: the processor's identity (SSE4.2, no more), rounding, the way up the stack, fibers. Reads and writes across 16 bytes: `unaligned.h`.

@@ -4,9 +4,9 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd); out=$1
 ls "$PWD/$out"/obj/*.o > "$out/objects"
 [ "$out/table.o" -nt "$out/src/table.c" ] || clang -O1 -w -c "$out/src/table.c" -o "$out/table.o"
-for f in pc machine kernel runtime files cpplib more steam vulkan frame passes scene window offline vr pools quality card watch; do
+for f in pc machine kernel runtime files cpplib more steam vulkan frame passes scene window offline vr pools quality card pipelines watch; do
     clang -O2 -g -Wall -Wno-unused-function -fno-strict-aliasing -I "$here/runtime" -I "$here/../../third_party/vulkan" -c "$here/runtime/$f.c" -o "$out/$f.o" &
     jobs="$jobs $!"
 done
 for j in $jobs; do wait "$j"; done
-clang "$out/pc.o" "$out/machine.o" "$out/kernel.o" "$out/runtime.o" "$out/files.o" "$out/cpplib.o" "$out/more.o" "$out/steam.o" "$out/vulkan.o" "$out/frame.o" "$out/passes.o" "$out/scene.o" "$out/window.o" "$out/offline.o" "$out/vr.o" "$out/pools.o" "$out/quality.o" "$out/card.o" "$out/watch.o" "$out/table.o" @"$out/objects" -lm -lpthread -ldl -Wl,--wrap=M_14190EF50,--wrap=M_1419E2C60,--wrap=M_141988F70,--wrap=M_141988F80,--wrap=M_14195DAF0,--wrap=M_14196F4B0,--wrap=M_1419C05D0,--wrap=M_1419DF790 -Wl,--wrap=M_141994FC0 -Wl,--wrap=N_142C58D30,--wrap=N_142C585D0,--wrap=N_141884DC0 -o "$out/nms_pc"
+clang "$out/pc.o" "$out/machine.o" "$out/kernel.o" "$out/runtime.o" "$out/files.o" "$out/cpplib.o" "$out/more.o" "$out/steam.o" "$out/vulkan.o" "$out/frame.o" "$out/passes.o" "$out/scene.o" "$out/window.o" "$out/offline.o" "$out/vr.o" "$out/pools.o" "$out/quality.o" "$out/card.o" "$out/pipelines.o" "$out/watch.o" "$out/table.o" @"$out/objects" -lm -lpthread -ldl -Wl,--wrap=M_14190EF50,--wrap=M_1419E2C60,--wrap=M_141988F70,--wrap=M_141988F80,--wrap=M_14195DAF0,--wrap=M_14196F4B0,--wrap=M_1419C05D0,--wrap=M_1419DF790 -Wl,--wrap=M_141994FC0 -Wl,--wrap=N_142C58D30,--wrap=N_142C585D0,--wrap=N_141884DC0 -o "$out/nms_pc"

@@ -12,6 +12,7 @@
 #include "../../../src/render/render.h"
 #include "scene.h"
 #include "card.h"
+#include "pipelines.h"
 int passes_wanted(void); // passes.c
 void passes_note(CPU* c, const char* name);
 void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
@@ -300,13 +301,14 @@ static void v_framebuffer(CPU* c) {
 }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
+    pipelines_begin(A(0));
     set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && is_unseen((uint64_t)i->pInheritanceInfo->framebuffer));
     v_any(c);
 }
 static void v_pass(CPU* c) { set_unseen(A(0), is_unseen((uint64_t)P(VkRenderPassBeginInfo, 1)->framebuffer)); v_any(c); }
 static void v_pass_end(CPU* c) { const uint64_t to = A(0); v_any(c); set_unseen(to, 0); }
 // (Only draws: the buffers that are part of such a pass must still be executed. In them the game begins and ends the queries it counts pixels with, and reading one that never began hangs the card.)
-static void v_draw(CPU* c) { if (!is_unseen(A(0))) v_any(c); }
+static void v_draw(CPU* c) { if (!is_unseen(A(0)) && pipelines_draw(A(0))) v_any(c); }
 
 static void v_image(CPU* c) {
     if (!scene_wanted() && !render && !passes_wanted() && !memory_wanted()) { v_any(c); return; }
@@ -510,6 +512,7 @@ static void v_present(CPU* c) {
     scene_textures(c);
     if (frame_recording()) frame_shown(frame);
     if (memory_wanted() && !(frame % 500)) memory_shown(frame);
+    if (!(frame % 500)) pipelines_said();
     if (frame == 1 || !(frame % 100)) {
         static struct timespec was;
         struct timespec t;
@@ -545,9 +548,41 @@ static void v_present(CPU* c) {
     GIVE((uint32_t)r);
 }
 
+// The game copies its textures by way of the first kind of memory the processor can write, without asking whether a buffer may be in it. On the Quest 3 a buffer may not (4, where 0 and 6 are allowed): each
+// such texture then stayed small, was tried again every few frames, and left the buffer made for it behind (some 5 a frame, until the memory was full). So kinds no buffer can be in are not said to be writable.
+static uint32_t buffers_kinds(VkPhysicalDevice of) {
+    static VkPhysicalDevice known;
+    static uint32_t kinds;
+    static pthread_mutex_t asking = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&asking);
+    if (known != of) { // (only a device can say it, and the game asks before there is one)
+        const float one = 1;
+        const VkDeviceQueueCreateInfo q = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &one};
+        VkDevice d;
+        VkBuffer b;
+        known = of, kinds = ~0u;
+        if (!HOST(vkCreateDevice)(of, &(VkDeviceCreateInfo){VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .queueCreateInfoCount = 1, .pQueueCreateInfos = &q}, NULL, &d)) {
+            if (!HOST(vkCreateBuffer)(d, &(VkBufferCreateInfo){VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 65536, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT}, NULL, &b)) {
+                VkMemoryRequirements need;
+                HOST(vkGetBufferMemoryRequirements)(d, b, &need), kinds = need.memoryTypeBits;
+                HOST(vkDestroyBuffer)(d, b, NULL);
+            }
+            HOST(vkDestroyDevice)(d, NULL);
+        }
+        fprintf(stderr, "vulkan: buffers may be in kinds %#x of memory\n", kinds);
+    }
+    const uint32_t k = kinds;
+    pthread_mutex_unlock(&asking);
+    return k;
+}
+static void only_buffers(VkPhysicalDevice of, VkPhysicalDeviceMemoryProperties* m) {
+    const uint32_t kinds = buffers_kinds(of);
+    for (uint32_t k = 0; k < m->memoryTypeCount; k++) if (!(kinds >> k & 1) && m->memoryTypes[k].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) m->memoryTypes[k].propertyFlags = 0;
+}
 static void v_memory(CPU* c) { // NMS_CARD=<MB>: how much memory the card is said to have
     VkPhysicalDeviceMemoryProperties* m = P(VkPhysicalDeviceMemoryProperties, 1);
     HOST(vkGetPhysicalDeviceMemoryProperties)(P(void, 0), m);
+    only_buffers(P(void, 0), m);
     const char* s = getenv("NMS_CARD");
     for (uint32_t k = 0; s && k < m->memoryHeapCount; k++) if (m->memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && m->memoryHeaps[k].size > strtoull(s, NULL, 10) << 20) m->memoryHeaps[k].size = strtoull(s, NULL, 10) << 20;
 }
@@ -557,6 +592,7 @@ static void v_memory2(CPU* c) { // (with what is left of it, as VK_EXT_memory_bu
     if (!card_has("VK_EXT_memory_budget")) m->pNext = NULL; // (left as the game had it, as by a card that does not know it)
     HOST(vkGetPhysicalDeviceMemoryProperties2)(P(void, 0), m);
     m->pNext = more;
+    only_buffers(P(void, 0), &m->memoryProperties);
     const char* s = getenv("NMS_CARD");
     const uint64_t most = s ? strtoull(s, NULL, 10) << 20 : ~0ull;
     for (uint32_t k = 0; s && k < m->memoryProperties.memoryHeapCount; k++) if (m->memoryProperties.memoryHeaps[k].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && m->memoryProperties.memoryHeaps[k].size > most) {
@@ -586,7 +622,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
     {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
-static Import* own_of(const char* name) { Import* const like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
+static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {
     const char* name = import_name(import_now());
     Import* does = own_of(name);

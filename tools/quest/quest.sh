@@ -54,7 +54,7 @@ game|code)
       find . -type f | while read -r name; do adb push "$name" "$DIR/home/${name#./}" < /dev/null; done)
     set -- code "$4"
   fi
-  adb push "$2" "$DIR/libnms.so.part" && adb shell "mv '$DIR/libnms.so.part' '$DIR/libnms.so' && chmod -R a+rwX '$DIR'"
+  adb push "$2" "$DIR/libnms.so.part" && adb shell "mv '$DIR/libnms.so.part' '$DIR/libnms.so' && chmod -R a+rwX '$DIR/game' '$DIR/home' '$DIR/record' '$DIR/libnms.so' 2>/dev/null || true"
   ;;
 play)
   shift
