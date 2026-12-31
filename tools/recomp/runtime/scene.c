@@ -3,6 +3,7 @@
 // The functions stand in the lifted code's table; the linker puts ours there (pc.sh, --wrap), which call the game's own.
 #define _GNU_SOURCE
 #include "windows.h"
+#include <unistd.h>
 #include <sys/uio.h>
 #include <unistd.h>
 #include "scene.h"
@@ -392,6 +393,9 @@ static void space_of(uint64_t call) { // what the sky behind the air was just dr
 // while an eye's sees more to one side and what is for both eyes has none.
 uint32_t vulkan_frame(void);
 static _Atomic uint32_t previewed; // the last frame with one, plus 1
+static _Atomic uint32_t late; // the last frame that drew one among the world's passes, plus 1: then those are carried out, too
+int vulkan_in_world(void);
+int previews_late(void) { const uint32_t l = late; return l && vulkan_frame() < l + 4; }
 int previews_on(void) { const uint32_t p = previewed; return p && vulkan_frame() < p + 4; }
 static int preview(uint64_t call) {
     const float* p = (const float*)(uintptr_t)(call + 0x250 + 0x8e0); // (src/scene/items.cpp: view_of)
@@ -399,7 +403,7 @@ static int preview(uint64_t call) {
 }
 static int unseen(CPU* c) {
     if (!dropping()) return 0;
-    if (preview(A(7))) { previewed = vulkan_frame() + 1; return 0; }
+    if (preview(A(7))) { previewed = vulkan_frame() + 1; if (vulkan_in_world()) late = previewed; return 0; }
     static const char* const lists[] = {"LIT_DEFER", "LIT_DEFER_ZE", "LIT_DEFER_INSTANCE", "LIT_DEFER_ZE_INSTANCE", "LIT_DEFER_N_FACING", "LIT_DEFER_STC_T_SPLIT", "LIT_DEF_F_STC_T_SPLIT", "SHADOW_FADE", "SHADOW_INSTANCE_FADE",
         "DEPTHONLY_DEFER", "DEPTHONLY_DEFER_INSTANCE", "DEPTHONLY_FRWRD", "LIT_FORWARD", "LIT_FRWD_REFR", "LIT_FRWD_NS_NP", "REFL_DUALP_GGX", "HEAVYAIR_SOFT", "TRANSLUCENT_SOFT", "TRNSLCNT_ADDITIVE"};
     for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) if (!strncmp(P(char, 1), lists[i], 32)) return 1;

@@ -224,8 +224,9 @@ static void v_buffer(CPU* c) {
 // ---- What nobody sees: with our renderer in VR, what only the game's own view of the world is made of. Its pictures (both eyes beside each other, also at half and a quarter of the size;
 // shadows; the fog's volume) share one piece of memory, all from its start, and the passes that draw into them alone are empty. NMS_GAME_DRAWS=1: as the game has it.
 // But it draws the figures behind its menus into its view, too, and from there into the display. So that has memory of its own (SOMETIMES), and its passes are carried out while there is such a one (scene.c).
-enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2 };
-int previews_on(void); // scene.c
+// Of its frame only the first part is for that: the world comes after the last of these figures, and begins with the pass that draws into most pictures at once (WORLD).
+enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2, WORLD = 3 };
+int previews_on(void), previews_late(void); // scene.c
 static struct { _Atomic uint64_t of; _Atomic uint8_t is; } unseen[UNSEEN]; // images, their views, framebuffers; command buffers while such a pass is in them
 static pthread_mutex_t unseeing = PTHREAD_MUTEX_INITIALIZER;
 static int is_unseen(uint64_t h) {
@@ -312,9 +313,12 @@ static void v_framebuffer(CPU* c) {
     int all = i->attachmentCount > 0 && !(i->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT);
     for (uint32_t k = 0; all && k < i->attachmentCount; k++) { const int one = is_unseen((uint64_t)i->pAttachments[k]); all = one ? one > all ? one : all : 0; }
     v_any(c);
-    if (!(uint32_t)c->rax) set_unseen(rd64(to), all);
+    if (!(uint32_t)c->rax) set_unseen(rd64(to), all == SOMETIMES && i->attachmentCount > 5 ? WORLD : all);
 }
-static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is == SOMETIMES && !previews_on()); }
+uint32_t vulkan_frame(void);
+static _Atomic uint32_t world_begun; // the last frame whose world's first pass has begun, plus 1
+int vulkan_in_world(void) { return world_begun == vulkan_frame() + 1; }
+static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && (!previews_on() || (!previews_late() && (is == WORLD || vulkan_in_world())))); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
@@ -325,6 +329,7 @@ static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = 
 static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind), pass_to(VkCommandBuffer b);
 static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
+    if (is_unseen((uint64_t)i.framebuffer) == WORLD) world_begun = vulkan_frame() + 1;
     const int hidden = hidden_now((uint64_t)i.framebuffer);
     set_unseen(A(0), hidden);
     if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
@@ -517,7 +522,13 @@ static void pass_to(VkCommandBuffer b) {
     pthread_mutex_unlock(&parting);
     HOST(vkCmdWriteTimestamp)(b, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, parts.pool, 2 * k + 1);
 }
+// NMS_TIMES=3: also every pass of each 500th frame by itself, in the order the card did them (that of NMS_PASSES).
+static struct { uint64_t from, to; uint32_t w, h; int kind; } single[1024];
+static int sooner(const void* a, const void* b) { const uint64_t x = *(const uint64_t*)a, y = *(const uint64_t*)b; return x < y ? -1 : x > y; }
 static void parts_shown(uint32_t frame) {
+    static int each = -1;
+    static uint32_t singles;
+    if (each < 0) each = getenv("NMS_TIMES") && atoi(getenv("NMS_TIMES")) > 2;
     static struct { uint32_t w, h, count; int kind; double ms; } all[SORTS];
     static uint32_t n, lost;
     if (!parts.pool) return;
@@ -527,6 +538,7 @@ static void parts_shown(uint32_t frame) {
         const uint32_t k = parts.read % PASSES;
         uint64_t t[2];
         if (HOST(vkGetQueryPoolResults)(device, parts.pool, 2 * k, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { lost++; continue; }
+        if (each && parts.of[k].frame % 500 == 0 && singles < 1024) single[singles].from = t[0], single[singles].to = t[1], single[singles].w = parts.of[k].w, single[singles].h = parts.of[k].h, single[singles++].kind = parts.of[k].kind;
         uint32_t j = 0;
         while (j < n && (all[j].w != parts.of[k].w || all[j].h != parts.of[k].h || all[j].kind != parts.of[k].kind)) j++;
         if (j == SORTS) continue;
@@ -534,6 +546,12 @@ static void parts_shown(uint32_t frame) {
         all[j].count++, all[j].ms += t[1] > t[0] ? (double)(t[1] - t[0]) * times.unit : 0;
     }
     pthread_mutex_unlock(&parting);
+    if (singles && frame % 500 == 20) {
+        qsort(single, singles, sizeof *single, sooner);
+        for (uint32_t k = 0; k < singles; k++) fprintf(stderr, "vulkan: pass %u of frame %u: %s%ux%u %.3f ms, begun at %.3f\n", k, frame - 20, single[k].kind == 2 ? "compute " : single[k].kind ? "unseen " : "", single[k].w, single[k].h,
+            (double)(single[k].to - single[k].from) * times.unit, (double)(single[k].from - single[0].from) * times.unit);
+        singles = 0;
+    }
     if (frame % 100) return;
     fprintf(stderr, "vulkan: passes to frame %u, a frame (%u without times):", frame, lost);
     for (int m = 0; m < 14; m++) {

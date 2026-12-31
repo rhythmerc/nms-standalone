@@ -209,6 +209,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   Then the display once instead of once for each eye: 1.7 ms (22.6 to 20.9). What is left of it costs 1.1.
 - **When half size is not enough** (`strain_` in `src/render/live.h`): first what is shown goes from 120% of the headset's size to 100%, which the upscaler and the display's pass both go by (3.0 ms, 22.6 to 19.5, measured twice in turn),
   then the small things go. On foot frames take 28 to 39 ms, the slowest where new ground comes; before all this it was 40 to 65.
+- **A menu with a thing in it** (the inventory; `runtime/vulkan.c`, WORLD): for that figure the game's own view is drawn again, but only up to the world's first pass. With the world, which nobody sees, the game's part of the card's time was 18.8 ms; now 7.0,
+  3.6 of it the menu itself. Frames there still take 30 to 38 ms: the thread that presents needs 29.6 of them. `NMS_TIMES=3` lists every pass of each 500th frame.
+- **A cockpit in space** (2026-12-31, sitting still): 36 a second at 0.825 of the headset's size.
 - **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
   the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
 
