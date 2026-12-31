@@ -4,6 +4,7 @@
 //   NMS_RENDER=1: with our renderer (src/render, out/render/libnms_render.so or the file named): it makes the device, the game's pictures are its own, and it draws the engine's lists each frame
 //   NMS_SHOT=<n,n,...> NMS_SHOTS=<folder>: those frames are written there as pictures (.ppm)
 #define _GNU_SOURCE
+#include "machine.h"
 #include "windows.h"
 #include <dlfcn.h>
 #include <time.h>
@@ -646,7 +647,7 @@ static void v_present(CPU* c) {
     if (frame_recording()) frame_shown(frame);
     if (memory_wanted() && !(frame % 500)) memory_shown(frame);
     textures_kept(frame);
-    if (!(frame % 500)) pipelines_said();
+    if (!(frame % 500)) pipelines_said(), pauses_said(500);
     if (frame == 1 || !(frame % 100)) {
         static struct timespec was;
         struct timespec t;

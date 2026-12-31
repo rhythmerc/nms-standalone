@@ -195,6 +195,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **The game's own pipelines** (`runtime/pipelines.c`) are made at the first draw that is seen, and the driver's work is kept in `home/pipelines.cache`: 116 of them took 15.3 s the first time, 1.4 s the second.
 - **What a figure drawn alone costs**: one that the game draws in each frame among its world's passes (its camera looks straight ahead) has all of those carried out, 10 ms and more of the card's time a frame. Only wide
   cameras count: square ones are drawn once (what the visor found), before the world. The log says `a thing alone among the world's passes` where one begins; `NMS_ALONE=1` lists all such cameras.
+- **Waiting for a lock**: Havok's queue of tasks has a lock its threads only ever try for. Whoever has it can lose its core for a millisecond and more, and the others then burned 13.7 ms of the processors' time a frame. After 20 us
+  they now sleep between tries (`guest_pause_lock()`; the lifter marks such loops, `lift_all.py`): 82 ms of the processors' time a frame became 69, a frame 30.5 ms became 29 (`home-cpu`). `NMS_PAUSES=1` says how long each of the game's
+  loops waits; `NMS_LOCKS=0,20` takes turns, 500 frames each, between never sleeping and after 20 us.
 - **Far depth**: this GPU makes half floats below 6.1e-5 zero. With the near plane at 0.1 m that is all beyond 1.6 km, so the scene's alpha holds the square root of the depth.
 - **Judging the upscaler on the PC**: `scene_view` with `NMS_WIND=1` leans the plants, `NMS_HELD=1` holds the view and takes the mean of all frames (the true picture), `NMS_HELD=2` holds it with the usual blending.
 - **Steering a running game**: `NMS_HANDS=@<file>` reads the script from a file again whenever it changes, its frames counted from then; `head.left` and `head.up` turn the head. `NMS_SLOW=<frames a second>@<frame>` has the PC's

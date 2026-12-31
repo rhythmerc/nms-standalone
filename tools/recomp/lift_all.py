@@ -4,14 +4,14 @@
 
 Everything written is derived from the game: it goes to an ignored folder and stays there.
 """
-import argparse, collections, concurrent.futures, multiprocessing, os, pickle, shutil, subprocess, sys, time
+import argparse, collections, concurrent.futures, multiprocessing, os, pickle, re, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from image import BASE, Image
 from lift import NmsLifter, PASSING, RUNTIME, Unsupported
 HERE = os.path.dirname(os.path.abspath(__file__))
 EACH = 32768  # bytes of the original's code a file
 FLAGS = '-O2 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
-FIRST = {0x142C9C2E0: 'pools_ready', 0x142E1B9C0: 'card_blocks', 0x142E28470: 'card_pool'}  # functions that call one of the runtime's before they do anything (runtime/pools.c)
+FIRST = {0x142C9C2E0: 'pools_ready', 0x142E1B9C0: 'card_blocks', 0x142E28470: 'card_pool', 0x142F0BF50: 'short_wait'}  # functions that call one of the runtime's before they do anything (runtime/pools.c)
 CLAMP = 'static inline int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }\n'
 
 def begin(args, by_file, sizes, ranges):
@@ -24,6 +24,11 @@ def with_first(va, text):
     if va not in FIRST: return text
     at = text.index('\n', text.index('own.mxcsr = cpu->mxcsr;')) + 1
     return 'void %s(CPU *c);\n' % FIRST[va] + text[:at] + '    %s(c);\n' % FIRST[va] + text[at:]
+
+LOCK = re.compile(r'(L_(\w+):;\n[^\n]*R32\(c->rax\) \^ R32\(c->rax\)[^\n]*\n    \{ uint32_t _old = atomic_cmpxchg32\([^\n]*\n[^\n]*\n[^\n]*\n    if \(c->zf\) goto \w+;\n)    guest_pause\(\);\n(    goto L_\2;)')
+def with_locks(text):
+    """A loop that does nothing but try for a lock until it has it may sleep when that takes long (runtime/machine.c); one that counts its turns may not."""
+    return LOCK.sub(r'\1    guest_pause_lock();\n\3', text) if 'guest_pause();' in text else text
 
 def bodies_at(k): return os.path.join(a.out, 'bodies', '%04d' % k)
 
@@ -52,7 +57,7 @@ def write(k):
     for va, body in bodies:
         text, called = lifter.registers(va, body, known, {}, True)
         needed |= called
-        out.append(with_first(va, text))
+        out.append(with_first(va, with_locks(text)))
     text = '#include "nms.h"\n' + CLAMP + PASSING + ''.join('%s;\n' % lifter.head(v, known[v]) for v in sorted(needed)) + '\n'.join(out)
     path = os.path.join(a.out, 'src', 'part%04d.c' % k)
     if not os.path.exists(path) or open(path).read() != text:

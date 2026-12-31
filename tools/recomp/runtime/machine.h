@@ -23,3 +23,4 @@ typedef struct Stack { uint64_t kept[21]; } Stack; // x19 to x30, d8 to d15, sp
 void stack_make(Stack* s, void* memory, size_t size, void (*first)(uint64_t), uint64_t with);
 void stack_switch(Stack* from, Stack* to);
 #endif
+void pauses_said(uint32_t frames); // machine.c
