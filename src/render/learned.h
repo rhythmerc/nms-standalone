@@ -35,6 +35,7 @@ public:
     // Once a frame, before what is known is asked for: what the last frame's commands read back is handed to the thread (they must be through), and what it has found out is put on the card.
     void begin(SDL_GPUCommandBuffer* cmd);
     void read_back(SDL_GPUCommandBuffer* cmd); // some of what was asked for
+    bool reads(std::uint64_t which) const; // the last frame copies from it
     void gone(std::uint64_t which);            // a buffer or picture the game has destroyed, or written anew
 
     struct Count { int meshes = 0, pictures = 0, pieces = 0, waiting = 0; std::uint64_t bytes = 0; } count; // known; all that was read

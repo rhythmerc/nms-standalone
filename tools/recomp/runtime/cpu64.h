@@ -486,16 +486,14 @@ static inline uint64_t op_bsf(CPU *c, uint64_t old, uint64_t v, int sz) {
     bitscan_undef_flags(c);
     if (!v) { c->zf = 1; return old; }
     c->zf = 0;
-    uint64_t i = 0; while (!((v >> i) & 1)) i++;
-    return i;
+    return (uint64_t)__builtin_ctzll(v);
 }
 static inline uint64_t op_bsr(CPU *c, uint64_t old, uint64_t v, int sz) {
     v &= mask_sz(sz);
     bitscan_undef_flags(c);
     if (!v) { c->zf = 1; return old; }
     c->zf = 0;
-    uint64_t i = sz * 8 - 1; while (!((v >> i) & 1)) i--;
-    return i;
+    return 63u - (uint64_t)__builtin_clzll(v);
 }
 
 /* ---- SSE memory operands ----

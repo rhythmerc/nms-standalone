@@ -183,6 +183,11 @@ void Learned::leave(std::vector<Page>& pages, Room& r) {
     r = {};
 }
 
+bool Learned::reads(std::uint64_t which) const {
+    for (auto [n, end] = by_name_.equal_range(which); n != end; ++n) if (const auto e = known_.find(n->second); e != known_.end())
+        for (const Job& j : reading_) if (j.id == e->second.id) return true;
+    return false;
+}
 void Learned::gone(std::uint64_t which) {
     for (auto [n, end] = by_name_.equal_range(which); n != end; ++n) if (const auto e = known_.find(n->second); e != known_.end()) {
         leave(vertices_, e->second.vertices), leave(indices_, e->second.indices);

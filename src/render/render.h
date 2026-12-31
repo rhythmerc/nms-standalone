@@ -16,6 +16,7 @@ extern "C" {
 
 // A picture the game draws into and the renderer reads: an SDL texture of ours. Between frames it is SDL's; `to_game` hands it over,
 // from then on it is in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, and `to_us` takes it back from there. Both are to be submitted to the shared queue.
+enum { NMS_ASKS = 3 };
 typedef struct NmsTarget {
     VkImage image;
     VkDeviceMemory memory;
@@ -49,7 +50,7 @@ typedef struct NmsRender {
     // The game's buffers and images, from vkCreate* on and until before vkDestroy*; one of the first two is null.
     void (*made)(uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
     void (*filled)(uint64_t image, uint32_t level); // a copy into that level is recorded
-    uint64_t (*asks)(void);                         // a material whose textures the game is to load beside those of its lists, or 0
+    uint64_t (*asks)(uint32_t which);               // which: 0 to NMS_ASKS - 1; a texture, or a material whose textures, the game is to load beside those of its lists, or 0
     void (*gone)(uint64_t handle);
     // From any thread, while the engine draws a list: whether it is one of those we draw; and then what is in it.
     int (*wants)(int kind, const char* context, uint64_t call);

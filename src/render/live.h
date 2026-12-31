@@ -30,7 +30,7 @@ public:
     ~Live() override;
     void made(std::uint64_t handle, const VkBufferCreateInfo* buffer, const VkImageCreateInfo* image);
     void filled(std::uint64_t image, std::uint32_t level); // the game copies into it
-    Address asks() const { return asks_; }                 // a material whose textures are wanted beside those of the lists, or 0
+    Address asks(unsigned which) const { return asks_[which]; } // a texture, or a material whose textures, are wanted beside those of the lists, or 0
     void gone(std::uint64_t handle); // waits while a frame of ours is drawn
     bool wants(int kind, const char* context, Address call) const;
     void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
@@ -47,20 +47,24 @@ public:
     };
     bool draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal);
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
-    void finish(SDL_GPUCommandBuffer* cmd);
+    void finish(SDL_GPUCommandBuffer* cmd); // submits; the card may still be at it when this returns: the next draw() waits for it, and gone() for what it uses
     void done();
 
 private:
+    SDL_GPUFence* under_way_ = nullptr; // of the frame before, with drawing_ held
+    void wait();
     // How large the eyes are drawn, of the headset's own size a side, so that frames keep up: from NMS_MOST (1) down to NMS_LEAST (0.5); both the same: always so.
     gt3r::render::DynamicResolution size_;
     gt3r::render::GpuTimer timer_;
     Uint64 last_scene_ = 0, waited_last_ = 0; // when the last frame of the world began, and for how long its thread waited for the card
-    double beside_ = 0;                       // of a frame's time what that thread needs beside waiting, ms: the card does nothing for us in it
+    double card_last_ = 0;                    // what our last picture that is known took it, ms
+    double beside_ = 0;                       // what the card does in a frame beside it, ms
     float sized(Headset* headset, bool first);
     static constexpr std::uint32_t kUnfilled = ~0u;
     struct Thing {
         std::uint32_t size = 0, least = kUnfilled, from = 0; // `least`: the largest level copied into; `from`: the first that `texture` has
         VkImageCreateInfo image{};
+        std::uint32_t used = 0; // the last frame of ours that asked for it
         bool is_image = false, tried = false; SDL_GPUBuffer* buffer = nullptr; SDL_GPUTexture* texture = nullptr;
     };
     SDL_GPUBuffer* buffer(std::uint64_t which) override;
@@ -84,7 +88,7 @@ private:
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
     Effects effects(const Sunlight& sun, float time);
-    std::atomic<Address> asks_{0};
+    std::array<std::atomic<Address>, NMS_ASKS> asks_{}; // the effects'; the noises of the clouds and the ground
     SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it
     void color_galaxy(Galaxy& galaxy);
     std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown

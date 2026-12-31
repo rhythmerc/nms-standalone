@@ -9,6 +9,7 @@
 #include "render/gpu_context.h"
 #include "render/temporal.h"
 
+#include <utility>
 #include <SDL3/SDL.h>
 
 #include <cmath>
@@ -82,7 +83,15 @@ void Live::filled(std::uint64_t image, std::uint32_t level) {
     if (const auto i = things_.find(image); i != things_.end() && level < i->second.least) i->second.least = level;
 }
 void Live::gone(std::uint64_t handle) {
-    const std::scoped_lock hold(drawing_, things_lock_);
+    const std::lock_guard still(drawing_);
+    bool in_use = false;
+    {
+        const std::lock_guard hold(things_lock_);
+        const auto i = things_.find(handle);
+        in_use = i != things_.end() && i->second.used == frame_;
+    }
+    if (in_use || (learned_ && learned_->reads(handle))) wait();
+    const std::lock_guard hold(things_lock_);
     if (learned_) learned_->gone(handle);
     things_.erase(handle);
 }
@@ -92,6 +101,7 @@ SDL_GPUBuffer* Live::buffer(std::uint64_t which) {
     const auto i = things_.find(which);
     if (i == things_.end() || i->second.is_image) return nullptr;
     Thing& t = i->second;
+    t.used = frame_;
     if (!t.tried) t.tried = true, t.buffer = borrow(reinterpret_cast<VkBuffer>(which), t.size);
     return t.buffer;
 }
@@ -101,6 +111,7 @@ Resources::Texture Live::texture(std::uint64_t which) {
     const auto i = things_.find(which);
     if (i == things_.end() || !i->second.is_image) return {};
     Thing& t = i->second;
+    t.used = frame_;
     // The game fills a texture's small levels first, and the larger ones once it is asked for: until then they hold whatever was in that memory.
     const std::uint32_t from = t.least == kUnfilled ? 0 : t.least;
     if (!t.tried || from < t.from) { // (SDL's record of the one before is left: a frame may still use it)
@@ -196,6 +207,8 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
     std::vector<Address> resources(count < 1u << 20 ? count : 0);
     if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n) || n == kEffects) passes_[n] = r;
+    // The game asks for these only once it has drawn its own ground and clouds with them, which it does not here: they stayed at their smallest, and the ground's tiles unmixed.
+    for (unsigned k = 0; k < std::size(kNoises); k++) if (const auto n = passes_.find(std::string(kNoises[k])); n != passes_.end()) asks_[k + 1] = n->second;
     std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
 }
 
@@ -204,7 +217,7 @@ Effects Live::effects(const Sunlight& sun, float time) {
     if (m == passes_.end() || name_at(m->second) != kEffects) return {};
     if (forced) forced_at = m->second, forced_frame = std::uint32_t(frame_), put_effects(m->second);
     Effects e = effects_of(own, m->second);
-    asks_ = e.edges[2] > 0 || e.hit[3] > 0 ? m->second : 0;
+    asks_[0] = e.edges[2] > 0 || e.hit[3] > 0 ? m->second : 0;
     e.light = {sun.color[0], sun.color[1], sun.color[2], time};
     return e;
 }
@@ -271,8 +284,10 @@ float Live::sized(Headset* headset, bool first) {
     const Uint64 now = SDL_GetTicksNS();
     if (last_scene_) {
         const double ms = double(now - last_scene_) / 1e6, budget = headset->frame_ms();
-        // (No more than half: with a slower game than that a smaller picture is no help.)
-        beside_ += (std::clamp(ms - double(waited_last_) / 1e6, 0.0, budget / 2) - beside_) / 8;
+        // What the card does beside our picture: if we waited for it, it was never idle, and all the frame's time that is not ours went there. No more than half: with a
+        // slower game than that a smaller picture is no help.
+        beside_ += ((waited_last_ > 1000000 ? std::clamp(ms - card_last_, 0.0, budget / 2) : 0.0) - beside_) / 8;
+        waited_last_ = 0;
         size_.frame(ms, budget, 0);
     }
     last_scene_ = now;
@@ -293,7 +308,11 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
         if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(); // (a menu)
         eyes_known_ = 0;
     }
-    frame_++;
+    {
+        const std::lock_guard hold(drawing_);
+        wait();
+        frame_++;
+    }
     scene.time = own.get<float>(0x14724a004);
     if (failed_) return false;
     if (scene.meshes.empty() && scene.grounds.empty()) { // a menu, or loading
@@ -399,14 +418,18 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     return true;
 }
 
-void Live::finish(SDL_GPUCommandBuffer* cmd) {
+void Live::wait() {
+    if (!under_way_) return;
     const Timed timed{waited_};
-    if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
-        SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1);
-        SDL_ReleaseGPUFence(gpu()->device(), fence);
-        waited_last_ = SDL_GetTicksNS() - timed.from;
+    SDL_WaitForGPUFences(gpu()->device(), true, &under_way_, 1);
+    SDL_ReleaseGPUFence(gpu()->device(), std::exchange(under_way_, nullptr));
+    waited_last_ += SDL_GetTicksNS() - timed.from;
+}
+void Live::finish(SDL_GPUCommandBuffer* cmd) {
+    if ((under_way_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd))) {
+        if (static const bool alone = std::getenv("NMS_ONE_FRAME") != nullptr; alone) wait(); // (as it was, for comparing)
         for (const auto& t : timer_.take(gpu()->device())) {
-            card_ += std::uint64_t(t.ms * 1e6), card_count_++;
+            card_ += std::uint64_t(t.ms * 1e6), card_count_++, card_last_ = t.ms;
             if (t.tag >> 32) size_.drawn(t.ms + beside_, float(t.tag >> 32) / 1000);
         }
         if (frame_ % 100 == 0 && last_ == frame_ && size_.size() > 0)

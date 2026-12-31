@@ -242,6 +242,7 @@ static int nobody_sees(const VkImageCreateInfo* i) {
     static int on = -1;
     if (on < 0) on = render && getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS");
     if (!on || !(i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    if (i->usage & VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) return !getenv("NMS_RATES"); // (how coarse it shades what it sees: part of the same passes)
     const VkExtent3D e = i->extent;
     uint32_t w, h;
     vr_game_eye(&w, &h);
@@ -314,8 +315,20 @@ static void v_begin(CPU* c) { // (one that is to be part of a pass)
     set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && is_unseen((uint64_t)i->pInheritanceInfo->framebuffer));
     v_any(c);
 }
-static void v_pass(CPU* c) { set_unseen(A(0), is_unseen((uint64_t)P(VkRenderPassBeginInfo, 1)->framebuffer)); v_any(c); }
-static void v_pass_end(CPU* c) { const uint64_t to = A(0); v_any(c); set_unseen(to, 0); }
+static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = getenv("NMS_TIMES"); on = s && atoi(s) > 1; } return on; }
+static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind), pass_to(VkCommandBuffer b);
+static void v_pass(CPU* c) {
+    VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
+    const int hidden = is_unseen((uint64_t)i.framebuffer);
+    set_unseen(A(0), hidden);
+    if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
+    // (Nothing is drawn in it, but a card that draws in tiles would still load and store all that it covers.)
+    if (hidden) i.renderArea = (VkRect2D){{0, 0}, {i.renderArea.extent.width < 8 ? i.renderArea.extent.width : 8, i.renderArea.extent.height < 8 ? i.renderArea.extent.height : 8}};
+    HOST(vkCmdBeginRenderPass)(P(void, 0), &i, U(2));
+}
+static void v_pass_end(CPU* c) { const uint64_t to = A(0); v_any(c); if (pass_times()) pass_to((VkCommandBuffer)to); set_unseen(to, 0); }
+static void v_clear_part(CPU* c) { if (!is_unseen(A(0))) v_any(c); }
+static void v_compute(CPU* c) { const VkCommandBuffer b = P(void, 0); if (pass_times()) pass_from(b, 0, 0, 2); v_any(c); if (pass_times()) pass_to(b); }
 // (Only draws: the buffers that are part of such a pass must still be executed. In them the game begins and ends the queries it counts pixels with, and reading one that never began hangs the card.)
 static void v_draw(CPU* c) { if (!is_unseen(A(0)) && pipelines_draw(A(0))) v_any(c); }
 
@@ -468,6 +481,60 @@ static void times_shown(uint32_t frame) { // (with `queues` held)
     fprintf(stderr, "vulkan: times to frame %u, a frame: card %.2f ms (%.1f submissions; %.1f to other queues, %u without times), processor %.2f ms on all threads, %.2f on the one that presents\n", frame, times.card / 100, times.counted / 100.0, times.others / 100.0, times.passed, (now - all) / 100, (here_ - one) / 100);
     times.card = 0, times.counted = times.others = times.passed = 0, all = now, one = here_;
 }
+// NMS_TIMES=2: also what each kind of pass costs, by how large it is; the most expensive every 100 frames. (The times are written between passes: slower than without.)
+enum { PASSES = 1 << 14, OPEN = 1 << 12, SORTS = 512 };
+static struct { VkQueryPool pool; _Atomic uint32_t next; uint32_t read; struct { uint32_t w, h, frame; int kind; } of[PASSES]; struct { uint64_t of; uint32_t slot; } open[OPEN]; } parts;
+static pthread_mutex_t parting = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t* part_open(VkCommandBuffer b) { // (with `parting` held)
+    uint32_t i = (uint32_t)(((uint64_t)b >> 4) * 2654435761u) % OPEN;
+    while (parts.open[i].of && parts.open[i].of != (uint64_t)b) i = (i + 1) % OPEN;
+    parts.open[i].of = (uint64_t)b;
+    return &parts.open[i].slot;
+}
+static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind) {
+    pthread_mutex_lock(&parting);
+    if (!parts.pool && HOST(vkCreateQueryPool)(device, &(VkQueryPoolCreateInfo){VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = 2 * PASSES}, NULL, &parts.pool)) abort();
+    const uint32_t n = parts.next++, k = n % PASSES;
+    parts.of[k].w = w, parts.of[k].h = h, parts.of[k].kind = kind, parts.of[k].frame = frames;
+    *part_open(b) = k;
+    pthread_mutex_unlock(&parting);
+    HOST(vkCmdResetQueryPool)(b, parts.pool, 2 * k, 2);
+    HOST(vkCmdWriteTimestamp)(b, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, parts.pool, 2 * k);
+}
+static void pass_to(VkCommandBuffer b) {
+    pthread_mutex_lock(&parting);
+    const uint32_t k = *part_open(b);
+    pthread_mutex_unlock(&parting);
+    HOST(vkCmdWriteTimestamp)(b, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, parts.pool, 2 * k + 1);
+}
+static void parts_shown(uint32_t frame) {
+    static struct { uint32_t w, h, count; int kind; double ms; } all[SORTS];
+    static uint32_t n, lost;
+    if (!parts.pool) return;
+    pthread_mutex_lock(&parting);
+    if (parts.next - parts.read > PASSES) lost += parts.next - parts.read - PASSES, parts.read = parts.next - PASSES;
+    for (; parts.read != parts.next && parts.of[parts.read % PASSES].frame + 4 < frame; parts.read++) {
+        const uint32_t k = parts.read % PASSES;
+        uint64_t t[2];
+        if (HOST(vkGetQueryPoolResults)(device, parts.pool, 2 * k, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { lost++; continue; }
+        uint32_t j = 0;
+        while (j < n && (all[j].w != parts.of[k].w || all[j].h != parts.of[k].h || all[j].kind != parts.of[k].kind)) j++;
+        if (j == SORTS) continue;
+        if (j == n) n++, all[j].w = parts.of[k].w, all[j].h = parts.of[k].h, all[j].kind = parts.of[k].kind, all[j].count = 0, all[j].ms = 0;
+        all[j].count++, all[j].ms += t[1] > t[0] ? (double)(t[1] - t[0]) * times.unit : 0;
+    }
+    pthread_mutex_unlock(&parting);
+    if (frame % 100) return;
+    fprintf(stderr, "vulkan: passes to frame %u, a frame (%u without times):", frame, lost);
+    for (int m = 0; m < 14; m++) {
+        uint32_t best = 0;
+        for (uint32_t j = 1; j < n; j++) if (all[j].ms > all[best].ms) best = j;
+        if (!n || all[best].ms <= 0) break;
+        fprintf(stderr, " %s%ux%u %.2f ms (%.1f);", all[best].kind == 2 ? "compute " : all[best].kind ? "unseen " : "", all[best].w, all[best].h, all[best].ms / 100, all[best].count / 100.0);
+        all[best].ms = 0;
+    }
+    fputc('\n', stderr), n = lost = 0;
+}
 static void v_locked(CPU* c) { pthread_mutex_lock(&queues); v_any(c); pthread_mutex_unlock(&queues); }
 static int wanted(uint32_t frame) {
     const char* s = getenv("NMS_SHOT");
@@ -546,7 +613,7 @@ static void v_present(CPU* c) {
         picture(P(void, 0), n, n->images[which], frame);
         if (render) HOST(vkQueueSubmit)(P(void, 0), 1, &(VkSubmitInfo){VK_STRUCTURE_TYPE_SUBMIT_INFO, .commandBufferCount = 1, .pCommandBuffers = &n->ours[which].to_us}, VK_NULL_HANDLE);
     }
-    if (timing()) times_shown(frame);
+    if (timing()) times_shown(frame), parts_shown(frame);
     if (!r) passes_shown(frame, device, memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     if (!r && scene_wanted()) scene_shown(frame, device, P(void, 0), memory_kind(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT), host);
     if (r < 0) { static int said; if (!said++) fprintf(stderr, "vulkan: frame %u: the card answers %d\n", frame, r); }
@@ -633,7 +700,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
     {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCmdBlitImage", v_from}, {"vkCmdCopyImageToBuffer", v_from}, {"vkCmdClearColorImage", v_from}, {"vkCmdResolveImage", v_from}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
-    {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
+    {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line}, {"vkCmdClearAttachments", v_clear_part}, {"vkCmdDispatch", v_compute}, {"vkCmdDispatchIndirect", v_compute},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = textures_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {

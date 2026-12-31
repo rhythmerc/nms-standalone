@@ -177,19 +177,19 @@ static int dropping(void) { static int on = -1; if (on < 0) on = getenv("NMS_VR"
 // draws, as the game's own round does (1418DB0D0).
 enum { NOTED = 4096, NUMBERS = 1 << 18 };
 static struct { _Atomic uint64_t materials[NOTED]; _Atomic uint8_t is[NUMBERS]; uint8_t ever[NUMBERS]; uint32_t textures[NOTED], count; pthread_mutex_t lock; } noted = {.lock = PTHREAD_MUTEX_INITIALIZER};
+static void note_texture(uint64_t texture) {
+    const uint32_t number = texture && rd32(texture + 8) == 7 ? rd32(texture + 0x130) : 0;
+    if (!number || number >= NUMBERS || atomic_exchange(&noted.is[number], 1)) return;
+    noted.ever[number] = 1;
+    pthread_mutex_lock(&noted.lock);
+    if (noted.count < NOTED) noted.textures[noted.count++] = number;
+    pthread_mutex_unlock(&noted.lock);
+}
 static void note_textures(uint64_t material) {
     if (!dropping() || !material || atomic_exchange(&noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED], material) == material) return; // (or another took its place: then it is only looked at again)
     const uint64_t from = rd64(material + 0x268), end = rd64(material + 0x270);
     if (end - from > 0x68 * 32) return;
-    for (uint64_t s = from; s < end; s += 0x68) {
-        const uint64_t texture = rd64(s + 0x48);
-        const uint32_t number = texture && rd32(texture + 8) == 7 ? rd32(texture + 0x130) : 0;
-        if (!number || number >= NUMBERS || atomic_exchange(&noted.is[number], 1)) continue;
-        noted.ever[number] = 1;
-        pthread_mutex_lock(&noted.lock);
-        if (noted.count < NOTED) noted.textures[noted.count++] = number;
-        pthread_mutex_unlock(&noted.lock);
-    }
+    for (uint64_t s = from; s < end; s += 0x68) note_texture(rd64(s + 0x48));
 }
 static uint64_t texture_at(uint32_t number) { // its resource
     const uint64_t all = rd64(0x146f08f20), t = number && number - 1 < rd32(all + 0x5c) ? rd64(rd64(all + 0x60) + 8 * (uint64_t)(number - 1)) : 0;
@@ -203,9 +203,22 @@ void textures_said(FILE* f) { // for NMS_MEMORY: all of the game's: bytes, the s
         if (t) fprintf(f, "named\t%lu\t%d of %d\t%d\t%u\t%.200s\t%d\n", image_bytes(rd64(t + 0x268)), (int16_t)rd16(t + 0x25a), (int16_t)rd16(t + 0x258), n < NUMBERS && noted.ever[n], rd32(t + 0x234), (const char*)(t + 0xc), textures_here(rd64(t + 0x268)));
     }
 }
+// A request is needed until the size is there: while its loader is busy the game turns it down. After that each one loads the same file again: asked for each frame all the same, it read 200 MB
+// a second from the archives for as long as one stood still. So as long as a texture has less than it should, each frame, and after some seconds without a change (its file has no more) now and then.
+extern int quality_left_out; // quality.c
+static int worth_asking(uint32_t number, uint32_t round) {
+    static struct { uint64_t is; uint32_t since; int16_t had; } asked[NUMBERS];
+    const uint64_t t = texture_at(number);
+    if (!t) return 0;
+    const int has = (int16_t)rd16(t + 0x25a), should = (int16_t)rd16(t + 0x3e8) + quality_left_out; // (levels left out)
+    if (asked[number].is != t || asked[number].had != has) asked[number].is = t, asked[number].had = (int16_t)has, asked[number].since = round;
+    const uint32_t waited = round - asked[number].since;
+    return has > (should > 0 ? should : 0) && (waited < 600 || !((waited + number) % 1024));
+}
 void scene_textures(const CPU* c) {
-    static uint32_t textures[NOTED], from;
-    if (render) note_textures(render->asks());
+    static uint32_t textures[NOTED], from, round;
+    if (getenv("NMS_NO_ASKS")) return; // (for tests)
+    for (uint32_t k = 0; render && k < NMS_ASKS; k++) { const uint64_t of = render->asks(k); if (of && rd32(of + 8) == 7) note_texture(of); else note_textures(of); }
     pthread_mutex_lock(&noted.lock);
     const uint32_t n = noted.count;
     memcpy(textures, noted.textures, n * sizeof *textures), noted.count = 0;
@@ -213,7 +226,10 @@ void scene_textures(const CPU* c) {
     for (int i = 0; i < NOTED; i++) atomic_store(&noted.materials[i], 0);
     pthread_mutex_unlock(&noted.lock);
     from += 61; // (it takes only some at a time: not always the same first)
+    round++;
+    for (uint32_t i = 0; i < n; i++) if (!worth_asking(textures[(i + from) % n], round)) textures[(i + from) % n] = 0;
     for (uint32_t i = 0; i < n; i++) {
+        if (!textures[(i + from) % n]) continue;
         CPU t = *c;
         t.rsp = (t.rsp - 0x400) & ~15ull;
         call_guest(&t, 0x141885130, textures[(i + from) % n], 0x10000, ~0u, 0);

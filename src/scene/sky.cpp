@@ -80,7 +80,7 @@ Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
     return {{clamp01(c[0]), clamp01(c[1]), clamp01(c[2])}, std::lerp(s.color[3], s.horizon[3], smooth(0.1f, 0.55f, ray * s.scattering[2]))};
 }
 
-constexpr std::string_view kNoise = "TEXTURES/SHADER/CLOUDNOISE.DDS", kPerlin = "TEXTURES/SHADER/NOISEHALF.DDS";
+constexpr std::string_view kNoise = kNoises[0], kPerlin = kNoises[1];
 constexpr std::string_view kCloudMaterial = "MATERIALS/NEWCLOUD.MATERIAL.MBIN";
 constexpr std::string_view kCloudPictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS"};
 

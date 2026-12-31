@@ -13,6 +13,7 @@
 typedef struct { uint64_t rax, rdx; VF x0, x1; } Vectors;
 static int least = -10; // levels left out
 static uint32_t texels;
+int quality_left_out; // what the setting was last said to be, to which each texture's own number is added
 void quality_begin(const char* game) {
     char at[4200];
     int most = 0;
@@ -29,6 +30,7 @@ PASSING Vectors __wrap_N_142C58D30(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t 
     Vectors r = __real_N_142C58D30(c, rsp, rcx, rdx, a, b, d, e);
     if ((uint32_t)rdx == 12 && (int32_t)r.rax < least) r.rax = (uint32_t)least;
     if ((uint32_t)rdx == 12 && texels && rd64(rsp) != PAINTS) r.rax = 0; // (then all of it is in the textures' own numbers)
+    if ((uint32_t)rdx == 12 && rd64(rsp) != PAINTS) quality_left_out = (int32_t)r.rax;
     return r;
 }
 static int left_out(uint32_t wide, uint32_t high, int out) { // out: what its file says

@@ -1199,7 +1199,7 @@ class Lifter:
             d, s = two()
             bits = s.size * 8
             return ['{ uint64_t _s = %s & mask_sz(%d); uint64_t _n = 0;' % (self.src(insn, s), s.size),
-                    '  if (!_s) _n = %d; else while (!((_s >> _n) & 1)) _n++;' % bits,
+                    '  _n = _s ? (uint64_t)__builtin_ctzll(_s) : %d;' % bits,
                     '  bitscan_undef_flags(c); c->cf = _s == 0; c->zf = _n == 0;',
                     '  %s }' % self.dst_write(insn, d, '_n')]
 
