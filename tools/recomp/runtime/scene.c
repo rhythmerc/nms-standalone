@@ -420,12 +420,17 @@ static int unseen(CPU* c) {
     if (preview(A(7))) {
         previewed = vulkan_frame() + 1;
         if (vulkan_in_world()) {
-            // (What began it, and where: all of the game's own world is then drawn for some frames, some 12 ms of a Quest's card.)
-            static _Atomic uint32_t said;
+            // Carrying out the world's passes costs a Quest's card 10 ms and more a frame, so only for a figure that is drawn in each: those have the picture's shape. A square one
+            // (what the visor found) is drawn once, before the world; the next frames' passes are too late for it, and other square ones go on for as long as one plays.
             const float* p = (const float*)(uintptr_t)(A(7) + 0x250 + 0x8e0);
-            uint32_t w, h; vulkan_pass_size(&w, &h);
-            if (late + 4 < previewed && said++ < 200) fprintf(stderr, "scene: frame %u: a thing alone among the world's passes, camera %.4f %.4f, into %ux%u, for %.32s\n", vulkan_frame(), p[0], p[5], w, h, P(char, 1));
-            late = previewed;
+            const int square = p[0] == p[5];
+            static _Atomic uint32_t seen[2], said;
+            if (seen[square] + 60 < previewed && said++ < 200) {
+                uint32_t w, h; vulkan_pass_size(&w, &h);
+                fprintf(stderr, "scene: frame %u: a thing alone among the world's passes, camera %.4f %.4f, into %ux%u, for %.32s%s\n", vulkan_frame(), p[0], p[5], w, h, P(char, 1), square ? ": left out" : "");
+            }
+            seen[square] = previewed;
+            if (!square) late = previewed;
         }
         return 0;
     }
