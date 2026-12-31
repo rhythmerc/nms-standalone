@@ -54,6 +54,7 @@ bool all_of_sky(const std::map<std::string, Address>& passes); // are all pictur
 bool sunlight_from(const Memory& memory, std::string_view context, Address call, Sunlight& to);
 std::array<float, 3> wide(const std::array<float, 3>& rec709);
 std::uint16_t half(float f);
+float above_air(const Sky& sky, const std::array<float, 3>& eye); // 0: in it; 1: in space
 
 // The sky as seen from `eye`, as a picture of half floats: across, how far round from the sun (1: at its side); up, the height, finer at the horizon.
 struct SkyPicture {

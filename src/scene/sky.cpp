@@ -62,6 +62,16 @@ float scattered(const Shade& shade, V from, V d, V sun, float density) {
     return std::isfinite(sum) ? sum * weight : 0;
 }
 
+// The air is a shell round the planet, to 1.08 of its radius. Where a look along `d` is in it: from, to; the ground ends it. Nothing: none.
+struct Way { float from = 0, to = 0; bool ground = false; };
+Way through_air(V from, V d) {
+    const float along = dot(from, d), size = dot(from, from), top = along * along + 1.08f * 1.08f - size, solid = along * along + 1 - size;
+    if (top <= 0 || -along + std::sqrt(top) <= 0) return {};
+    Way w{std::max(-along - std::sqrt(top), 0.f), -along + std::sqrt(top)};
+    if (along < 0 && solid > 0 && size > 1) w.to = std::max(-along - std::sqrt(solid), w.from), w.ground = true;
+    return w;
+}
+
 struct Seen { V color; float cover; }; // cover: of what is behind the air
 
 Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
@@ -199,6 +209,11 @@ bool sunlight_from(const Memory& memory, std::string_view context, Address call,
     return true;
 }
 
+float above_air(const Sky& sky, const std::array<float, 3>& eye) {
+    const V from = (eye - sky.planet) * (1 / sky.radius);
+    return clamp01((std::sqrt(dot(from, from)) - 1.04f) / 0.06f);
+}
+
 SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground, const Around& around) {
     SkyPicture p;
     const V from = (eye - sky.planet) * (1 / sky.radius), up = normal(from);
@@ -211,7 +226,10 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
     for (int y = 0; y < N; y++) for (int x = 0; x < N; x++) {
         const float round = (float(x) + 0.5f) / float(N) * 2 - 1, v = (float(y) + 0.5f) / float(N) * 2 - 1, high = v * std::abs(v), level = std::sqrt(std::max(1 - high * high, 0.f));
         const V d = up * high + (p.forward * round + side * std::sqrt(std::max(1 - round * round, 0.f))) * level;
-        const Seen air = color_towards(sky, shade, from, d);
+        // (On the way up the air thins out overhead, and from space only that before and beside a planet is seen.)
+        const Way way = through_air(from, d);
+        Seen air = color_towards(sky, shade, from + d * way.from, d);
+        air.cover *= std::min((way.to - way.from) / 0.04f, 1.f);
         const V c = wide(air.color); // (the game's sky and haze are Rec. 709's until they are put into the picture; what lights the rest it takes as they are)
         const float cover = air.cover;
         p.half[std::size_t(y * N + x)] = {half(c[0]), half(c[1]), half(c[2]), half(cover)};
@@ -233,9 +251,10 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
         return hills[std::size_t(y * Around::kSize + x)];
     };
     V below{};
+    const bool on_ground = dot(from, from) < 1.01f * 1.01f;
     const auto look = [&](V d) {
         const auto h = hill(d);
-        const V c = dot(d, up) > 0 ? look_up(d) : below;
+        const V c = (on_ground ? dot(d, up) > 0 : !through_air(from, d).ground) ? look_up(d) : below;
         return h[3] > 0.5f ? V{h[0], h[1], h[2]} : c;
     };
     constexpr int kRays = 512;

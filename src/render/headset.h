@@ -2,6 +2,7 @@
 
 // NMS_VR=xr: the headset of an OpenXR runtime, for the game's OpenVR (tools/recomp/runtime/vr.c) and for our pictures of its frames.
 
+#include "render/lenses.h"
 #include "render/render.h"
 #include "scene/items.h"
 #include "xr/xr_session.h"
@@ -36,6 +37,8 @@ public:
     void place(View& left, View& right);
     // How large the eyes were drawn and how large they are shown, each frame: told that it follows the load, the headset gives the GPU its highest clocks.
     void sizes(int drawn_w, int drawn_h, int shown_w, int shown_h) { session_->set_eye_array_area(shown_w, shown_h), session_->set_drawn_size(drawn_w, drawn_h); }
+    // What the eyes' lenses show of pictures with these views, a little `wider`, at a depth (Temporal::lenses, SceneRenderer::hidden).
+    gt3r::render::Lenses::Numbers lenses(const View& left, const View& right, float wider, float depth);
     void end();
     void drawn() { const std::lock_guard hold(lock_); ended_count_++; } // one of the game's frames is done with, shown or not
     double frame_ms() const { return session_->frame_interval() * 1000 * session_->refreshes_per_frame(); } // between two that keep up
@@ -52,6 +55,8 @@ private:
     std::mutex lock_;
     std::condition_variable began_;
     Shake shakes_[2];
+    gt3r::render::Lenses lenses_;
+    int lens_changes_ = -1;
     gt3r::render::Mat4 head_; // as the game was given it for this frame
 };
 

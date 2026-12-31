@@ -223,7 +223,9 @@ static void v_buffer(CPU* c) {
 }
 // ---- What nobody sees: with our renderer in VR, what only the game's own view of the world is made of. Its pictures (both eyes beside each other, also at half and a quarter of the size;
 // shadows; the fog's volume) share one piece of memory, all from its start, and the passes that draw into them alone are empty. NMS_GAME_DRAWS=1: as the game has it.
-enum { UNSEEN = 1 << 16 };
+// But it draws the figures behind its menus into its view, too, and from there into the display. So that has memory of its own (SOMETIMES), and its passes are carried out while there is such a one (scene.c).
+enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2 };
+int previews_on(void); // scene.c
 static struct { _Atomic uint64_t of; _Atomic uint8_t is; } unseen[UNSEEN]; // images, their views, framebuffers; command buffers while such a pass is in them
 static pthread_mutex_t unseeing = PTHREAD_MUTEX_INITIALIZER;
 static int is_unseen(uint64_t h) {
@@ -246,19 +248,22 @@ static int nobody_sees(const VkImageCreateInfo* i) {
     const VkExtent3D e = i->extent;
     uint32_t w, h;
     vr_game_eye(&w, &h);
-    for (int k = 0; w && k < 3; k++) if (e.depth == 1 && e.width == 2 * w >> k && e.height == h >> k) return 1;
-    if (e.width == 1920 && e.height == 1080 && i->format != VK_FORMAT_R8G8B8A8_UNORM) return 1; // (the display is as large, but has that format)
+    for (int k = 0; w && k < 3; k++) if (e.depth == 1 && e.width == 2 * w >> k && e.height == h >> k) return SOMETIMES;
+    if (e.width == 1920 && e.height == 1080) { // things alone behind a menu and in the display (scene.c: preview()), and the display itself: seen
+        if (getenv("NMS_MEMORY")) fprintf(stderr, "vulkan: a picture of 1920x1080: format %d, usage %#x, %u layers\n", i->format, i->usage, i->arrayLayers);
+        return 0;
+    }
     return (e.width == 6144 && e.height == 2048) || (e.width == 320 && e.height == 90 && e.depth == 128);
 }
 static struct { VkDeviceMemory memory; uint32_t kinds; } shared[8]; // one for each set of the kinds of memory they may be in
 enum { SHARED = 64 << 20 };
-static void small(VkImage m, VkMemoryRequirements* r) { if (!textures_small((uint64_t)m, r) && is_unseen((uint64_t)m) && r->size <= SHARED) r->size = r->alignment; }
+static void small(VkImage m, VkMemoryRequirements* r) { if (!textures_small((uint64_t)m, r) && is_unseen((uint64_t)m) == NEVER && r->size <= SHARED) r->size = r->alignment; }
 static void v_needs(CPU* c) { HOST(vkGetImageMemoryRequirements)(P(void, 0), P(void, 1), P(VkMemoryRequirements, 2)); small(P(void, 1), P(VkMemoryRequirements, 2)); }
 static void v_needs2(CPU* c) { HOST(vkGetImageMemoryRequirements2)(P(void, 0), P(void, 1), P(void, 2)); small(P(VkImageMemoryRequirementsInfo2, 1)->image, &P(VkMemoryRequirements2, 2)->memoryRequirements); }
 static int bind_shared(VkDevice d, VkImage m, VkResult* r) {
     VkMemoryRequirements need;
     if (textures_ours((uint64_t)m)) { *r = VK_SUCCESS; return 1; }
-    if (!is_unseen((uint64_t)m)) return 0;
+    if (is_unseen((uint64_t)m) != NEVER) return 0;
     HOST(vkGetImageMemoryRequirements)(d, m, &need);
     if (need.size > SHARED) return 0;
     pthread_mutex_lock(&unseeing);
@@ -305,21 +310,22 @@ static void v_framebuffer(CPU* c) {
     const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
     const uint64_t to = A(3);
     int all = i->attachmentCount > 0 && !(i->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT);
-    for (uint32_t k = 0; all && k < i->attachmentCount; k++) all = is_unseen((uint64_t)i->pAttachments[k]);
+    for (uint32_t k = 0; all && k < i->attachmentCount; k++) { const int one = is_unseen((uint64_t)i->pAttachments[k]); all = one ? one > all ? one : all : 0; }
     v_any(c);
     if (!(uint32_t)c->rax) set_unseen(rd64(to), all);
 }
+static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is == SOMETIMES && !previews_on()); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
-    set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && is_unseen((uint64_t)i->pInheritanceInfo->framebuffer));
+    set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && hidden_now((uint64_t)i->pInheritanceInfo->framebuffer));
     v_any(c);
 }
 static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = getenv("NMS_TIMES"); on = s && atoi(s) > 1; } return on; }
 static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind), pass_to(VkCommandBuffer b);
 static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
-    const int hidden = is_unseen((uint64_t)i.framebuffer);
+    const int hidden = hidden_now((uint64_t)i.framebuffer);
     set_unseen(A(0), hidden);
     if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
     // (Nothing is drawn in it, but a card that draws in tiles would still load and store all that it covers.)
@@ -337,11 +343,11 @@ static void v_image(CPU* c) {
     VkImageCreateInfo i = *P(VkImageCreateInfo, 1);
     i.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     const int hidden = nobody_sees(&i);
-    if (hidden) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
+    if (hidden == NEVER) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
     if (!r) set_unseen(rd64(A(3)), hidden);
     if (!r && !hidden) textures_made(rd64(A(3)), &i);
-    if (!r && !hidden && memory_wanted()) count_image(*P(VkImage, 3), &i);
+    if (!r && hidden != NEVER && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
     if (!r && render) render->made(rd64(A(3)), NULL, &i);
     GIVE((uint32_t)r);
@@ -426,7 +432,7 @@ static void v_queue(CPU* c) { fprintf(stderr, "vulkan: queue %u of family %u\n",
 // ends, without the gaps between them. The processor's: of all threads, and of the one that presents.
 enum { SLOTS = 256, LATER = 10 }; // (each takes 150 KB on the Quest)
 static struct { VkQueryPool pool; VkCommandBuffer begin[SLOTS], end[SLOTS]; uint32_t frame[SLOTS], next, read, passed; double card, unit; uint64_t last; uint32_t others, counted; } times;
-static int timing(void) { static int on = -1; if (on < 0) on = getenv("NMS_TIMES") != NULL; return on; }
+static int timing(void) { static int on = -1; if (on < 0) on = getenv("NMS_TIMES") != NULL; return on || (render && getenv("NMS_VR")); } // (our renderer chooses its size by the card's)
 static int times_ready(void) {
     if (times.pool) return 1;
     VkCommandPool pool;
@@ -469,6 +475,7 @@ static void v_submit(CPU* c) {
 }
 static double spent(clockid_t which) { struct timespec t; clock_gettime(which, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
 static void times_shown(uint32_t frame) { // (with `queues` held)
+    const double before = times.card;
     for (; times.read < times.next && times.frame[times.read % SLOTS] + LATER < frame; times.read++) {
         uint64_t t[2];
         if (HOST(vkGetQueryPoolResults)(device, times.pool, 2 * (times.read % SLOTS), 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT)) { times.passed++; continue; }
@@ -476,7 +483,9 @@ static void times_shown(uint32_t frame) { // (with `queues` held)
         if (t[1] > t[0]) times.card += (double)(t[1] - t[0]) * times.unit, times.last = t[1];
         times.counted++;
     }
+    if (render && render->beside) render->beside((float)(times.card - before));
     if (frame % 100) return;
+    if (!getenv("NMS_TIMES")) { times.card = 0, times.counted = times.others = times.passed = 0; return; }
     static double all, one;
     const double now = spent(CLOCK_PROCESS_CPUTIME_ID), here_ = spent(CLOCK_THREAD_CPUTIME_ID);
     fprintf(stderr, "vulkan: times to frame %u, a frame: card %.2f ms (%.1f submissions; %.1f to other queues, %u without times), processor %.2f ms on all threads, %.2f on the one that presents\n", frame, times.card / 100, times.counted / 100.0, times.others / 100.0, times.passed, (now - all) / 100, (here_ - one) / 100);

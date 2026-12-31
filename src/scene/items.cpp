@@ -347,6 +347,7 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     }
     if (kind == List::Stars) {
         if (b.indices) s.galaxy = galaxy_node(memory, group, b); // (else those of a system)
+        if (!b.indices && memory.get<std::uint32_t>(group + 0x94) == ~0u) return; // (in space single points come after the stars)
         s.stars = {b.vertices, memory.get<std::uint16_t>(group + 0x5c), memory.get<std::uint32_t>(group + 0x94), {}};
         memory.read(entry, s.stars.turned.data(), sizeof s.stars.turned);
         for (std::size_t k = 0; k < 16; k++) if (k % 4 == 3 || k > 11) s.stars.turned[k] = k == 15;

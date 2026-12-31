@@ -281,6 +281,6 @@ const NmsRender* nms_render(void) {
         [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
         [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, nms::shown, [] { nms::Drawing::get().settle(); },
         [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
-        [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted, nms::sound_open, nms::sound_put, nms::sound_waiting};
+        [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted, nms::sound_open, nms::sound_put, nms::sound_waiting, [](float ms) { nms::live().beside(ms); }};
     return &all;
 }

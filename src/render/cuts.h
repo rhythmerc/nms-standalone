@@ -10,7 +10,11 @@
 
 namespace nms {
 
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
+// The parts of a frame that can be left out to measure them.
+inline constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants},
+    {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}, {"player", SceneRenderer::Player}};
+
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lamp-small=<share>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
 inline Cuts cuts_of(std::string names) {
     Cuts c;
     names += ",";
@@ -37,9 +41,10 @@ inline Cuts cuts_of(std::string names) {
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
-        if (all) c.small = 8, c.detail = 1;
+        if (all) c.small = 12, c.detail = 1, c.lamp_small = 0.05f;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
+        if (n.starts_with("lamp-small=")) { c.lamp_small = std::stof(n.substr(11)); continue; }
         if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
         if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
         else if (n.starts_with("shadow-size=")) c.shadow_size = std::clamp(std::stoi(n.substr(12)), 256, 4096);

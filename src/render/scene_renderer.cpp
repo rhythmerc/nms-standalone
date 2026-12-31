@@ -742,6 +742,10 @@ void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scen
         ground = wide(sum);
     }
     sky_is_ = sky, sun_is_ = sun, eye_ = {eye.x, eye.y, eye.z}, ground_is_ = ground;
+    if (const float out = above_air(sky, eye_); out > 0) { // no haze but the air's, and no clouds from their own side
+        sky_is_.fog[1] *= 1 - out, sky_is_.low_fog[3] *= 1 - out;
+        if (out >= 1) sky_is_.clouds.known = false;
+    }
     fetch_around();
     picture();
 }
@@ -809,9 +813,11 @@ static LampTiles tiles_of(std::span<const Lamp> lamps, const Scene& scene) {
     return t;
 }
 
-static std::vector<Lamp> lamps_seen(const Scene& scene, bool any) {
+static std::vector<Lamp> lamps_seen(const Scene& scene, bool any, float small) {
     std::vector<Lamp> lamps;
-    if (any) for (const Lamp& l : scene.lamps) if (const LampTiles t = tiles_of({&l, 1}, scene); std::ranges::any_of(t.of, [](auto b) { return b != 0; })) lamps.push_back(l);
+    const Vec3 from = SceneRenderer::views(scene).eye[0];
+    const auto large = [&](const Lamp& l) { return l.reach > small * gt3r::render::length(Vec3{l.at[0], l.at[1], l.at[2]} - from); };
+    if (any) for (const Lamp& l : scene.lamps) if (small > 0 && !large(l)) continue; else if (const LampTiles t = tiles_of({&l, 1}, scene); std::ranges::any_of(t.of, [](auto b) { return b != 0; })) lamps.push_back(l);
     if (lamps.size() > LampTiles::kLamps) { // the nearest, by how far they reach
         const Vec3 eye = SceneRenderer::views(scene).eye[0];
         const auto far = [&](const Lamp& l) { return gt3r::render::length(Vec3{l.at[0], l.at[1], l.at[2]} - eye) / l.reach; };
@@ -901,7 +907,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_EndGPUCopyPass(copy);
         sky_new_ = false;
     }
-    const std::vector<Lamp> lamps = lamps_seen(scene, !(without & Lamps));
+    const std::vector<Lamp> lamps = lamps_seen(scene, !(without & Lamps), cuts_.lamp_small);
     const float pixels = float(part.h) * scene.view.projection[5]; // a ball's width in these, over its radius over its distance
     const auto width = [&](const Item& i) { // 0: not known; without an end where the eye is within it
         const float far = gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) - i.radius;
@@ -928,10 +934,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         return near;
     };
+    const float smallest = cuts_.small * (1 + (kLess - 1) * less);
     std::vector<const Item*> large; // of the objects, those large enough, where an eye may look
     for (const Item& i : scene.meshes) {
         if (without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) < 6) continue;
-        if (const float w = width(i); cuts_.small > 0 && w > 0 && w < cuts_.small) work.small++;
+        if (const float w = width(i); w > 0 && w < smallest) work.small++;
         else if (!in_view(i)) work.outside++;
         else large.push_back(&i);
     }
@@ -953,7 +960,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         std::ranges::stable_sort(solid, {}, &std::pair<float, const Item*>::first); // (parts at the same distance keep their order, whatever else is seen)
         for (const auto& [away, i] : solid) of[0].push_back(wanted(*i));
-        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); cuts_.small > 0 && w > 0 && w < cuts_.small) work.small++; else if (in_view(i)) open.emplace_back(-far(i), &i); }
+        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i)) open.emplace_back(-far(i), &i); }
         std::ranges::stable_sort(open, {}, &std::pair<float, const Item*>::first);
         for (const auto& [away, i] : open) of[2].push_back(wanted(*i));
         first = plan(of[0], By::Look, scene, resources), others = plan(of[1], By::Look, scene, resources), over_them = plan(of[2], By::Order, scene, resources);

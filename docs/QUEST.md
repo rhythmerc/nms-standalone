@@ -174,7 +174,7 @@ has only what the game's camera saw, so write one down with a wide camera (`FoVO
 
 ## The game itself
 
-**It runs on a Quest 3** (first on 2026-12-30; it stays on the planet since 2026-12-31): logos, notice, menu at 27.8 ms (36 a second) with the real controllers and head tracking, sound, the flight through the galaxy while it loads at 28-38 ms, and the planet at 35 to 38 ms, standing (2026-12-31; the target is 27.8). There the GPU has 24.4 ms of ours at half size and 3.7 of the game's.
+**It runs on a Quest 3** (first on 2026-12-30; it stays on the planet since 2026-12-31): logos, notice, menu at 27.8 ms (36 a second) with the real controllers and head tracking, sound, the flight through the galaxy while it loads at 28-38 ms, and the planet at 27.7 to 28.0 ms, standing (2026-12-31; the target is 27.8). There the GPU has 23.3 ms of ours at half size and 2.2 of the game's.
 Android allows an app 6.58 GB, processor and graphics together. On the planet it was ended above that; now it has 5.3 there, 1.5 of it swapped out.
 
 - **Textures only once they are used** (`runtime/textures.c`): the game loads 1.4 GB of them for a planet, of which what is drawn there used 124 MB. Until its first use a texture is in a file; then it gets memory. In the galaxy some 100 MB are on the card, on the planet 530 (most by the game's own copies between
@@ -187,10 +187,26 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **The queue**: the headset's runtime may use the device's queue in some of its calls (`xrBeginFrame`, `xrEndFrame`, a swapchain image's acquire and release). Those are made with the lock that the game's submissions take (the engine's `Session::guard_queue`); without it the driver crashed.
 - **The GPU's clock**: the headset gives its highest ones only to an app that says how large it draws (`Headset::sizes`).
 - **Where a frame's time goes**: `NMS_TIMES=1` says the card's and the processor's, and the moments in a frame (shown, asks for the head's place, has it); `2` the card's time by size of pass, too. `NMS_ALIKE=1` checks that the plants' entries left out as alike are. `NMS_MOVERS=1` checks what the engine says of where moving things were in the last frame, and names what moves.
-- **Dynamic resolution** in the game itself: from the headset's own size (`NMS_MOST`) down to half (`NMS_LEAST`), shown at 120%. The log says where it is every 100 frames.
+- **Dynamic resolution** in the game itself: from the headset's own size (`NMS_MOST`) down to half (`NMS_LEAST`), shown at 120%. It counts what the card does for the game itself, too, which the runtime measures (`NmsRender::beside`). The log says where it is every 100 frames. Where half is still too much, objects up to 2.5 times as large as `small` are left out, too, step by step (`SceneRenderer::less`), and
+  come back once there is room.
+- **Two pictures under way** (`Live::take`): the processor waits for the picture before the last, not the last, so the card always has the next one there. On the planet 38.4 ms a frame became 36.6.
+- **Only the threads a signal is for are woken** (`runtime/waits.h`): the game's workers all woke for each job. 81 ms of the processor's time a frame, over all threads, became 71.
 - **Memory filled by itself** until `buffers_kinds` in `runtime/vulkan.c`: the game copies its textures by way of the first kind of memory the processor can write, and on this headset no buffer may be in that one. Each such copy failed, left its buffer behind, and was tried again: some 5 a frame.
 - **The game's own pipelines** (`runtime/pipelines.c`) are made at the first draw that is seen, and the driver's work is kept in `home/pipelines.cache`: 116 of them took 15.3 s the first time, 1.4 s the second.
 - **By itself, without anyone wearing it**: `NMS_HANDS` scripts the controllers as on the PC, and then the game is told of a head that stays where the PC's made-up one is. `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps the headset awake on a table.
+- **From a copy of a save**: `NMS_BENCH=home-bench` has the app play in a new copy (`home-test`) of that folder beside the player's own, so that a run by itself never writes to their saves.
+- **What each thing costs, in the running game**: `NMS_TUNE=<file>` waits for that file and then draws by each of its lines in turn, 40 frames to settle and 110 measured: `size=0.5 cuts=quest,small=16 without=lamps,plants lens=0 effects=0 body=0 panels=0 parts`. The log has a `tune:` line for each. Repeat the first line at
+  the end: the same line differs by up to 1.5 ms between a run's start and its end.
+- **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
+
+  | | ms |
+  |---|---|
+  | `small=12` in place of 8: objects under 12 pixels across | 4.7 |
+  | `lamp-small=0.05`: lamps that reach less than a twentieth of how far away they are; 28 of the 32 were on buildings 150 to 800 m off | 1.9 |
+  | the effects over the eye in tiles | 1.0 |
+  | two pictures under way | 1.8 of the frame |
+
+  Not worth it: the display within the upscaler's pass (0.65 ms more, measured three times in turn), shadows without plants or with fewer details (0.5 to 0.8, about as much as the measuring varies), `detail=2` (0.2), `moving-parts=0` (0).
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
 
 What there is:

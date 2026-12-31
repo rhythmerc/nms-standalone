@@ -33,7 +33,7 @@ public:
     bool solid(std::uint64_t picture, SDL_GPUTexture* texture, std::uint32_t format, std::uint32_t width, std::uint32_t height); // (Vulkan's format)
 
     // Once a frame, before what is known is asked for: what the last frame's commands read back is handed to the thread (they must be through), and what it has found out is put on the card.
-    void begin(SDL_GPUCommandBuffer* cmd);
+    void begin(SDL_GPUCommandBuffer* cmd, std::uint32_t number, std::uint32_t done); // number: how many frames were submitted before this; done: with how many the card is
     void read_back(SDL_GPUCommandBuffer* cmd); // some of what was asked for
     bool reads(std::uint64_t which) const; // the last frame copies from it
     void gone(std::uint64_t which);            // a buffer or picture the game has destroyed, or written anew
@@ -89,6 +89,7 @@ private:
     std::deque<Job> asked_;
     std::deque<std::pair<std::uint32_t, Job>> again_; // from which frame on
     std::vector<Job> reading_;
+    std::uint32_t number_ = 0, read_in_ = 0; // this frame's; that of the frame `reading_` is copied in
     std::vector<Page> vertices_, indices_;
     SDL_GPUTransferBuffer *back_ = nullptr, *up_ = nullptr;
 

@@ -388,8 +388,18 @@ static void space_of(uint64_t call) { // what the sky behind the air was just dr
 }
 // With our renderer in VR nobody sees what the game itself would draw of the world: its large lists are read and then not drawn, which spares the processor most.
 // What other pictures are made from (the ground's cache, what is seen from above) it still draws, and all that is small. NMS_GAME_DRAWS=1: all of it, for comparing.
+// Neither what it draws of a thing alone (a creature found, a ship or tool in a menu), which is a picture of the display: such a call's camera looks straight ahead,
+// while an eye's sees more to one side and what is for both eyes has none.
+uint32_t vulkan_frame(void);
+static _Atomic uint32_t previewed; // the last frame with one, plus 1
+int previews_on(void) { const uint32_t p = previewed; return p && vulkan_frame() < p + 4; }
+static int preview(uint64_t call) {
+    const float* p = (const float*)(uintptr_t)(call + 0x250 + 0x8e0); // (src/scene/items.cpp: view_of)
+    return call && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]; // (a square one: what is reflected and the like)
+}
 static int unseen(CPU* c) {
     if (!dropping()) return 0;
+    if (preview(A(7))) { previewed = vulkan_frame() + 1; return 0; }
     static const char* const lists[] = {"LIT_DEFER", "LIT_DEFER_ZE", "LIT_DEFER_INSTANCE", "LIT_DEFER_ZE_INSTANCE", "LIT_DEFER_N_FACING", "LIT_DEFER_STC_T_SPLIT", "LIT_DEF_F_STC_T_SPLIT", "SHADOW_FADE", "SHADOW_INSTANCE_FADE",
         "DEPTHONLY_DEFER", "DEPTHONLY_DEFER_INSTANCE", "DEPTHONLY_FRWRD", "LIT_FORWARD", "LIT_FRWD_REFR", "LIT_FRWD_NS_NP", "REFL_DUALP_GGX", "HEAVYAIR_SOFT", "TRANSLUCENT_SOFT", "TRNSLCNT_ADDITIVE"};
     for (size_t i = 0; i < sizeof lists / sizeof *lists; i++) if (!strncmp(P(char, 1), lists[i], 32)) return 1;

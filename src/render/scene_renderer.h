@@ -47,6 +47,7 @@ struct Cuts {
     float shadow_small = 0;     // things fewer texels of a square across cast no shadow in it
     bool lean = false;          // simpler shaders (LEAN in shaders/), and nothing of what is near
     bool depth_first = false;   // with lean: the depth of plants and objects before their light, so that nothing hidden is lit
+    float lamp_small = 0;       // lamps that reach less than this share of how far away they are light nothing
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
@@ -78,6 +79,8 @@ public:
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
     std::uint32_t without = 0;
+    float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
+    static constexpr float kLess = 2.5f;
     gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
     float shaded = 1;               // of the last draw(): how much of the scene's fragments its density map has shaded
     gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)

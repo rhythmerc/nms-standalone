@@ -199,9 +199,10 @@ void Learned::gone(std::uint64_t which) {
     by_name_.erase(which);
 }
 
-void Learned::begin(SDL_GPUCommandBuffer* cmd) {
+void Learned::begin(SDL_GPUCommandBuffer* cmd, std::uint32_t number, std::uint32_t done) {
+    number_ = number;
     for (frame_++; !again_.empty() && again_.front().first <= frame_; again_.pop_front()) if (const auto e = known_.find(again_.front().second.key); e != known_.end() && e->second.id == again_.front().second.id) asked_.push_back(std::move(again_.front().second));
-    if (!reading_.empty()) {
+    if (!reading_.empty() && read_in_ < done) {
         const auto* const from = static_cast<const std::byte*>(SDL_MapGPUTransferBuffer(device_, back_, false));
         if (from) {
             for (Job& j : reading_) j.bytes.assign(from + j.at[0], from + j.at[0] + j.size), count.bytes += j.size;
@@ -256,7 +257,8 @@ void Learned::begin(SDL_GPUCommandBuffer* cmd) {
 }
 
 void Learned::read_back(SDL_GPUCommandBuffer* cmd) {
-    if (asked_.empty()) return;
+    if (asked_.empty() || !reading_.empty()) return; // (the last are still on their way)
+    read_in_ = number_;
     SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
     std::uint32_t at = 0;
     while (!asked_.empty() && at + asked_.front().size <= (at ? kEach : kMost)) {

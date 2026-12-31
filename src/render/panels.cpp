@@ -5,6 +5,7 @@
 #include "render/scene_renderer.h"
 #include "render/shaders/compiled/clouds_vert.h"
 #include "render/shaders/compiled/effects_frag_eyes.h"
+#include "render/shaders/compiled/effects_vert_eyes.h"
 #include "render/shaders/compiled/effects_frag_reads_eyes.h"
 #include "render/shaders/compiled/panel_frag.h"
 #include "render/shaders/compiled/panel_vert.h"
@@ -76,10 +77,39 @@ SDL_GPUGraphicsPipeline* Panels::pipeline(bool picture, const Mesh* skinned) {
     return p;
 }
 
+// Which tiles of each eye's view effects.frag (the one that does not read) changes, where the lens shows it: its weights, which grow outwards, at the tiles' corners.
+static std::array<std::uint32_t, 16> shown_tiles(const std::array<float, 4>& edges, float faded, const gt3r::render::Lenses::Numbers& lenses) {
+    constexpr int n = int(Panels::kTiles);
+    std::array<std::uint32_t, 16> bits{};
+    const float over = std::clamp(edges[2] - 1, 0.f, 1.f), least = over > 0 ? 0.f : std::clamp(1 - edges[2], 0.f, 1.f);
+    for (int eye = 0; eye < 2; eye++) for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        const auto changes = [&](float u, float v) {
+            const float across = eye ? std::clamp(u + 0.1f, 0.5f, 1.f) : std::clamp(u - 0.1f, 0.f, 0.5f), down = 1.1f - v, away = std::hypot(across - 0.5f, down - 0.5f);
+            return faded > 0 || (least < 1 && away > 0.25f) || away > edges[0]; // (dark: by `away`, or by its part across, which is less)
+        };
+        bool any = false;
+        float at[4][2];
+        for (int c = 0; c < 4; c++) {
+            const float u = float(x + c % 2) / float(n), v = float(y + c / 2) / float(n);
+            any = any || changes(u, v), at[c][0] = u * 2 - 1, at[c][1] = 1 - v * 2;
+        }
+        using Lenses = gt3r::render::Lenses;
+        if (any && lenses.how[0] > 0) for (int k = 0; any && k < Lenses::kSides; k++) { // (all on the far side of one of its sides: outside)
+            const float *a = &lenses.at[k][eye * 2], *b = &lenses.at[(k + 1) % Lenses::kSides][eye * 2], *in = &lenses.at[Lenses::kSides][eye * 2];
+            const auto side = [&](const float* p) { return (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]); };
+            const float inside = side(in);
+            if (std::abs(inside) > 1e-6f) any = std::any_of(at, at + 4, [&](const auto& p) { return side(p) * inside > 0; });
+        }
+        const int bit = (eye * n + y) * n + x;
+        if (any) bits[std::size_t(bit / 32)] |= 1u << bit % 32;
+    }
+    return bits;
+}
+
 void Panels::lay(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Effects& e, Resources& resources, SDL_GPUTexture* before) { // (for two eyes: the game's flat ones are others)
     SDL_GPUGraphicsPipeline*& p = effects_[before ? 1 : 0];
     if (!p) {
-        SDL_GPUShader* const v = gpu_.create_shader({clouds_vert_spv, sizeof clouds_vert_spv, nullptr, nullptr, nullptr, nullptr}, true, 0, 0, 0);
+        SDL_GPUShader* const v = gpu_.create_shader(before ? gt3r::render::ShaderCode{clouds_vert_spv, sizeof clouds_vert_spv, nullptr, nullptr, nullptr, nullptr} : gt3r::render::ShaderCode{effects_vert_eyes_spv, sizeof effects_vert_eyes_spv, nullptr, nullptr, nullptr, nullptr}, true, 0, before ? 0 : 1, 0);
         SDL_GPUShader* const f = gpu_.create_shader({before ? effects_frag_reads_eyes_spv : effects_frag_eyes_spv, before ? sizeof effects_frag_reads_eyes_spv : sizeof effects_frag_eyes_spv, nullptr, nullptr, nullptr, nullptr}, false, before ? 6 : 3, 1, 0);
         if (!v || !f) fail();
         SDL_GPUColorTargetDescription c{};
@@ -110,7 +140,11 @@ void Panels::lay(SDL_GPUCommandBuffer* cmd, SDL_GPURenderPass* pass, const Effec
     SDL_BindGPUGraphicsPipeline(pass, p);
     SDL_BindGPUFragmentSamplers(pass, 0, t, before ? 6 : 3);
     SDL_PushGPUFragmentUniformData(cmd, 0, &block, sizeof block);
-    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    if (!before) {
+        const auto tiles = shown_tiles(block.edges, block.fade[3], lenses);
+        SDL_PushGPUVertexUniformData(cmd, 0, &tiles, sizeof tiles);
+    }
+    SDL_DrawGPUPrimitives(pass, before ? 3 : kTiles * kTiles * 6, 1, 0, 0);
 }
 
 SDL_GPUBuffer* Panels::rows(SDL_GPUCommandBuffer* cmd, std::span<const std::array<float, 4>> bones) {

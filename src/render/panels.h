@@ -3,6 +3,7 @@
 // The game's display and menus: meshes in the world with a picture each, which the game draws itself (NanoVG) at a size of its own.
 // They go over the finished picture, after the upscaler, so their text is as sharp as the eyes are; only the player's body can hide them.
 
+#include "render/lenses.h"
 #include "scene/items.h"
 
 #include <SDL3/SDL_gpu.h>
@@ -27,6 +28,8 @@ public:
     // `effects`: under them, over the whole picture; `before`: that picture, if they need it (Effects::reads), and nothing is in `target` yet.
     void draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* target, bool clear,
               const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr);
+    static constexpr std::uint32_t kTiles = 16; // of an eye's view, a side (effects.vert)
+    gt3r::render::Lenses::Numbers lenses; // what of the views is seen: only there are effects laid
     int drawn = 0, left_out = 0; // of the last draw(); left out: their pictures or meshes were not there
 
 private:

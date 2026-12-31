@@ -10,7 +10,9 @@
 #include "render/render.h"
 #include "render/scene_renderer.h"
 
+#include <algorithm>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -36,6 +38,7 @@ public:
     bool wants(int kind, const char* context, Address call) const;
     void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
 
+    void beside(float ms) { beside_ = beside_ + (std::min(ms, 14.f) - beside_) / 8; } // each frame, what the card did for the game itself (no more than half a frame: with a slower game than that a smaller picture is no help)
     void space(const float* values);
 
     // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
@@ -62,15 +65,34 @@ public:
     void done();
 
 private:
-    SDL_GPUFence* under_way_ = nullptr; // of the frame before, with drawing_ held
-    void wait();
+    // The pictures the card may still be at, the oldest first, with drawing_ held. As the next is taken only the one before the last must be done: the card has the last to do while the
+    // next is recorded, and is not idle meanwhile. (What the game keeps for each frame it writes again after three.)
+    std::deque<SDL_GPUFence*> under_way_;
+    std::uint32_t submitted_ = 0; // how many there were
+    void wait(std::size_t keep = 0);
     // How large the eyes are drawn, of the headset's own size a side, so that frames keep up: from NMS_MOST (1) down to NMS_LEAST (0.5); both the same: always so.
     gt3r::render::DynamicResolution size_;
     gt3r::render::GpuTimer timer_;
-    Uint64 last_scene_ = 0, waited_last_ = 0; // when the last frame of the world began, and for how long its thread waited for the card
-    double card_last_ = 0;                    // what our last picture that is known took it, ms
-    double beside_ = 0;                       // what the card does in a frame beside it, ms
+    Uint64 last_scene_ = 0; // when the last frame of the world began
+    std::atomic<float> beside_{0};            // what the card does in a frame beside it, for the game, ms
     float sized(Headset* headset, bool first);
+    float less_ = 0; // SceneRenderer::less
+    int less_wait_ = 0; // frames until it may change again
+    // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
+    // without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
+    struct Tune {
+        struct Line { std::string text, cuts; float size = 0; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
+        std::vector<Line> lines;
+        std::size_t at = 0;
+        int frames = 0;            // of this line
+        std::uint32_t counts = 0;  // the first frame that does
+        std::int64_t changed = 0;  // the file
+        Uint64 from = 0;           // when that frame began
+        double ms = 0;
+        int n = 0;
+        std::vector<std::pair<std::string, std::pair<double, int>>> by_part;
+    } tune_;
+    const Tune::Line* tune(); // at a frame's begin
     static constexpr std::uint32_t kUnfilled = ~0u;
     struct Thing {
         std::uint32_t size = 0, least = kUnfilled, from = 0; // `least`: the largest level copied into; `from`: the first that `texture` has
@@ -85,6 +107,7 @@ private:
     void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
     std::uint32_t began_ = 0; // the first frame drawn after one that was not
     void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr); // the display and the menus, over what is in its target, or alone
+    void make_panels(const Goal& goal, int eyes);
     void find_passes();
     void check_counts(Scene& scene);
 
@@ -100,6 +123,7 @@ private:
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
     Effects effects(const Sunlight& sun, float time);
+    Effects effects_said_; // the last frame's, for NMS_TIMES
     std::array<std::atomic<Address>, NMS_ASKS> asks_{}; // the effects'; the noises of the clouds and the ground
     SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it
     void color_galaxy(Galaxy& galaxy);
@@ -113,6 +137,7 @@ private:
     std::unique_ptr<Learned> learned_;
     std::unordered_set<std::uint64_t> colors_; // the pictures that may have holes, of this frame's materials
     std::unique_ptr<SceneRenderer> renderer_;
+    Cuts cuts_; // its
     int eyes_ = 1; // NMS_EYES=2: as for a headset, the left eye shown
     SDL_GPUTexture* both_ = nullptr;
     std::unique_ptr<gt3r::render::Temporal> temporal_;

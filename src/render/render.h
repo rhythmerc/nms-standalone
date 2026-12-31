@@ -67,6 +67,7 @@ typedef struct NmsRender {
     int (*sound_open)(int hz, int channels);
     void (*sound_put)(const float* samples, uint32_t frames);
     uint32_t (*sound_waiting)(void);
+    void (*beside)(float ms); // each frame: how long the card worked for the game itself, in one a few frames ago
 } NmsRender;
 
 __attribute__((visibility("default"))) const NmsRender* nms_render(void);

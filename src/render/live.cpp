@@ -13,6 +13,9 @@
 #include <SDL3/SDL.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <cstdio>
 #include <cstdlib>
 #include <tuple>
@@ -97,7 +100,7 @@ void Live::gone(std::uint64_t handle) {
     {
         const std::lock_guard hold(things_lock_);
         const auto i = things_.find(handle);
-        in_use = i != things_.end() && i->second.used == frame_;
+        in_use = i != things_.end() && i->second.used + 1 >= frame_ && i->second.used; // (by one of the two that may be under way)
     }
     if (in_use || (learned_ && learned_->reads(handle))) wait();
     const std::lock_guard hold(things_lock_);
@@ -182,6 +185,7 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
         const auto &p = view.projection, &w = view.view;
         std::fprintf(stderr, "render: list %d %s, %zu entries, call %#lx: projection %.4f %.4f, %.4f %.4f, %.4f %.4f; view %.3f %.3f %.3f | %.3f %.3f %.3f\n", kind, context, entries.size(), call, double(p[0]), double(p[5]), double(p[8]), double(p[9]), double(p[10]), double(p[14]), double(w[0]), double(w[4]), double(w[8]), double(w[12]), double(w[13]), double(w[14]));
     }
+    if (const auto& p = view.projection; vr() && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]) return; // (a thing alone, for the display: the game draws it, preview() in tools/recomp/runtime/scene.c)
     const List about{context, List::Kind(kind), {}, of_pass(own, call)};
     const std::lock_guard hold(next_lock_);
     if (vr() && (about.panel() || about.galaxy())) eyes_there_ = eyes_of(own, own.get<Address>(call + kOfFrame));
@@ -277,12 +281,56 @@ void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the dr
 
 static bool is_srgb(SDL_GPUTextureFormat f) { return f == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || f == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB; }
 
+void Live::make_panels(const Goal& goal, int eyes) {
+    if (!panels_ || goal.shown_w != panels_w_ || goal.shown_h != panels_h_ || goal.format != panels_format_)
+        panels_ = std::make_unique<Panels>(*gpu(), goal.format, is_srgb(goal.format), panels_w_ = goal.shown_w, panels_h_ = goal.shown_h, eyes), panels_format_ = goal.format;
+}
+
 void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects, SDL_GPUTexture* before) {
     if (scene.panels.empty() && !alone && !effects) return;
-    if (!panels_ || goal.shown_w != panels_w_ || goal.shown_h != panels_h_ || goal.format != panels_format_)
-        panels_ = std::make_unique<Panels>(*gpu(), goal.format, is_srgb(goal.format), panels_w_ = goal.shown_w, panels_h_ = goal.shown_h, scene.eyes), panels_format_ = goal.format;
+    make_panels(goal, scene.eyes);
+    if (temporal_) panels_->lenses = temporal_->lenses;
     panels_->draw(cmd, scene, *this, SceneRenderer::views(scene), goal.target, alone, effects, before);
     if (panels_->left_out > panels_said_) panels_said_ = panels_->left_out, std::fprintf(stderr, "render: frame %u: %d of the display's and menus' pieces drawn, %d left out\n", frame_, panels_->drawn, panels_->left_out);
+}
+
+const Live::Tune::Line* Live::tune() {
+    static const char* const file = std::getenv("NMS_TUNE");
+    if (!file) return nullptr;
+    Tune& t = tune_;
+    std::error_code e;
+    if (frame_ % 32 == 0) if (const auto when = std::filesystem::last_write_time(file, e).time_since_epoch().count(); !e && when != t.changed) {
+        t = {}, t.changed = when;
+        std::ifstream in(file);
+        for (std::string line; std::getline(in, line);) {
+            Tune::Line l{line};
+            std::istringstream words(line);
+            for (std::string w; words >> w;) {
+                const std::string value = w.substr(std::min(w.size(), w.find('=') + 1));
+                if (w.starts_with("size=")) l.size = std::strtof(value.c_str(), nullptr);
+                else if (w.starts_with("cuts=")) l.cuts = value;
+                else if (w.starts_with("wait=")) l.wait = std::atoi(value.c_str());
+                else if (w == "lens=0") l.lens = false;
+                else if (w == "panels=0") l.panels = false;
+                else if (w == "effects=0") l.effects = false;
+                else if (w == "body=0") l.body = false;
+                else if (w == "parts") l.parts = true;
+                else if (w.starts_with("without=")) for (const auto& p : kParts) if (("," + value + ",").find("," + std::string(p.name) + ",") != std::string::npos) l.without |= p.part;
+            }
+            if (!line.empty()) t.lines.push_back(std::move(l));
+        }
+    }
+    if (t.at >= t.lines.size()) return nullptr;
+    const Uint64 now = SDL_GetTicksNS();
+    const int begin = 40 + t.lines[t.at].wait;
+    if (t.frames++ == begin) t.counts = frame_, t.from = now;
+    if (t.frames > begin + 110) {
+        std::fprintf(stderr, "tune: card %6.2f ms, %6.2f ms a frame, %4d drawn: %s\n", t.n ? t.ms / t.n : 0.0, double(now - t.from) / 1e6 / 110, renderer_ ? renderer_->drawn : 0, t.lines[t.at].text.c_str());
+        for (const auto& [name, p] : t.by_part) if (p.second) std::fprintf(stderr, "tune:    %6.2f ms %s\n", p.first / p.second, name.c_str());
+        t.at++, t.frames = 0, t.ms = 0, t.n = 0, t.counts = 0, t.by_part.clear();
+        if (t.at >= t.lines.size()) return std::fprintf(stderr, "tune: done\n"), nullptr;
+    }
+    return &t.lines[t.at];
 }
 
 float Live::sized(Headset* headset, bool first) {
@@ -293,11 +341,15 @@ float Live::sized(Headset* headset, bool first) {
     const Uint64 now = SDL_GetTicksNS();
     if (last_scene_) {
         const double ms = double(now - last_scene_) / 1e6, budget = headset->frame_ms();
-        // What the card does beside our picture: if we waited for it, it was never idle, and all the frame's time that is not ours went there. No more than half: with a
-        // slower game than that a smaller picture is no help.
-        beside_ += ((waited_last_ > 1000000 ? std::clamp(ms - card_last_, 0.0, budget / 2) : 0.0) - beside_) / 8;
-        waited_last_ = 0;
         size_.frame(ms, budget, 0);
+        // At the smallest size, when that is not enough: fewer of the small things, step by step; they come back, slower, once there is room or the size has grown.
+        const double slow = size_.slow_ms();
+        if (less_wait_ > 0) less_wait_--;
+        else if (slow > 0) {
+            const bool least_size = size_.size() <= std::max(least, 0.5f) + 1e-3f;
+            if (least_size && slow > 0.98 * budget && less_ < 1) less_ = std::min(less_ + (slow > 1.1 * budget ? 0.25f : 0.125f), 1.f), less_wait_ = 12;
+            else if (less_ > 0 && (!least_size || slow < 0.86 * budget)) less_ = std::max(less_ - 0.0625f, 0.f), less_wait_ = 36;
+        }
     }
     last_scene_ = now;
     return size_.size();
@@ -357,7 +409,7 @@ Live::Frame Live::take() {
     }
     const std::lock_guard hold(drawing_);
     { const std::lock_guard things(things_lock_); lost_.clear(); }
-    wait();
+    wait(1);
     if (failed_) return f;
     scene.time = own.get<float>(0x14724a004);
     f.world = !scene.meshes.empty() || !scene.grounds.empty();
@@ -404,18 +456,23 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     drawing_.lock();
     const Timed timed{drawing_time_};
     galaxy_.reset(); // (its pictures are large)
-    const float share = sized(headset, last_ + 1 != frame_);
+    const Tune::Line* const tuned = tune();
+    const float usual = sized(headset, last_ + 1 != frame_), share = tuned && tuned->size > 0 ? tuned->size : usual;
     const auto part_of = [&](int own, int most) { return std::clamp(int(std::lround(float(own) * share / 8)) * 8, 8, most); };
     const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
     if (headset) headset->sizes(width, height, shown_w, shown_h);
-    timer_.time(cmd, Uint64(std::lround(share * 1000)) << 32 | frame_); // (from here to its end)
+    const bool in_parts = tuned && tuned->parts;
+    timer_.time(cmd, Uint64(in_parts ? 0 : std::lround(share * 1000)) << 32 | (frame_ & 0xffffff)); // (from here to its end)
     try {
+        static const char* const usual_cuts = std::getenv("NMS_CUTS");
+        const Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
+        if (renderer_ && cuts != cuts_ && frame.sky) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset();
         if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
             w_ = shown_w, h_ = shown_h, format_ = format;
-            const char *const cuts = std::getenv("NMS_CUTS"), *const eyes = std::getenv("NMS_EYES");
+            const char *const eyes = std::getenv("NMS_EYES");
             eyes_ = vr() || (eyes && std::atoi(eyes) == 2) ? 2 : 1;
             temporal_ = std::make_unique<Temporal>(*gpu(), format, is_srgb(format), eyes_, w_, h_);
-            renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_of(cuts ? cuts : ""));
+            renderer_ = std::make_unique<SceneRenderer>(*gpu(), Temporal::kColor, w_, h_, eyes_, cuts_ = cuts);
             if (both_) SDL_ReleaseGPUTexture(gpu()->device(), both_);
             if (before_) SDL_ReleaseGPUTexture(gpu()->device(), before_), before_ = nullptr;
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
@@ -423,7 +480,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         }
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && last_ + 1 != frame_ && !SDL_WaitForGPUIdle(gpu()->device())) std::fprintf(stderr, "render: frame %u: the card is lost before ours: %s\n", frame_, SDL_GetError());
         if (!learned_) learned_ = std::make_unique<Learned>(gpu()->device());
-        learned_->begin(cmd), learn(scene);
+        learned_->begin(cmd, submitted_, submitted_ - std::uint32_t(under_way_.size())), learn(scene);
         if (eyes_ > 1 && !vr()) scene.eyes = 2, scene.right = scene.view, scene.right.view[12] -= 0.063f; // (6.3 cm to the right)
         temporal_->set_part(width, height, shown_w, shown_h);
         const bool first = last_ + 1 != frame_;
@@ -451,17 +508,45 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             part(cmd, "what comes before the scene"), renderer_->part_done = part;
         }
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) check_counts(scene);
+        std::uint32_t part = 0;
+        if (in_parts) renderer_->part_done = [&](SDL_GPUCommandBuffer*& c, const char* name) {
+            if (tune_.by_part.size() <= part) tune_.by_part.push_back({name, {}});
+            SDL_SubmitGPUCommandBuffer(c);
+            if (!(c = SDL_AcquireGPUCommandBuffer(gpu()->device()))) throw std::runtime_error(SDL_GetError());
+            timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
+        };
+        renderer_->less = tuned ? 0 : less_;
+        renderer_->without = tuned ? tuned->without : 0;
+        const bool lens = headset && cuts.lens && (!tuned || tuned->lens);
+        renderer_->hidden = lens ? headset->lenses(scene.view, scene.right, 0.02f, 1) : Lenses::Numbers{};
+        temporal_->lenses = lens ? headset->lenses(scene.view, scene.right, 0, 0) : Lenses::Numbers{};
         TemporalOptions how;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         renderer_->movers(cmd, scene, *this, *temporal_, views);
-        const Effects& laid = frame.laid;
+        if (tuned && !tuned->panels) scene.panels.clear();
+        if (tuned && !tuned->body) scene.body.clear();
+        const Effects none, &laid = tuned && !tuned->effects ? none : frame.laid;
         const bool reads = laid.reads();
+        effects_said_ = laid;
         if (reads && !before_) {
             const SDL_GPUTextureCreateInfo info{SDL_GPU_TEXTURETYPE_2D_ARRAY, format, SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(w_), Uint32(h_), 2, 1, SDL_GPU_SAMPLECOUNT_1, 0};
             if (!(before_ = SDL_CreateGPUTexture(gpu()->device(), &info))) throw std::runtime_error(SDL_GetError());
         } else if (!reads && before_) SDL_ReleaseGPUTexture(gpu()->device(), before_), before_ = nullptr;
+        if (in_parts) renderer_->part_done(cmd, "what moves");
         temporal_->resolve(cmd, views, both_ ? both_ : reads ? before_ : target, how);
+        if (in_parts) renderer_->part_done(cmd, "the upscaler");
+        if (frame_ % 100 == 0) std::fprintf(stderr, "render: frame %u: %zu pieces of the display, %zu of the body before it%s%s\n", frame_, scene.panels.size(), scene.body.size(), laid.any() ? ", effects" : "", reads ? " that read the picture" : "");
+        if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at))) for (const auto* all : {&scene.body, &scene.panels}) for (const Item& i : *all) {
+            const std::uint64_t picture = scene.materials.at(i.material).color;
+            const std::lock_guard hold(things_lock_);
+            const auto t = things_.find(picture);
+            const auto in_view = [&](std::size_t k) { const auto& v = scene.view.view; return v[k] * i.world[12] + v[4 + k] * i.world[13] + v[8 + k] * i.world[14] + v[12 + k]; };
+            std::fprintf(stderr, "render: %s: %u corners, at %.2f %.2f %.2f, axes %.3f %.3f %.3f, radius %.3f; picture %ux%u\n", all == &scene.body ? "body" : "panel", i.count, double(in_view(0)), double(in_view(1)), double(in_view(2)),
+                double(std::hypot(i.world[0], i.world[1], i.world[2])), double(std::hypot(i.world[4], i.world[5], i.world[6])), double(std::hypot(i.world[8], i.world[9], i.world[10])), double(learned_->radius(i, [&](std::uint64_t which) { SDL_GPUBuffer* const b = things_.contains(which) ? things_[which].buffer : nullptr; return b ? Learned::Bytes{b, things_[which].size} : Learned::Bytes{}; })),
+                t == things_.end() ? 0 : t->second.image.extent.width, t == things_.end() ? 0 : t->second.image.extent.height);
+        }
+        // (In a pass of its own: within the upscaler's, with a depth buffer there, it took 0.65 ms more.)
         if (!both_) draw_panels(cmd, scene, goal, false, laid.any() ? &laid : nullptr, before_);
         if (both_) {
             SDL_GPUBlitInfo blit{};
@@ -469,6 +554,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_NEAREST;
             SDL_BlitGPUTexture(cmd, &blit);
         }
+        if (in_parts && tune_.by_part.size() <= part) tune_.by_part.push_back({"what is left", {}});
         learned_->read_back(cmd);
     } catch (const std::exception& e) {
         std::fprintf(stderr, "render: %s; no more of ours\n", e.what());
@@ -481,26 +567,32 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     return true;
 }
 
-void Live::wait() {
-    if (!under_way_) return;
+void Live::wait(std::size_t keep) {
+    if (under_way_.size() <= keep) return;
     const Timed timed{waited_};
-    SDL_WaitForGPUFences(gpu()->device(), true, &under_way_, 1);
-    SDL_ReleaseGPUFence(gpu()->device(), std::exchange(under_way_, nullptr));
-    waited_last_ += SDL_GetTicksNS() - timed.from;
+    for (; under_way_.size() > keep; under_way_.pop_front()) SDL_WaitForGPUFences(gpu()->device(), true, &under_way_.front(), 1), SDL_ReleaseGPUFence(gpu()->device(), under_way_.front());
 }
 void Live::finish(SDL_GPUCommandBuffer* cmd) {
-    if ((under_way_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd))) {
+    if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
+        under_way_.push_back(fence), submitted_++;
         if (static const bool alone = std::getenv("NMS_ONE_FRAME") != nullptr; alone) wait(); // (as it was, for comparing)
         for (const auto& t : timer_.take(gpu()->device())) {
-            card_ += std::uint64_t(t.ms * 1e6), card_count_++, card_last_ = t.ms;
-            if (t.tag >> 32) size_.drawn(t.ms + beside_, float(t.tag >> 32) / 1000);
+            card_ += std::uint64_t(t.ms * 1e6), card_count_++;
+            const std::uint32_t part = std::uint32_t(t.tag >> 24) & 255;
+            if (tune_.counts && std::uint32_t(t.tag & 0xffffff) >= (tune_.counts & 0xffffff)) {
+                tune_.ms += t.ms, tune_.n += !part;
+                if (part < tune_.by_part.size()) tune_.by_part[part].second.first += t.ms, tune_.by_part[part].second.second++;
+            }
+            if (t.tag >> 32) size_.drawn(t.ms + double(beside_), float(t.tag >> 32) / 1000);
         }
         if (frame_ % 100 == 0 && last_ == frame_ && size_.size() > 0)
-            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), size_.slow_ms(), beside_, size_.why());
+            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size, %.2f of the small things left out; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), double(less_), size_.slow_ms(), double(beside_), size_.why());
         if (frame_ % 100 == 0 && card_count_) {
             const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
             card_ = 0, card_count_ = 0;
+            const Effects& e = effects_said_;
+            std::fprintf(stderr, "render: effects: edges %.3f %.3f %.3f, low %.3f, hit %.3f %.3f %.3f, fade %.3f\n", double(e.edges[0]), double(e.edges[1]), double(e.edges[2]), double(e.low[0]), double(e.hit[0]), double(e.hit[1]), double(e.hit[3]), double(e.fade[3]));
             if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,
                                        double(learned_->count.bytes) / 1e6, learned_->count.waiting, w.small, w.outside, w.simpler);
         }

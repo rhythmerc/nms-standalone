@@ -15,6 +15,7 @@
 namespace nms {
 namespace {
 
+using gt3r::render::Lenses;
 using gt3r::render::Mat4;
 
 constexpr float kFloor = 1.7f; // the seated space begins at the head: how high that is above the game's floor, meters
@@ -130,6 +131,18 @@ void Headset::place(View& left, View& right) {
         const float l = e.tan_left, r = e.tan_right, d = e.tan_down, u = e.tan_up;
         v.projection[0] = 2 / (r - l), v.projection[5] = 2 / (u - d), v.projection[8] = (r + l) / (r - l), v.projection[9] = (u + d) / (u - d);
     }
+}
+
+Lenses::Numbers Headset::lenses(const View& left, const View& right, float wider, float depth) {
+    const Mat4 both[2] = {Mat4::from(left.projection), Mat4::from(right.projection)};
+    if (lens_changes_ != session_->lens_changes()) {
+        lens_changes_ = session_->lens_changes();
+        for (int k = 0; k < 2; k++) lenses_.eyes[k] = Lenses::around(session_->lens_area(k));
+        const bool said = lenses_.known();
+        if (!said) { const auto& e = session_->eye(0); lenses_ = Lenses::measured(e.tan_left, e.tan_right, e.tan_down, e.tan_up); }
+        std::fprintf(stderr, "render: the lenses' outline: %s; %.0f%% of the view\n", said ? "the runtime's" : lenses_.known() ? "measured" : "not known", lenses_.known() ? double(100 * Lenses::share(lenses_.numbers(both, 0, 0))) : 100.0);
+    }
+    return lenses_.known() ? lenses_.numbers(both, 0.04f + wider, depth) : Lenses::Numbers{};
 }
 
 void Headset::end() {
