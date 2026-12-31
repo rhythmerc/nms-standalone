@@ -139,7 +139,8 @@ Resources::Texture Live::texture(std::uint64_t which) {
         }
     }
     const bool wanted = !t.from && colors_.contains(which); // (of the others nobody asks whether they have holes)
-    return {t.texture, wanted && learned_ && learned_->solid(which, t.texture, std::uint32_t(t.image.format), t.image.extent.width, t.image.extent.height)};
+    const bool drawn = t.image.usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    return {t.texture, drawn || (wanted && learned_ && learned_->solid(which, t.texture, std::uint32_t(t.image.format), t.image.extent.width, t.image.extent.height)), drawn};
 }
 
 void Live::learn(Scene& scene) {
@@ -192,7 +193,7 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at)) && kind == NMS_MESHES && !about.casts()) for (const NmsEntry& e : entries) { // (what each is, and its pictures)
         const Address m = own.get<Address>(e.entry + 0x60);
         const auto known = part.materials.find(m);
-        const auto size = [&](std::uint64_t which) { const std::lock_guard hold(things_lock_); const auto t = things_.find(which); return t == things_.end() ? std::string("none") : std::to_string(t->second.image.extent.width) + "x" + std::to_string(t->second.image.extent.height); };
+        const auto size = [&](std::uint64_t which) { const std::lock_guard hold(things_lock_); const auto t = things_.find(which); return t == things_.end() ? std::string("none") : std::to_string(t->second.image.extent.width) + "x" + std::to_string(t->second.image.extent.height) + (which ? " (format " + std::to_string(int(t->second.image.format)) + ", levels " + std::to_string(t->second.image.mipLevels) + ", from " + std::to_string(int(t->second.least)) + ")" : ""); };
         const Material none{}, &k = known == part.materials.end() ? none : known->second;
         std::fprintf(stderr, "render:   %s, pass %u%s: %s, color %s, flags %lx, variant %#lx, shines %d, how %.2f %.2f %.2f %.2f, more %.2f %.2f %.2f %.2f, tint %.2f %.2f %.2f %.2f\n", context, about.pass, wanted(about) ? "" : ", not drawn", name_at(m).c_str(), known == part.materials.end() ? "?" : size(known->second.color).c_str(), known == part.materials.end() ? 0ul : (unsigned long)known->second.flags, k.variant, k.shines, double(k.how[0]), double(k.how[1]), double(k.how[2]), double(k.how[3]), double(k.more[0]), double(k.more[1]), double(k.more[2]), double(k.more[3]), double(k.tint[0]), double(k.tint[1]), double(k.tint[2]), double(k.tint[3]));
     }

@@ -222,7 +222,7 @@ would translate the calls but present the game's own picture, which we replace; 
 - **What shines** (context `LIT_FORWARD`): a call's kind is at `+0xf0`: 6 draws into the light, 5 the same pieces again for motion and normals only, which is left out. A material's class is at `+0x1cf`: 0x13 is laid over what is behind it, 0x02 and 0x16 are added (matched with the
   blending of the game's pipelines; 0x10, seen once, is taken for added). Vertex colors and moving pictures go by the material's flags (1024; 32768 steps through parts, 65536 slides), as the shader's number is a hash for some.
 - **Glass in VR** comes in a list of its own (`LIT_FRWD_REFR`), drawn like that of flat mode, without bending what is behind it. Not yet seen from near.
-- Not seen yet: the quick menu, the galaxy map. A ship's cockpit: its screens are empty, and outside asteroids (`LIT_DEFER_ASTEROID`, in the ground's format) are missing.
+- Not seen yet: the quick menu, the galaxy map. From a ship's cockpit in space asteroids (`LIT_DEFER_ASTEROID`, in the ground's format) and one small yellow glow are missing.
 - When the display first comes up, a few of its pieces (13 of 204) are missing for one frame, until they are read.
 - On Monado: menu, loading and planet with 1680 wide eyes, 50 ms a frame, which is its null compositor's 20 Hz. An eye image larger than the runtime's most stopped the compositor at the first frame; it is held to that now.
 

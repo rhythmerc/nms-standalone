@@ -24,7 +24,7 @@ namespace nms {
 // Where the game's buffers and pictures are, by its numbers for them. A picture is an array, of one layer or more.
 class Resources {
 public:
-    struct Texture { SDL_GPUTexture* texture = nullptr; bool solid = false; }; // solid: it is known to have no holes (scene/holes.h)
+    struct Texture { SDL_GPUTexture* texture = nullptr; bool solid = false, drawn = false; }; // solid: it is known to have no holes (scene/holes.h); drawn: by the game itself, as a cockpit's screens: its values are as shown, its alpha means nothing
     virtual ~Resources() = default;
     virtual SDL_GPUBuffer* buffer(std::uint64_t which) = 0;
     virtual Texture texture(std::uint64_t which) = 0;

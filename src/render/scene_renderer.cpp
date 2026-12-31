@@ -1067,7 +1067,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             surface.ground[0][3] = m.how[3], surface.ground[1][3] = m.more[3];
             for (std::size_t k = 0; k < 4; k++) surface.tint[k] = m.tint[k] * (k == 3 || i.times[k] == 1 ? i.times[k] : std::pow(std::max(i.times[k], 0.f), 1 / 2.2f));
             surface.how = {m.how[0], m.how[1], m.how[2], m.more[0]}, surface.more[0] = masks.texture ? 1.f : 0.f;
-            surface.has[0] = base.texture ? 1.f : 0.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way == Item::Solid ? 1.f : 0.f;
+            surface.has[0] = !base.texture ? 0.f : base.drawn ? 2.f : 1.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way != Item::Solid ? 0.f : base.drawn ? 0.25f : 1.f;
             surface.more[1] = i.way == Item::Light ? 1.f : i.way == Item::Added ? 2.f : i.way == Item::Through ? 3.f : m.unlit() ? 1.f : 0.f, surface.more[2] = m.slid(light.eye[0][3])[0], surface.more[3] = m.slid(light.eye[0][3])[1];
             surface.has[3] = grass ? 2.f : i.mesh.color_at != ~0u && m.vertex_colors() ? 1.f : 0.f;
             if (grass) for (int k = 0; k < 2; k++) rgb(sky_is_.ground.palette[std::size_t(1 + 2 * k)], surface.ground[k]);

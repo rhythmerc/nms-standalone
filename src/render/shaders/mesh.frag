@@ -13,12 +13,13 @@ layout(set = 2, binding = 1) uniform sampler2DArray normal_map;
 layout(set = 2, binding = 11) uniform sampler2DArray masks; // rough, metal (or how much light goes through), glow
 layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[2]; vec4 how; vec4 more; uvec4 kinds; }; // ground's w: how much light goes through, how much of its own normals grass has nearby; kinds: the lamps' that light it, Material::through(), flags: 1 has metal, 2 its normals are drawn towards its stem's
                                                                                                         // how: rough, mirrors, metal, glows; more.x: has masks; y: 1 is not lit, 2 is not lit and only added, 3 lets through; zw: how its picture moves in a second
-                                                                                                        // // has: a color map, a normal map, holes; 1: vertex colors, 2: the ground's
+                                                                                                        // // has: a color map (2: one the game draws), a normal map, holes; 1: vertex colors, 2: the ground's
 void main() {
     const vec3 uv = vec3(v_uv.xy + fract(more.zw * eye.w), 0.0);
     vec4 t = has.x > 0.0 ? texture(color_map, uv) : vec4(1.0);
+    if (has.x > 1.5) t = vec4(linear(t.rgb), 1.0); // (Resources::Texture::drawn)
 #ifndef WHOLE // (its depth was drawn before, with its holes: so none is hidden, and nothing hidden is lit)
-    if (has.z > 0.0 && t.a < 0.35) discard;
+    if (has.z > 0.5 && t.a < 0.35) discard;
 #endif
     if (more.y > 0.5 && has.z <= 0.0) { // lamps, signs and screens
         const vec4 c = t * vec4(linear(tint.rgb), tint.a) * (has.w > 0.5 ? v_color : vec4(1.0));
