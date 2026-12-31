@@ -375,13 +375,14 @@ float Live::sized(Headset* headset, bool first) {
 }
 
 // NMS_MOVERS=1: whether what the engine says of the last frame, of all that moves, is what it said was then: each hundredth frame how many are, how many are not, and the first of those.
-static void check_movers(const Scene& scene) {
+static void check_movers(const Scene& scene, unsigned long long frame_) {
     struct Was { std::array<float, 16> world; std::vector<std::array<float, 4>> rows; };
     using All = std::map<std::pair<std::uint64_t, std::uint32_t>, std::vector<Was>>; // (alike ones change their order from frame to frame)
     struct Off { int count = 0; float said = 0, truly = 0; };
     static All last;
     static int frames, same, still, unknown;
     static std::map<std::string, Off> names;
+    static std::map<std::string, std::pair<int, int>> often; // looked at, moved
     All now;
     for (const Item& i : scene.meshes) {
         const std::pair key{i.mesh.places, i.bone_rows};
@@ -398,8 +399,18 @@ static void check_movers(const Scene& scene) {
         }
         if (said > 1e-3f) { Off& o = names[scene.materials.at(i.material).name + (i.bone_rows ? " (bones)" : "")]; o.count++, o.said = std::max(o.said, said), o.truly = std::max(o.truly, truly); }
         else truly > 0 ? same++ : still++;
+        if (i.bone_rows || truly > 0) { auto& m = often[scene.materials.at(i.material).name]; m.first++, m.second += truly > 0; }
     }
     last = std::move(now);
+    if (static const bool where = std::getenv("NMS_WHERE") != nullptr; where && frames % 10 == 0) { // (NMS_WHERE=1: what moves, =all: everything; where in the left eye, each tenth frame)
+        const EyeViews v = SceneRenderer::views(scene);
+        for (const Item& i : scene.meshes) {
+            const auto& m = v.view_proj[0].m; const float x = i.world[12], y = i.world[13], z = i.world[14];
+            const float cx = m[0]*x+m[4]*y+m[8]*z+m[12], cy = m[1]*x+m[5]*y+m[9]*z+m[13], cz = m[2]*x+m[6]*y+m[10]*z+m[14], cw = m[3]*x+m[7]*y+m[11]*z+m[15];
+            const std::string& n = scene.materials.at(i.material).name;
+            static const bool every = std::string(std::getenv("NMS_WHERE")) == "all"; if ((every || i.world != i.was) && cw > 1 && std::abs(cx) < cw && std::abs(cy) < cw) std::fprintf(stderr, "where: frame %llu %.0f,%.0f at %.1f depth %.6f radius %.2f %s%s\n", (unsigned long long)frame_, double(cx/cw*0.5f+0.5f)*2016, double(0.5f-cy/cw*0.5f)*2112, double(cw), double(cz/cw), double(i.radius), i.world != i.was ? "MOVES " : "", n.c_str());
+        }
+    }
     if (++frames % 100) return;
     int off = 0, n = 0;
     for (const auto& [name, o] : names) off += o.count;
@@ -411,7 +422,8 @@ static void check_movers(const Scene& scene) {
     for (const Item& i : scene.over) add("over", i);
     for (const Many& m : scene.many) add("instances", m.item);
     if (frames == 200) for (const auto& [name, count] : all) std::fprintf(stderr, "render:   has %d %s\n", count, name.c_str());
-    same = still = unknown = 0, names.clear();
+    for (const auto& [name, m] : often) std::fprintf(stderr, "render:   moved %d of %d: %s\n", m.second, m.first, name.c_str());
+    same = still = unknown = 0, names.clear(), often.clear();
 }
 
 Live::Frame Live::take() {
@@ -444,7 +456,7 @@ Live::Frame Live::take() {
         f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), f.sky->nebulae = space;
     }
     if (vr()) f.laid = effects(f.sun, scene.time);
-    if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene);
+    if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene, frame_);
     return f;
 }
 
@@ -483,16 +495,20 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     // (Of the target as much is drawn as is shown: nothing is made anew when it changes.)
     static const float kept = std::getenv("NMS_STRAIN") ? std::strtof(std::getenv("NMS_STRAIN"), nullptr) : -1; // to try it: held at that
     if (kept >= 0) strain_ = kept;
+    static const char* const usual_cuts = std::getenv("NMS_CUTS");
+    Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
+    if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
+    if (!tuned && !dev_.sway) cuts.sway = 0;
+    const bool samples = cuts.msaa > 1; // (then nothing is enlarged here: as much is shown as is drawn)
     const float shown = tuned ? tuned->shown : dev_.shown == Dev::All120 ? 1 : dev_.shown == Dev::All100 ? 5 / 6.f : 1 - std::min(strain_ * 2, 1.f) / 6;
-    const int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
+    int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
     const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
+    if (samples) shown_w = width, shown_h = height;
     if (headset) headset->sizes(width, height, shown_w, shown_h);
     dev_.drawn_w = width, dev_.drawn_h = height, dev_.shown_w = shown_w, dev_.shown_h = shown_h;
     const bool in_parts = tuned && tuned->parts;
     timer_.time(cmd, Uint64(in_parts ? 0 : std::lround(share * 1000)) << 32 | (frame_ & 0xffffff)); // (from here to its end)
     try {
-        static const char* const usual_cuts = std::getenv("NMS_CUTS");
-        const Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
         if (renderer_ && cuts != cuts_ && frame.sky) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset();
         if (!renderer_ || most_w != w_ || most_h != h_ || format != format_) {
             w_ = most_w, h_ = most_h, format_ = format;
@@ -513,7 +529,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         const bool first = last_ + 1 != frame_;
         if (first) began_ = frame_;
         last_ = frame_;
-        if (first) temporal_->restart();
+        if (first || samples) temporal_->restart();
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
             std::size_t particles = 0, bones = scene.bones.size(), cast = 0, corners = 0, most = 0;
             for (const Emitter& e : scene.emitters) particles += e.particles.size();
@@ -548,9 +564,10 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         renderer_->hidden = lens ? headset->lenses(scene.view, scene.right, 0.02f, 1) : Lenses::Numbers{};
         temporal_->lenses = lens ? headset->lenses(scene.view, scene.right, 0, 0) : Lenses::Numbers{};
         TemporalOptions how;
+        if (samples) how.spread = 0;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
-        renderer_->movers(cmd, scene, *this, *temporal_, views);
+        if (!samples) renderer_->movers(cmd, scene, *this, *temporal_, views);
         if (!(tuned ? tuned->panels : dev_.panels)) scene.panels.clear();
         if (!(tuned ? tuned->body : dev_.body)) scene.body.clear();
         const Effects none, &laid = !(tuned ? tuned->effects : dev_.effects) ? none : frame.laid;
@@ -597,6 +614,13 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
 }
 
 void Live::controls() {
+    ImGui::SeparatorText("Antialiasing");
+    ImGui::RadioButton("TAAU", &dev_.samples, 1), ImGui::SameLine();
+    ImGui::RadioButton("MSAA 2x", &dev_.samples, 2), ImGui::SameLine();
+    ImGui::RadioButton("MSAA 4x", &dev_.samples, 4), ImGui::SameLine();
+    ImGui::BeginDisabled(dev_.samples > 1);
+    ImGui::Checkbox("plants' own motion", &dev_.sway);
+    ImGui::EndDisabled();
     ImGui::SeparatorText("Shown size (of the headset's own)");
     ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();
     ImGui::RadioButton("Static 100%", &dev_.shown, Dev::All100), ImGui::SameLine();

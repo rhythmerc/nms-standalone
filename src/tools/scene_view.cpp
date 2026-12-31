@@ -4,6 +4,7 @@
 // NMS_PARTS=1: what each part of the frame draws.
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
+// NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; and NMS_HELD=1: they stand where they are in the last frame, to compare with.
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
@@ -47,7 +48,8 @@ int run(int argc, char** argv) {
     if (!gpu) throw std::runtime_error("no GPU");
     SDL_GPUDevice* const device = gpu->device();
     // (120% a side, made from frames of 100%.)
-    const int shown_w = width * 6 / 5, shown_h = height * 6 / 5;
+    const float larger = std::getenv("NMS_SHOWN") ? std::stof(std::getenv("NMS_SHOWN")) : 1.2f;
+    const int shown_w = int(float(width) * larger + 0.5f), shown_h = int(float(height) * larger + 0.5f);
     const int eyes = argc > 6 ? std::clamp(std::atoi(argv[6]), 1, 2) : 1;
     const View camera = scene.view;
     if (eyes > 1) { // (6.3 cm apart)
@@ -71,6 +73,7 @@ int run(int argc, char** argv) {
     const TemporalOptions how;
     const float turn = std::getenv("NMS_TURN") ? std::stof(std::getenv("NMS_TURN")) : 0; // degrees a frame
     std::optional<Swaying> swaying; // so many things
+    const bool held = std::getenv("NMS_HELD") != nullptr;
     if (const char* const n = std::getenv("NMS_SWAY")) swaying.emplace(scene, std::atoi(n));
     Uint64 start = 0;
     for (int f = 0; f < frames; f++) {
@@ -88,7 +91,7 @@ int run(int argc, char** argv) {
                 std::printf("  %-14s %4d draws, %3d indirect, %.3f M triangles\n", part, w.draws - was.draws, w.indirect - was.indirect, double(w.triangles - was.triangles) / 1e6), was = w;
             };
         } else renderer.part_done = nullptr;
-        if (swaying) swaying->step(scene, f);
+        if (swaying) swaying->step(scene, held ? frames - 1 : f, held);
         if (turn != 0 && f) { // and the head turns and moves
             const Mat4 pose = gt3r::render::translate({turn * 0.02f * float(f), 0, 0}) * gt3r::render::rotate_y(turn * 0.0174533f * float(f));
             EyeLook left, right;

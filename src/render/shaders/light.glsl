@@ -37,7 +37,7 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 cloud_how;           // from the planet's middle; how far from one its shadow goes; how dark; are there any
     vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
     mat4 last_views[2];       // the last frame's view and projection
-    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame
+    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame, or -1: nothing is mixed over time
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }

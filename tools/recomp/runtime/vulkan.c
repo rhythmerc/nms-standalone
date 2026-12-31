@@ -225,8 +225,9 @@ static void v_buffer(CPU* c) {
 }
 // ---- What nobody sees: with our renderer in VR, what only the game's own view of the world is made of. Its pictures (both eyes beside each other, also at half and a quarter of the size;
 // shadows; the fog's volume) share one piece of memory, all from its start, and the passes that draw into them alone are empty. NMS_GAME_DRAWS=1: as the game has it.
-// But it draws the figures behind its menus into its view, too, and from there into the display. So that has memory of its own (SOMETIMES), and its passes are carried out while there is such a one (scene.c).
-// Of its frame only the first part is for that: the world comes after the last of these figures, and begins with the pass that draws into most pictures at once (WORLD).
+// But it draws the figures behind its menus into its view, too, and from there into the display. So that has memory of its own (SOMETIMES).
+// In each frame they come before the world, which begins with the pass that draws into most pictures at once (WORLD), and all before that is carried out: some are drawn only once (what the visor found),
+// so it cannot wait until one is seen. If one comes later after all (scene.c), the world's passes are carried out, too, in the next frames.
 enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2, WORLD = 3 };
 int previews_on(void), previews_late(void); // scene.c
 static struct { _Atomic uint64_t of; _Atomic uint8_t is; } unseen[UNSEEN]; // images, their views, framebuffers; command buffers while such a pass is in them
@@ -320,7 +321,7 @@ static void v_framebuffer(CPU* c) {
 uint32_t vulkan_frame(void);
 static _Atomic uint32_t world_begun; // the last frame whose world's first pass has begun, plus 1
 int vulkan_in_world(void) { return world_begun == vulkan_frame() + 1; }
-static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && (!previews_on() || (!previews_late() && (is == WORLD || vulkan_in_world())))); }
+static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || vulkan_in_world())); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
@@ -329,8 +330,11 @@ static void v_begin(CPU* c) { // (one that is to be part of a pass)
 }
 static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = getenv("NMS_TIMES"); on = s && atoi(s) > 1; } return on; }
 static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind), pass_to(VkCommandBuffer b);
+static _Thread_local VkExtent2D pass_size; // of the pass this thread began last
+void vulkan_pass_size(uint32_t* w, uint32_t* h) { *w = pass_size.width, *h = pass_size.height; }
 static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
+    pass_size = i.renderArea.extent;
     if (is_unseen((uint64_t)i.framebuffer) == WORLD) world_begun = vulkan_frame() + 1;
     const int hidden = hidden_now((uint64_t)i.framebuffer);
     set_unseen(A(0), hidden);

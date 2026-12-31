@@ -193,6 +193,8 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **Only the threads a signal is for are woken** (`runtime/waits.h`): the game's workers all woke for each job. 81 ms of the processor's time a frame, over all threads, became 71.
 - **Memory filled by itself** until `buffers_kinds` in `runtime/vulkan.c`: the game copies its textures by way of the first kind of memory the processor can write, and on this headset no buffer may be in that one. Each such copy failed, left its buffer behind, and was tried again: some 5 a frame.
 - **The game's own pipelines** (`runtime/pipelines.c`) are made at the first draw that is seen, and the driver's work is kept in `home/pipelines.cache`: 116 of them took 15.3 s the first time, 1.4 s the second.
+- **Steering a running game**: `NMS_HANDS=@<file>` reads the script from a file again whenever it changes, its frames counted from then; `head.left` and `head.up` turn the head. `NMS_SLOW=<frames a second>@<frame>` has the PC's
+  made-up headset run at a Quest's speed from that frame on: things then move as far from frame to frame as they do there. `NMS_WHERE=1` with `NMS_MOVERS=1` logs where in the left eye what moves is.
 - **By itself, without anyone wearing it**: `NMS_HANDS` scripts the controllers as on the PC, and then the game is told of a head that stays where the PC's made-up one is. `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps the headset awake on a table.
 - **From a copy of a save**: `NMS_BENCH=home-bench` has the app play in a new copy (`home-test`) of that folder beside the player's own, so that a run by itself never writes to their saves.
 - **What each thing costs, in the running game**: `NMS_TUNE=<file>` waits for that file and then draws by each of its lines in turn, 40 frames to settle and 110 measured: `size=0.5 cuts=quest,small=16 without=lamps,plants lens=0 effects=0 body=0 panels=0 parts`. The log has a `tune:` line for each. Repeat the first line at
@@ -214,6 +216,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **A cockpit in space** (2026-12-31, sitting still): 36 a second at 0.825 of the headset's size.
   What the menu itself is (`NMS_MENU=<frame>:<count>`, `runtime/menu.c`; the inventory, held still on the PC): 1105 draws with 20,192 corners and 1074 changes of pipeline, all with one pair of shaders, covering the picture 4.2 times, 2.5 of it by three
   draws as large as the picture. From one frame to the next at most 9 of the draws differ, but no frame was quite the same as the one before. On the headset the presenting thread needs 29 ms with it, 23 without: the menu's page is 6 of them, mostly the game's own layout.
+- **Antialiasing with several samples a pixel** (`msaa=2` or `4` in `NMS_CUTS`, or the developer's panel) in place of the upscaler: what is drawn is shown at that size and the headset enlarges it, the display with it. At 0.55, in one night scene:
+  the upscaler 24.1 ms of the card, 2 samples 23.9, 4 samples 30.7. At 0.8, by day and before leaves had samples of their own: 29.0, 30.9 and 42.5. Leaves take their samples by their picture's alpha (`cover.glsl`), and the ground's pictures meet in hard
+  edges, since what mixes them is the upscaler (`ground_lean.glsl`). The motion of plants (`sway=12`) costs 1.1 to 1.4 ms of the card with the upscaler.
 - **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
   the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
 

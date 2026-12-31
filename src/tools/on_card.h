@@ -176,15 +176,16 @@ public:
         std::ranges::sort(all);
         for (std::size_t k = 0; k < all.size() && k < std::size_t(how_many); k++) which_.push_back({all[k].second, scene.meshes[all[k].second].world});
     }
-    void step(nms::Scene& scene, int frame) {
+    void step(nms::Scene& scene, int frame, bool held = false) { // held: there, and it was before
         for (const auto& [k, at] : which_) for (const int before : {1, 0}) {
             auto& to = before ? scene.meshes[k].was : scene.meshes[k].world;
             to = at;
-            for (std::size_t c = 0; c < 3; c++) to[12 + c] += scene.meshes[k].radius * 0.5f * std::sin(float(frame - before) * 0.2f + float(c));
+            for (std::size_t c = 0; c < 3; c++) to[12 + c] += scene.meshes[k].radius * far_ * std::sin(float(frame - (held ? 0 : before)) * 0.2f + float(c));
         }
     }
     std::size_t count() const { return which_.size(); }
 private:
+    float far_ = std::getenv("NMS_SWAY_FAR") ? std::stof(std::getenv("NMS_SWAY_FAR")) : 0.5f; // of its radius
     std::vector<std::pair<std::size_t, std::array<float, 16>>> which_;
 };
 

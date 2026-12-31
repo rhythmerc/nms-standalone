@@ -53,6 +53,8 @@ struct Cuts {
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
+    int msaa = 1;               // samples a pixel, 2 or 4 (with lean): instead of the upscaler
+    float sway = 12;            // plants no more meters away are looked at for how the wind moved them, for the upscaler; 0: none, and those that sway are a blur
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
@@ -91,7 +93,7 @@ private:
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
     enum class Depth { Both, First, After, Once }; // what a pipeline is for: with its color, before it, once it is there, or with its color and no holes
     enum class Kind : std::uint32_t { One, Many, Skinned };
-    SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned);
+    SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned, bool many = false);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
     // Copies of a mesh that are drawn at once; where they are: rows_, four rows each, from `first` on.
     struct Copies { const Item* item = nullptr; int across = 0; std::uint32_t lit_by = 0; bool solid = false; std::uint32_t first = 0, count = 0; std::vector<const Item*> all; };
@@ -128,9 +130,11 @@ private:
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
+    SDL_GPUShader *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
-    SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr; // Cuts::dark
+    SDL_GPUTexture* samples_[3]{}; // with msaa: colors, what is bright, depth
+    SDL_GPUGraphicsPipeline* unsampled_ = nullptr;
+    SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr, *cover_frag_ = nullptr; // Cuts::dark, Cuts::msaa
     SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
     SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;

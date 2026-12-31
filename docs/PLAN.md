@@ -128,6 +128,8 @@ within 64 m there are finer ones (+8). Where any two meet, the higher shows, by 
 The game's own draws them for each picture. Their shadow on what is lit is one lookup in the cover picture where the way to the sun meets the middle of their layer; at its darkest it leaves 45% of the sun, as in the game. The map is only for the sky: clouds do not pass before mountains, and from above them there are none yet.
 
 **What moved by itself**: an entry has its last matrix at +0x70 and its last bones after the present ones. Those that changed are drawn again for the upscaler (`Temporal::movers`).
+**What sways**: a plant among many leans by two numbers that the engine's compute job writes each frame (`x.w`, `y.w` of the 176 bytes), and the last frame's are beside them (`z.w`, `at.w`).
+Those no farther than the cut `sway` (12 m) are drawn for the upscaler, too (`mover.vert`, `MANY`); without that they count as standing still and smear.
 
 **Live** (`src/render/live.cpp`, `NMS_RENDER=1`): each list is read on the thread that draws it, and the frame is drawn when the game shows its own. The game's buffers and images are used where they are: SDL is given the game's
 handles for ones it makes (`borrow()` in `device.cpp`). This is for the PC; on the headset the stand-in has the data instead. 2026-12-29, standing on the planet, 1280x720 shown at 120%: 2,373 items, 1.2 ms a frame to read the lists, 2.0 ms to draw on the processor's side.

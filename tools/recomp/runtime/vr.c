@@ -1,12 +1,15 @@
 // OpenVR for the lifted game: the five interfaces it asks for (SDK 2.15.6), answered here. What it draws for the headset is not used: our renderer draws the eyes.
 //   NMS_VR=sim   a headset and controllers made up here; NMS_VR=xr: those of an OpenXR runtime, by way of our renderer (NMS_RENDER=1)
 //   NMS_HANDS=<frame>:<left|right>.<trigger|grip|lower|upper|stick|x|y|up|left|roll|px|py|pz>=<value>,<frames>;...    the made-up controllers' input (up, left, roll: turned by degrees, roll to the left; px, py, pz: moved right, up and back by meters); frames as of NMS_MOUSE
-//   NMS_HEAD=<degrees a frame>[@<frame>]   the made-up head turns, from that frame on
+//       <head>.<up|left>=<degrees>: how the head is turned. NMS_HANDS=@<file>: from a file, read again whenever it changes, its frames counted from then: to steer a running game
+//   NMS_HEAD=<degrees a frame>[@<frame>[,<frame>]]   the made-up head turns, from that frame on, to that
+//   NMS_SLOW=<frames a second>@<frame>   the made-up headset is so slow, from that frame on
 #define _GNU_SOURCE
 #include "windows.h"
 #include "headset.h"
 #include "vr_methods.h"
 #include <math.h>
+#include <sys/stat.h>
 #include <stdbool.h>
 #include <time.h>
 // (The structures as Windows has them: the header packs some of them otherwise on Linux.)
@@ -32,6 +35,23 @@ static NmsHeadset now;
 static TrackedDevicePose_t poses[3];
 static pthread_mutex_t posing = PTHREAD_MUTEX_INITIALIZER;
 static const float kWhole[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+// What NMS_HANDS says; of a file (@<name>) as it is now, its frames counted from when that was first seen.
+static const char* script(uint32_t frame, uint32_t* from) {
+    static char text[4096]; static struct timespec at; static uint32_t since, looked;
+    const char* s = getenv("NMS_HANDS");
+    *from = 0;
+    if (!s || *s != '@') return s;
+    if (frame >= looked) {
+        struct stat is;
+        looked = frame + 10;
+        if (!stat(s + 1, &is) && (is.st_mtim.tv_sec != at.tv_sec || is.st_mtim.tv_nsec != at.tv_nsec)) {
+            FILE* f = fopen(s + 1, "r");
+            if (f) { text[fread(text, 1, sizeof text - 1, f)] = 0, fclose(f), at = is.st_mtim, since = frame; fprintf(stderr, "vr: frame %u: new hands\n", frame); }
+        }
+    }
+    *from = since;
+    return text;
+}
 static void made_up(NmsHeadset* h) {
     static const struct { const char* name; int at; } all[] = {{"trigger", 0}, {"grip", 1}, {"x", 2}, {"y", 3}, {"lower", 4}, {"upper", 5}, {"stick", 6}, {"up", 7}, {"left", 8}, {"roll", 9}, {"px", 10}, {"py", 11}, {"pz", 12}};
     const uint32_t frame = vulkan_frame();
@@ -41,19 +61,23 @@ static void made_up(NmsHeadset* h) {
     const char* turn = getenv("NMS_HEAD");
     const char* const from = turn ? strchr(turn, '@') : NULL;
     const uint32_t since = from ? (uint32_t)atoi(from + 1) : 0;
-    const float a = turn && frame > since ? (float)(atof(turn) * (frame - since) * M_PI / 180) : 0;
+    const char* const to = from ? strchr(from, ',') : NULL;
+    const uint32_t till = to ? (uint32_t)atoi(to + 1) : 0;
+    float a = turn && frame > since ? (float)(atof(turn) * ((till && frame > till ? till : frame) - since) * M_PI / 180) : 0;
     h->on = 1;
-    memcpy(h->head, (float[12]){cosf(a), 0, sinf(a), 0, 0, 1, 0, 1.7f, -sinf(a), 0, cosf(a), 0}, sizeof h->head);
     for (int k = 0; k < 2; k++) {
         NmsHand* d = &h->hand[k];
         memset(d, 0, sizeof *d);
         d->here = 1;
         turns[k][0] = turns[k][1] = turns[k][2] = 0;
     }
-    for (const char* s = getenv("NMS_HANDS"); s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
+    uint32_t begins;
+    float up = 0, aside = 0; // the head's
+    for (const char* s = script(frame, &begins); s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
         unsigned at, hold; char side[8], name[12]; float v;
         if (sscanf(s, "%u:%7[a-z].%11[a-z]=%f,%u", &at, side, name, &v, &hold) != 5) break;
-        if (frame < at || frame >= at + hold) continue;
+        if (frame < begins + at || frame >= begins + at + hold) continue;
+        if (side[0] == 'h') { if (name[0] == 'u') up = v * (float)M_PI / 180; else aside = v * (float)M_PI / 180; continue; }
         NmsHand* d = &h->hand[side[0] == 'r'];
         for (size_t k = 0; k < sizeof all / sizeof *all; k++) if (!strcmp(all[k].name, name)) {
             if (all[k].at < 2) (&d->trigger)[all[k].at] = v;
@@ -63,6 +87,9 @@ static void made_up(NmsHeadset* h) {
             else places[side[0] == 'r'][all[k].at - 10] += v;
         }
     }
+    a += aside;
+    const float cu = cosf(up), su = sinf(up);
+    memcpy(h->head, (float[12]){cosf(a), sinf(a) * su, sinf(a) * cu, 0, 0, cu, -su, 1.7f, -sinf(a), cosf(a) * su, cosf(a) * cu, 0}, sizeof h->head);
     for (int k = 0; k < 2; k++) {
         const float u = turns[k][0], l = turns[k][1] - a, su = sinf(u), cu = cosf(u), sl = sinf(l), cl = cosf(l), *p = places[k];
         for (float* m = h->hand[k].hold; m; m = m == h->hand[k].hold ? h->hand[k].aim : NULL) {
@@ -95,13 +122,15 @@ static void next_frame(void) { // waits for it
         static struct timespec due;
         struct timespec t;
         clock_gettime(CLOCK_MONOTONIC, &t);
-        const int64_t step = (int64_t)(2e9 / (double)h.hz); // (every second refresh, as with space warp)
+        static float slow; static uint32_t slow_from;
+        if (!slow) slow = -1, getenv("NMS_SLOW") && sscanf(getenv("NMS_SLOW"), "%f@%u", &slow, &slow_from) != 2 ? slow = -1 : 0;
+        const int64_t step = slow > 0 && vulkan_frame() >= slow_from ? (int64_t)(1e9 / (double)slow) : (int64_t)(2e9 / (double)h.hz); // (every second refresh, as with space warp)
         int64_t next = due.tv_sec * 1000000000ll + due.tv_nsec + step, is = t.tv_sec * 1000000000ll + t.tv_nsec;
         if (next < is) next = is;
         due.tv_sec = next / 1000000000, due.tv_nsec = next % 1000000000;
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, NULL);
     }
-    else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); } // (a headset, and scripted hands)
+    else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); if (getenv("NMS_HANDS")[0] == '@') { const float x = h.head[3], y = h.head[7], z = h.head[11]; memcpy(h.head, m.head, sizeof h.head), h.head[3] = x, h.head[7] = y > 1 ? y : 1.7f, h.head[11] = z; } } // (a headset, and scripted hands)
     pthread_mutex_lock(&posing);
     now = h;
     moment(M_POSES);

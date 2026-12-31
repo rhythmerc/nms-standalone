@@ -395,14 +395,28 @@ uint32_t vulkan_frame(void);
 static _Atomic uint32_t previewed; // the last frame with one, plus 1
 static _Atomic uint32_t late; // the last frame that drew one among the world's passes, plus 1: then those are carried out, too
 int vulkan_in_world(void);
+void vulkan_pass_size(uint32_t* w, uint32_t* h);
 int previews_late(void) { const uint32_t l = late; return l && vulkan_frame() < l + 4; }
 int previews_on(void) { const uint32_t p = previewed; return p && vulkan_frame() < p + 4; }
 static int preview(uint64_t call) {
     const float* p = (const float*)(uintptr_t)(call + 0x250 + 0x8e0); // (src/scene/items.cpp: view_of)
-    return call && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]; // (a square one: what is reflected and the like)
+    return call && p[11] == -1 && p[8] == 0 && p[0] > 0.01f; // (what is reflected: next to 0)
 }
 static int unseen(CPU* c) {
     if (!dropping()) return 0;
+    if (getenv("NMS_ALONE")) { // which cameras look straight ahead, into what, how often
+        static struct { float x, y; uint32_t w, h, times, first, last; char list[33]; } told[64]; static int n; static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+        const float* p = (const float*)(uintptr_t)(A(7) + 0x250 + 0x8e0);
+        if (A(7) && p[11] == -1 && p[8] == 0 && p[0] > 0) {
+            pthread_mutex_lock(&one);
+            uint32_t w, h; vulkan_pass_size(&w, &h);
+            int k = 0; while (k < n && (told[k].x != p[0] || told[k].w != w || strncmp(told[k].list, P(char, 1), 32))) k++;
+            if (k == n && n < 64) { told[n].x = p[0], told[n].y = p[5], told[n].w = w, told[n].h = h, told[n].first = vulkan_frame(); snprintf(told[n].list, 33, "%.32s", P(char, 1)); n++; fprintf(stderr, "scene: frame %u: a camera straight ahead, %.4f %.4f, into %ux%u, for %.32s%s\n", vulkan_frame(), p[0], p[5], w, h, P(char, 1), preview(A(7)) ? "" : ": not taken for a thing alone"); }
+            if (k < n) told[k].times++, told[k].last = vulkan_frame();
+            static uint32_t said; if (vulkan_frame() >= said + 500) { said = vulkan_frame(); for (int q = 0; q < n; q++) fprintf(stderr, "scene: alone, to frame %u: %.4f %.4f into %ux%u for %s: %u times, frames %u to %u\n", said, told[q].x, told[q].y, told[q].w, told[q].h, told[q].list, told[q].times, told[q].first, told[q].last); }
+            pthread_mutex_unlock(&one);
+        }
+    }
     if (preview(A(7))) { previewed = vulkan_frame() + 1; if (vulkan_in_world()) late = previewed; return 0; }
     static const char* const lists[] = {"LIT_DEFER", "LIT_DEFER_ZE", "LIT_DEFER_INSTANCE", "LIT_DEFER_ZE_INSTANCE", "LIT_DEFER_N_FACING", "LIT_DEFER_STC_T_SPLIT", "LIT_DEF_F_STC_T_SPLIT", "SHADOW_FADE", "SHADOW_INSTANCE_FADE",
         "DEPTHONLY_DEFER", "DEPTHONLY_DEFER_INSTANCE", "DEPTHONLY_FRWRD", "LIT_FORWARD", "LIT_FRWD_REFR", "LIT_FRWD_NS_NP", "REFL_DUALP_GGX", "HEAVYAIR_SOFT", "TRANSLUCENT_SOFT", "TRNSLCNT_ADDITIVE"};

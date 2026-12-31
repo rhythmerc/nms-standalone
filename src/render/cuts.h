@@ -14,7 +14,7 @@ namespace nms {
 inline constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants},
     {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}, {"player", SceneRenderer::Player}};
 
-// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lamp-small=<share>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
+// Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lamp-small=<share>, sway=<meters>, msaa=<2|4>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
 inline Cuts cuts_of(std::string names) {
     Cuts c;
     names += ",";
@@ -44,6 +44,8 @@ inline Cuts cuts_of(std::string names) {
         if (all) c.small = 12, c.detail = 1, c.lamp_small = 0.05f;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
+        if (n.starts_with("msaa=")) { c.msaa = std::clamp(std::stoi(n.substr(5)), 1, 4); c.lean |= c.msaa > 1; continue; }
+        if (n.starts_with("sway=")) { c.sway = std::stof(n.substr(5)); continue; }
         if (n.starts_with("lamp-small=")) { c.lamp_small = std::stof(n.substr(11)); continue; }
         if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }
         if (n.starts_with("small=")) c.small = std::stof(n.substr(6));
