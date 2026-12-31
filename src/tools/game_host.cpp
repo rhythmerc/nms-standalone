@@ -20,6 +20,16 @@ int host_game(const std::filesystem::path& files, const std::vector<std::string>
     setenv("NMS_RENDER", "1", 1), setenv("NMS_VR", "xr", 1), setenv("NMS_HOME", (files / "home").c_str(), 1), setenv("NMS_CUTS", "quest", 1), setenv("NMS_LOOSE", "1", 1);
     for (size_t k = 1; k < args.size(); k++) if (const size_t at = args[k].find('='); at != std::string::npos) setenv(args[k].substr(0, at).c_str(), args[k].substr(at + 1).c_str(), 1);
 
+    // NMS_BENCH=<folder in the app's files>: play with a new copy of it (home-test) in place of `home`, so that each measurement starts from the same save, and the player's is left alone.
+    if (const char* const bench = getenv("NMS_BENCH")) {
+        std::error_code wrong;
+        const std::filesystem::path test = files / "home-test";
+        std::filesystem::remove_all(test, wrong);
+        if (!wrong) std::filesystem::copy(files / bench, test, std::filesystem::copy_options::recursive, wrong);
+        if (wrong) return std::printf("host: %s: %s\n", bench, wrong.message().c_str()), 1;
+        setenv("NMS_HOME", test.c_str(), 1);
+    }
+
     // Code runs only from the app's own storage, which nothing but the app writes to.
     const std::filesystem::path from = files / "libnms.so", to = std::filesystem::path(SDL_GetAndroidInternalStoragePath()) / "libnms.so";
     std::error_code e;

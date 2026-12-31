@@ -1,5 +1,6 @@
 // KERNEL32, as far as the game has asked for it: threads, locks, memory, time, modules.
 #define _GNU_SOURCE
+#include "waits.h"
 #include "windows.h"
 #include <fcntl.h>
 #include <malloc.h>
@@ -66,8 +67,6 @@ static void thread_callbacks(CPU* c, uint32_t why) {
 }
 
 // ---- Locks: in the game's own structures, sleeping in the system (futex)
-static long futex(const void* at, int what, uint32_t value, const struct timespec* most) { return syscall(SYS_futex, at, what | FUTEX_PRIVATE_FLAG, value, most, NULL, 0); }
-static struct timespec span(uint32_t ms) { return (struct timespec){ms / 1000, (long)(ms % 1000) * 1000000}; }
 static void word_lock(uint32_t* w) {
     for (int i = 0; i < 100; i++) {
         uint32_t free = 0;
@@ -107,41 +106,16 @@ static void k_LeaveCriticalSection(CPU* c) { lock_leave(A(0)); }
 static void k_nothing(CPU* c) { GIVE(0); }
 static void k_yes(CPU* c) { GIVE(1); }
 
-// SRWLOCK: the low word is the number of readers, or ~0 for a writer; the high one counts changes, to sleep on.
-static void srw_change(uint32_t* w) { __atomic_add_fetch(w + 1, 1, __ATOMIC_SEQ_CST); futex(w + 1, FUTEX_WAKE, INT_MAX, NULL); }
-static void srw_write(uint32_t* w) {
-    for (;;) {
-        const uint32_t seen = __atomic_load_n(w + 1, __ATOMIC_SEQ_CST);
-        uint32_t none = 0;
-        if (__atomic_compare_exchange_n(w, &none, ~0u, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) return;
-        futex(w + 1, FUTEX_WAIT, seen, NULL);
-    }
-}
-static void srw_read(uint32_t* w) {
-    for (;;) {
-        const uint32_t seen = __atomic_load_n(w + 1, __ATOMIC_SEQ_CST);
-        uint32_t n = __atomic_load_n(w, __ATOMIC_RELAXED);
-        while (n != ~0u) if (__atomic_compare_exchange_n(w, &n, n + 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) return;
-        futex(w + 1, FUTEX_WAIT, seen, NULL);
-    }
-}
-static void srw_unwrite(uint32_t* w) { __atomic_store_n(w, 0, __ATOMIC_SEQ_CST); srw_change(w); }
-static void srw_unread(uint32_t* w) { if (!__atomic_sub_fetch(w, 1, __ATOMIC_SEQ_CST)) srw_change(w); }
 static void k_AcquireSRWLockExclusive(CPU* c) { srw_write(P(uint32_t, 0)); }
 static void k_ReleaseSRWLockExclusive(CPU* c) { srw_unwrite(P(uint32_t, 0)); }
 static void k_AcquireSRWLockShared(CPU* c) { srw_read(P(uint32_t, 0)); }
 static void k_ReleaseSRWLockShared(CPU* c) { srw_unread(P(uint32_t, 0)); }
 
-// CONDITION_VARIABLE: a count of wakes. (WakeConditionVariable wakes one; a sleeper may also wake for nothing, as on Windows.)
-static int condition_wait(uint32_t* v, uint32_t seen, uint32_t ms) {
-    const struct timespec t = span(ms);
-    return !(futex(v, FUTEX_WAIT, seen, ms == ~0u ? NULL : &t) < 0 && errno == ETIMEDOUT);
-}
 static void k_InitializeConditionVariable(CPU* c) { wr64(A(0), 0); }
-static void k_WakeConditionVariable(CPU* c) { __atomic_add_fetch(P(uint32_t, 0), 1, __ATOMIC_SEQ_CST); futex(P(uint32_t, 0), FUTEX_WAKE, 1, NULL); }
-static void k_WakeAllConditionVariable(CPU* c) { __atomic_add_fetch(P(uint32_t, 0), 1, __ATOMIC_SEQ_CST); futex(P(uint32_t, 0), FUTEX_WAKE, INT_MAX, NULL); }
+static void k_WakeConditionVariable(CPU* c) { condition_wake(P(uint32_t, 0), 1); }
+static void k_WakeAllConditionVariable(CPU* c) { condition_wake(P(uint32_t, 0), INT_MAX); }
 static void k_SleepConditionVariableCS(CPU* c) {
-    const uint32_t seen = __atomic_load_n(P(uint32_t, 0), __ATOMIC_SEQ_CST);
+    const uint32_t seen = condition_begin(P(uint32_t, 0));
     const uint64_t section = A(1);
     lock_leave(section);
     const int woken = condition_wait(P(uint32_t, 0), seen, U(2));
@@ -150,7 +124,7 @@ static void k_SleepConditionVariableCS(CPU* c) {
     GIVE(woken);
 }
 static void k_SleepConditionVariableSRW(CPU* c) {
-    const uint32_t seen = __atomic_load_n(P(uint32_t, 0), __ATOMIC_SEQ_CST);
+    const uint32_t seen = condition_begin(P(uint32_t, 0));
     const int shared = U(3) & 1;
     if (shared) srw_unread(P(uint32_t, 1)); else srw_unwrite(P(uint32_t, 1));
     const int woken = condition_wait(P(uint32_t, 0), seen, U(2));
@@ -159,50 +133,13 @@ static void k_SleepConditionVariableSRW(CPU* c) {
     GIVE(woken);
 }
 
-// ---- What a handle stands for. One lock and one condition for all of them: simple first.
-typedef struct { uint32_t magic; enum { EVENT, SEMAPHORE, MUTEX, THREAD } kind; int refs, manual; int64_t count, most; uint32_t owner, code; uint64_t entry, with; int suspended; } Object;
-enum { MAGIC = 0x4e4d5348 };
-static pthread_mutex_t objects = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t changed;
-__attribute__((constructor)) static void begin(void) {
-    pthread_condattr_t a;
-    pthread_condattr_init(&a), pthread_condattr_setclock(&a, CLOCK_MONOTONIC), pthread_cond_init(&changed, &a);
-}
-static Object* object(int kind, int64_t count, int64_t most, int manual) {
-    Object* o = calloc(1, sizeof *o);
-    o->magic = MAGIC, o->kind = kind, o->refs = 1, o->count = count, o->most = most, o->manual = manual;
-    return o;
-}
-static Object* of(uint64_t handle) {
-    Object* o = (Object*)handle;
-    return handle > 0x10000 && handle < 1ull << 47 && !(handle & 7) && o->magic == MAGIC ? o : NULL;
-}
-static void drop(Object* o) { if (!--o->refs) o->magic = 0, free(o); } // (with the lock held)
-static int ready(const Object* o) { return o->kind == MUTEX ? !o->count || o->owner == thread_number : o->count > 0; }
-static void take(Object* o) {
-    if (o->kind == MUTEX) o->owner = thread_number, o->count++;
-    else if (o->kind == SEMAPHORE || (o->kind == EVENT && !o->manual)) o->count--;
-}
+// ---- Handles (waits.h)
+static pthread_cond_t started = PTHREAD_COND_INITIALIZER; // a thread has its number, or may go on
 static uint32_t wait_for(const uint64_t* handles, uint32_t n, int all, uint32_t ms) {
-    struct timespec until;
-    clock_gettime(CLOCK_MONOTONIC, &until);
-    until.tv_sec += ms / 1000, until.tv_nsec += (long)(ms % 1000) * 1000000;
-    if (until.tv_nsec >= 1000000000) until.tv_sec++, until.tv_nsec -= 1000000000;
     if (!n || n > 64) { fail(ERROR_PARAMETER); return ~0u; }
-    for (uint32_t i = 0; i < n; i++) if (!of(handles[i])) { fail(6); return ~0u; }
-    pthread_mutex_lock(&objects);
-    uint32_t got = WAIT_TIMEOUT;
-    for (;;) {
-        uint32_t k = 0;
-        while (k < n && !ready(of(handles[k])) == !all) k++;
-        if (all && k == n) { for (uint32_t i = 0; i < n; i++) take(of(handles[i])); got = 0; break; }
-        if (!all && k < n) { take(of(handles[k])); got = k; break; }
-        if (!ms) break;
-        if (ms == ~0u) pthread_cond_wait(&changed, &objects);
-        else if (pthread_cond_timedwait(&changed, &objects, &until) == ETIMEDOUT) ms = 0;
-    }
-    pthread_mutex_unlock(&objects);
-    return got;
+    Object* o[n];
+    for (uint32_t i = 0; i < n; i++) if (!(o[i] = of(handles[i]))) { fail(6); return ~0u; }
+    return wait_with(o, n, all, ms, thread_number);
 }
 static void k_WaitForSingleObject(CPU* c) { const uint64_t h = A(0); GIVE(wait_for(&h, 1, 0, U(1))); }
 static void k_WaitForMultipleObjects(CPU* c) { GIVE(wait_for(P(uint64_t, 1), U(0), I(2), U(3))); }
@@ -210,7 +147,7 @@ static void k_CreateEvent(CPU* c) { GIVE(PTR(object(EVENT, I(2) != 0, 1, I(1) !=
 static void k_CreateSemaphore(CPU* c) { GIVE(PTR(object(SEMAPHORE, I(1), I(2), 0))); }
 static void k_CreateMutex(CPU* c) { Object* o = object(MUTEX, 0, 0, 0); if (I(1)) o->count = 1, o->owner = thread_number; GIVE(PTR(o)); }
 #define WITH(o) Object* o = of(A(0)); if (!o) { fail(6); GIVE(0); } pthread_mutex_lock(&objects)
-#define DONE(v) do { pthread_cond_broadcast(&changed); pthread_mutex_unlock(&objects); GIVE(v); } while (0)
+#define DONE(v) do { Waiter* const woken = changed_to(o); pthread_mutex_unlock(&objects); let_go(woken); GIVE(v); } while (0)
 static void k_SetEvent(CPU* c) { WITH(o); o->count = 1; DONE(1); }
 static void k_ResetEvent(CPU* c) { WITH(o); o->count = 0; DONE(1); }
 static void k_ReleaseSemaphore(CPU* c) {
@@ -221,7 +158,7 @@ static void k_ReleaseSemaphore(CPU* c) {
     DONE(fits);
 }
 static void k_ReleaseMutex(CPU* c) { WITH(o); const int mine = o->owner == thread_number && o->count; if (mine && !--o->count) o->owner = 0; if (!mine) fail(288); DONE(mine); }
-static void k_CloseHandle(CPU* c) { if (file_close(A(0))) GIVE(1); WITH(o); drop(o); DONE(1); }
+static void k_CloseHandle(CPU* c) { if (file_close(A(0))) GIVE(1); WITH(o); drop(o); pthread_mutex_unlock(&objects); GIVE(1); }
 
 // ---- Threads
 static void* thread_main(void* with) {
@@ -232,17 +169,18 @@ static void* thread_main(void* with) {
     c.mxcsr = 0x1f80, c.rsp = PTR(stack + SIZE - 256) - 8;
     pthread_mutex_lock(&objects);
     o->owner = thread_number;
-    pthread_cond_broadcast(&changed);
-    while (o->suspended) pthread_cond_wait(&changed, &objects);
+    pthread_cond_broadcast(&started);
+    while (o->suspended) pthread_cond_wait(&started, &objects);
     pthread_mutex_unlock(&objects);
     thread_callbacks(&c, 2);
     const uint32_t code = (uint32_t)call_guest(&c, o->entry, o->with, 0, 0, 0);
     thread_callbacks(&c, 3);
     pthread_mutex_lock(&objects);
     o->code = code, o->count = 1;
+    Waiter* const woken = changed_to(o);
     drop(o);
-    pthread_cond_broadcast(&changed);
     pthread_mutex_unlock(&objects);
+    let_go(woken);
     munmap(stack, SIZE);
     return NULL;
 }
@@ -254,13 +192,13 @@ uint64_t start_thread(uint64_t entry, uint64_t with, uint32_t flags, uint32_t* n
     pthread_t t;
     if (pthread_create(&t, &a, thread_main, o)) { free(o); fail(8); return 0; }
     pthread_mutex_lock(&objects);
-    while (!o->owner) pthread_cond_wait(&changed, &objects);
+    while (!o->owner) pthread_cond_wait(&started, &objects);
     if (number) *number = o->owner;
     pthread_mutex_unlock(&objects);
     return PTR(o);
 }
 static void k_CreateThread(CPU* c) { GIVE(start_thread(A(2), A(3), U(4), P(uint32_t, 5))); }
-static void k_ResumeThread(CPU* c) { WITH(o); const int was = o->suspended; o->suspended = 0; DONE(was); }
+static void k_ResumeThread(CPU* c) { WITH(o); const int was = o->suspended; o->suspended = 0; pthread_cond_broadcast(&started); pthread_mutex_unlock(&objects); GIVE(was); }
 static void k_GetCurrentThreadId(CPU* c) { GIVE(thread_number); }
 static void k_GetCurrentProcessId(CPU* c) { GIVE(4); }
 static void k_GetCurrentThread(CPU* c) { GIVE(-2ll); }
