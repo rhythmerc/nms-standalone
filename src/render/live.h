@@ -2,7 +2,9 @@
 
 // The engine's frame as it draws it: its lists read on its own threads, then drawn by our renderer from the game's own buffers and images.
 
+#include "render/dynamic_resolution.h"
 #include "render/galaxy.h"
+#include "render/gpu_timer.h"
 #include "render/learned.h"
 #include "render/panels.h"
 #include "render/render.h"
@@ -49,6 +51,12 @@ public:
     void done();
 
 private:
+    // How large the eyes are drawn, of the headset's own size a side, so that frames keep up: from NMS_MOST (1) down to NMS_LEAST (0.5); both the same: always so.
+    gt3r::render::DynamicResolution size_;
+    gt3r::render::GpuTimer timer_;
+    Uint64 last_scene_ = 0, waited_last_ = 0; // when the last frame of the world began, and for how long its thread waited for the card
+    double beside_ = 0;                       // of a frame's time what that thread needs beside waiting, ms: the card does nothing for us in it
+    float sized(Headset* headset, bool first);
     static constexpr std::uint32_t kUnfilled = ~0u;
     struct Thing {
         std::uint32_t size = 0, least = kUnfilled, from = 0; // `least`: the largest level copied into; `from`: the first that `texture` has

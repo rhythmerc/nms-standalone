@@ -174,9 +174,14 @@ has only what the game's camera saw, so write one down with a wide camera (`FoVO
 
 ## The game itself
 
-**It runs on a Quest 3** (first on 2026-12-30): logos, notice, menu at 27.8 ms (36 a second) with the real controllers and head tracking, the flight through the galaxy while it loads at 38-55 ms, and the planet's first frames. There Android ends it (31 December): it allows an app 6.58 GB,
-processor and graphics together, and landing takes more. In the galaxy just before: 5.3 GB, of which graphics 2.5 (the game's blocks 2.0) and the game's own memory and the rest 2.8.
+**It runs on a Quest 3** (first on 2026-12-30; it stays on the planet since 2026-12-31): logos, notice, menu at 27.8 ms (36 a second) with the real controllers and head tracking, sound, the flight through the galaxy while it loads at 38-55 ms, and the planet, still at some 150 ms a frame.
+Android allows an app 6.58 GB, processor and graphics together. On the planet it was ended above that; now it has 5.3 there, 1.5 of it swapped out.
 
+- **Textures only once they are used** (`runtime/textures.c`): the game loads 1.4 GB of them for a planet, of which what is drawn there used 124 MB. Until its first use a texture is in a file; then it gets memory. In the galaxy some 100 MB are on the card, on the planet 530 (most by the game's own copies between
+  sizes, from pictures it paints itself). `NMS_ALL_TEXTURES=1` switches it off.
+- **The game's blocks** (`card_pool` in `runtime/pools.c`): its allocator for the card began with blocks of 80 to 256 MB, some 450 MB of them never used. Now they grow by 32: 2.0 GB became 0.5 on the PC's planet, with the textures above. `NMS_ALL_BLOCKS=1`: as the game has it.
+- **Sound** (`runtime/sound.c`, `src/render/sound.cpp`): the game's Wwise finds one Windows audio device of ours, and what it mixes goes to SDL. `NMS_SOUND=0`: none; `NMS_SOUND=<file>`: also into that file.
+- **Dynamic resolution** in the game itself: from the headset's own size (`NMS_MOST`) down to half (`NMS_LEAST`), shown at 120%. The log says where it is every 100 frames.
 - **Memory filled by itself** until `buffers_kinds` in `runtime/vulkan.c`: the game copies its textures by way of the first kind of memory the processor can write, and on this headset no buffer may be in that one. Each such copy failed, left its buffer behind, and was tried again: some 5 a frame.
 - **The game's own pipelines** (`runtime/pipelines.c`) are made at the first draw that is seen, and the driver's work is kept in `home/pipelines.cache`: 116 of them took 15.3 s the first time, 1.4 s the second.
 - **By itself, without anyone wearing it**: `NMS_HANDS` scripts the controllers as on the PC, and then the game is told of a head that stays where the PC's made-up one is. `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps the headset awake on a table.

@@ -12,6 +12,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_map>
 #include <cstring>
 #include <dlfcn.h>
 #include <mutex>
@@ -223,11 +224,33 @@ void image_needs(VkDevice d, VkImage i, VkMemoryRequirements* need) {
     if (borrowed || (more_usage && last_memory)) little(need);
     if (!borrowed && more_usage && last_memory) need->size = kWhole; // (all of an allocation: without gaps it is never moved. The others' has none while none of them is released)
 }
+// NMS_MEMORY: what our side holds of the card, and each picture and buffer of a megabyte or more
+std::mutex holding;
+std::unordered_map<VkDeviceMemory, VkDeviceSize> blocks;
+VkDeviceSize held_now = 0;
+bool counted() { static const bool on = std::getenv("NMS_MEMORY") != nullptr; return on; }
 VkResult allocate(VkDevice d, const VkMemoryAllocateInfo* asked, const VkAllocationCallbacks* a, VkDeviceMemory* made) {
     static const auto real = of_device<PFN_vkAllocateMemory>("vkAllocateMemory");
     VkMemoryAllocateInfo info = *asked;
     if (info.memoryTypeIndex == apart) info.memoryTypeIndex = in_truth, info.allocationSize = kLittle;
-    return real(d, &info, a, made);
+    const VkResult r = real(d, &info, a, made);
+    if (r == VK_SUCCESS && counted()) {
+        const std::lock_guard hold(holding);
+        blocks[*made] = info.allocationSize, held_now += info.allocationSize;
+        if (info.allocationSize > kLittle) std::fprintf(stderr, "render: memory: %.0f MB more of kind %u: %.0f in all\n", double(info.allocationSize) / 1048576, info.memoryTypeIndex, double(held_now) / 1048576);
+    }
+    return r;
+}
+void give_back(VkDevice d, VkDeviceMemory m, const VkAllocationCallbacks* a) {
+    static const auto real = of_device<PFN_vkFreeMemory>("vkFreeMemory");
+    if (counted()) {
+        const std::lock_guard hold(holding);
+        if (const auto at = blocks.find(m); at != blocks.end()) {
+            if (at->second > kLittle) std::fprintf(stderr, "render: memory: %.0f MB back\n", double(at->second) / 1048576);
+            held_now -= at->second, blocks.erase(at);
+        }
+    }
+    real(d, m, a);
 }
 void buffer_needs(VkDevice d, VkBuffer b, VkMemoryRequirements* need) {
     static const auto real = of_device<PFN_vkGetBufferMemoryRequirements>("vkGetBufferMemoryRequirements");
@@ -250,6 +273,7 @@ VkResult create_buffer(VkDevice to, const VkBufferCreateInfo* asked, const VkAll
     static const auto real = of_device<PFN_vkCreateBuffer>("vkCreateBuffer");
     one_more();
     if (borrowed) return *made = reinterpret_cast<VkBuffer>(borrowed), VK_SUCCESS;
+    if (counted() && asked->size >= 1 << 20) std::fprintf(stderr, "render: memory: buffer %.1f MB, use %#x\n", double(asked->size) / 1048576, asked->usage);
     return real(to, asked, a, made);
 }
 VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAllocationCallbacks* a, VkImage* made) {
@@ -259,6 +283,11 @@ VkResult create_image(VkDevice to, const VkImageCreateInfo* asked, const VkAlloc
     VkImageCreateInfo info = *asked;
     info.usage |= more_usage;
     const VkResult r = real(to, &info, a, made);
+    if (r == VK_SUCCESS && counted()) {
+        VkMemoryRequirements need;
+        of_device<PFN_vkGetImageMemoryRequirements>("vkGetImageMemoryRequirements")(to, *made, &need);
+        if (need.size >= 1 << 20) std::fprintf(stderr, "render: memory: picture %.1f MB: %u x %u x %u, %u layers, %u levels, format %d, use %#x\n", double(need.size) / 1048576, info.extent.width, info.extent.height, info.extent.depth, info.arrayLayers, info.mipLevels, info.format, info.usage);
+    }
     if (r != VK_SUCCESS || !more_usage) return r;
     // The game's own: it keeps the image's number, so SDL may not move it to close gaps, as it does with what is in its memory. It gets memory of its own.
     VkMemoryRequirements need;
@@ -287,6 +316,7 @@ struct Held {
 VkResult queue_submit(VkQueue q, uint32_t n, const VkSubmitInfo* i, VkFence f) {
     static const auto real = of_device<PFN_vkQueueSubmit>("vkQueueSubmit");
     const Held held;
+    if (the_game) the_game->before();
     return real(q, n, i, f);
 }
 VkResult queue_wait(VkQueue q) {
@@ -311,7 +341,7 @@ PFN_vkVoidFunction own(const char* name) {
 #define OWN(vk, ours) if (!std::strcmp(name, #vk)) return reinterpret_cast<PFN_vkVoidFunction>(static_cast<PFN_##vk>(ours));
     OWN(vkGetInstanceProcAddr, for_instance) OWN(vkGetDeviceProcAddr, for_device)
     OWN(vkCreateInstance, create_instance) OWN(vkDestroyInstance, destroy_instance) OWN(vkCreateDevice, create_device) OWN(vkGetPhysicalDeviceMemoryProperties, memory_kinds) OWN(vkDestroyDevice, destroy_device)
-    OWN(vkAllocateMemory, allocate) OWN(vkCreateImage, create_image) OWN(vkCreateImageView, create_view) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
+    OWN(vkAllocateMemory, allocate) OWN(vkFreeMemory, give_back) OWN(vkCreateImage, create_image) OWN(vkCreateImageView, create_view) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
     OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
 #undef OWN
@@ -397,6 +427,7 @@ SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageF
     return t;
 }
 
+const NmsGame* the_game;
 SDL_GPUBuffer* borrow(VkBuffer buffer, Uint32 size) {
     const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, size, 0};
     made_it = false, borrowed = reinterpret_cast<std::uint64_t>(buffer);

@@ -30,6 +30,7 @@ public:
     // The eyes as they are now in place of the game's, whose cameras say where in its world the head is.
     void place(View& left, View& right);
     void end();
+    double frame_ms() const { return session_->frame_interval() * 1000 * session_->refreshes_per_frame(); } // between two that keep up
 
 private:
     struct Shake { float how_much = 0, hz = 0, seconds = 0; };

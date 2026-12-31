@@ -13,6 +13,7 @@
 #include "scene.h"
 #include "card.h"
 #include "pipelines.h"
+#include "textures.h"
 int passes_wanted(void); // passes.c
 void passes_note(CPU* c, const char* name);
 void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*host)(const char*));
@@ -41,6 +42,7 @@ static void open_render(void) {
 }
 
 const NmsRender* vulkan_render(void) { return render; }
+const NmsRender* vulkan_open(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, open_render); return render; } // (the game's sound is there before its Vulkan)
 uint32_t vulkan_frame(void) { return frames; }
 
 static void* host(const char* name) {
@@ -58,7 +60,7 @@ static void* host(const char* name) {
     return at;
 }
 void* vulkan_host(const char* name) { return host(name); }
-#define HOST(name) ((PFN_##name)host(#name))
+#define HOST(name) ({ static PFN_##name f_; if (!f_) f_ = (PFN_##name)host(#name); f_; }) // (looked up once)
 
 static void v_any(CPU* c) { // whole numbers, addresses and handles: up to twelve
     static void* found[4096];
@@ -99,7 +101,7 @@ static void v_instance(CPU* c) {
     }
     i.ppEnabledExtensionNames = names, i.enabledExtensionCount = n;
     for (const VkBaseInStructure* s = i.pNext; s; s = s->pNext) if (s->sType == VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT) { i.pNext = NULL; break; } // (it would call back into the game)
-    open_render();
+    vulkan_open();
     const VkResult r = render ? render->instance(&i, &queues, P(VkInstance, 2)) : HOST(vkCreateInstance)(&i, NULL, P(VkInstance, 2));
     if (!r) instance = *P(VkInstance, 2);
     fprintf(stderr, "vulkan: instance %#x, %d\n", i.pApplicationInfo ? i.pApplicationInfo->apiVersion : 0, r);
@@ -112,7 +114,7 @@ static void v_device(CPU* c) {
     for (uint32_t k = 0; k < i->queueCreateInfoCount; k++) fprintf(stderr, "vulkan: %u queues of family %u\n", i->pQueueCreateInfos[k].queueCount, i->pQueueCreateInfos[k].queueFamilyIndex);
     card_asked(i);
     const VkResult r = render ? render->device(P(void, 0), i, P(VkDevice, 3)) : HOST(vkCreateDevice)(P(void, 0), i, NULL, P(VkDevice, 3));
-    if (!r) device = *P(VkDevice, 3), card = P(void, 0);
+    if (!r) device = *P(VkDevice, 3), card = P(void, 0), textures_start(device, card, render);
     VkPhysicalDeviceProperties about;
     HOST(vkGetPhysicalDeviceProperties)(P(void, 0), &about);
     fprintf(stderr, "vulkan: device %s, %d\n", about.deviceName, r);
@@ -156,6 +158,7 @@ static void count_image(VkImage m, const VkImageCreateInfo* i) {
     const int drawn = (i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT)) != 0;
     thing_made((uint64_t)m, need.size, drawn ? TARGETS : i->imageType == VK_IMAGE_TYPE_3D ? VOLUMES : TEXTURES, what);
 }
+static struct { uint64_t of, size, used; uint32_t kind, things; } blocks[8192]; // (used: by what was bound into it, never taken off again: the last address)
 static int larger(const void* a, const void* b) { const uint64_t x = things[*(const uint32_t*)a].size, y = things[*(const uint32_t*)b].size; return x < y ? 1 : x > y ? -1 : 0; }
 static void memory_shown(uint32_t frame) {
     static uint32_t order[THINGS];
@@ -174,14 +177,15 @@ static void memory_shown(uint32_t frame) {
     if (f) fclose(f);
     qsort(order, n, sizeof *order, larger);
     for (uint32_t i = 0; i < n && i < 10; i++) fprintf(stderr, "memory:   %6.1f MB %s, %s\n", (double)things[order[i]].size / 1048576, kind_names[things[order[i]].kind], things[order[i]].what);
+    for (int k = 0; k < 8192; k++) if (blocks[k].of && blocks[k].size > 8 << 20) fprintf(stderr, "memory:   a block of %.0f MB, kind %u: %u things so far, to %.0f MB\n", (double)blocks[k].size / 1048576, blocks[k].kind, blocks[k].things, (double)blocks[k].used / 1048576);
     pthread_mutex_unlock(&counting);
 }
+void block_used(uint64_t of, uint64_t at) { if (!memory_wanted()) return; pthread_mutex_lock(&counting); for (int k = 0; k < 8192; k++) if (blocks[k].of == of) { blocks[k].things++; if (at > blocks[k].used) blocks[k].used = at; break; } pthread_mutex_unlock(&counting); }
 uint64_t image_bytes(uint64_t image) {
     VkMemoryRequirements need = {0};
     if (image) HOST(vkGetImageMemoryRequirements)(device, (VkImage)image, &need);
     return need.size;
 }
-static struct { uint64_t of, size; } blocks[8192];
 static void v_allocate(CPU* c) {
     const VkResult r = HOST(vkAllocateMemory)(P(void, 0), P(void, 1), NULL, P(VkDeviceMemory, 3));
     if (!r && memory_wanted()) {
@@ -190,7 +194,7 @@ static void v_allocate(CPU* c) {
         HOST(vkGetPhysicalDeviceMemoryProperties)(card, &m);
         if (m.memoryTypes[i->memoryTypeIndex].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) {
             pthread_mutex_lock(&counting);
-            for (int k = 0; k < 8192; k++) if (!blocks[k].of) { blocks[k].of = rd64(A(3)), blocks[k].size = i->allocationSize, blocks_bytes += i->allocationSize; break; }
+            for (int k = 0; k < 8192; k++) if (!blocks[k].of) { blocks[k].of = rd64(A(3)), blocks[k].size = i->allocationSize, blocks[k].kind = i->memoryTypeIndex, blocks[k].used = blocks[k].things = 0, blocks_bytes += i->allocationSize; break; }
             pthread_mutex_unlock(&counting);
         }
     }
@@ -213,6 +217,7 @@ static void v_buffer(CPU* c) {
     const VkResult r = HOST(vkCreateBuffer)(P(void, 0), &i, NULL, P(VkBuffer, 3));
     if (!r && memory_wanted()) count_buffer(*P(VkBuffer, 3), &asked);
     if (!r && scene_wanted()) scene_buffer(*P(VkBuffer, 3), &i);
+    if (!r) textures_buffer(rd64(A(3)), &i);
     if (!r && render) render->made(rd64(A(3)), &i, NULL);
     GIVE((uint32_t)r);
 }
@@ -246,11 +251,12 @@ static int nobody_sees(const VkImageCreateInfo* i) {
 }
 static struct { VkDeviceMemory memory; uint32_t kinds; } shared[8]; // one for each set of the kinds of memory they may be in
 enum { SHARED = 64 << 20 };
-static void small(VkImage m, VkMemoryRequirements* r) { if (is_unseen((uint64_t)m) && r->size <= SHARED) r->size = r->alignment; }
+static void small(VkImage m, VkMemoryRequirements* r) { if (!textures_small((uint64_t)m, r) && is_unseen((uint64_t)m) && r->size <= SHARED) r->size = r->alignment; }
 static void v_needs(CPU* c) { HOST(vkGetImageMemoryRequirements)(P(void, 0), P(void, 1), P(VkMemoryRequirements, 2)); small(P(void, 1), P(VkMemoryRequirements, 2)); }
 static void v_needs2(CPU* c) { HOST(vkGetImageMemoryRequirements2)(P(void, 0), P(void, 1), P(void, 2)); small(P(VkImageMemoryRequirementsInfo2, 1)->image, &P(VkMemoryRequirements2, 2)->memoryRequirements); }
 static int bind_shared(VkDevice d, VkImage m, VkResult* r) {
     VkMemoryRequirements need;
+    if (textures_ours((uint64_t)m)) { *r = VK_SUCCESS; return 1; }
     if (!is_unseen((uint64_t)m)) return 0;
     HOST(vkGetImageMemoryRequirements)(d, m, &need);
     if (need.size > SHARED) return 0;
@@ -269,7 +275,7 @@ static int bind_shared(VkDevice d, VkImage m, VkResult* r) {
     pthread_mutex_unlock(&unseeing);
     return 1;
 }
-static void v_bind(CPU* c) { VkResult r; if (bind_shared(P(void, 0), P(void, 1), &r)) GIVE((uint32_t)r); v_any(c); }
+static void v_bind(CPU* c) { VkResult r; if (bind_shared(P(void, 0), P(void, 1), &r)) GIVE((uint32_t)r); block_used(A(2), A(3)); v_any(c); }
 static void v_bind2(CPU* c) {
     const VkBindImageMemoryInfo* all = P(VkBindImageMemoryInfo, 2);
     VkResult r = VK_SUCCESS;
@@ -281,16 +287,19 @@ static void v_fill(CPU* c) { // vkCmdCopyBufferToImage(commands, buffer, image, 
     const VkBufferImageCopy* const all = P(VkBufferImageCopy, 5);
     for (uint32_t k = 0; k < U(4); k++) if (all[k].imageSubresource.mipLevel < least) least = all[k].imageSubresource.mipLevel;
     if (render && least != ~0u) render->filled(A(2), least);
-    v_any(c);
+    if (!textures_filled(A(0), A(1), A(2), U(4), all)) v_any(c);
 }
 static void v_copy_image(CPU* c) { // vkCmdCopyImage(commands, from, layout, to, layout, count, regions)
     uint32_t least = ~0u;
     const VkImageCopy* const all = P(VkImageCopy, 6);
     for (uint32_t k = 0; k < U(5); k++) if (all[k].dstSubresource.mipLevel < least) least = all[k].dstSubresource.mipLevel;
     if (render && least != ~0u) render->filled(A(3), least);
+    if (textures_copied(A(0), A(1), A(3), U(5), all)) return;
+    textures_use(A(1)), textures_use(A(3));
     v_any(c);
 }
-static void v_view(CPU* c) { const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
+static void v_from(CPU* c) { textures_use(A(1)); if (!strcmp(import_name(import_now()), "vkCmdBlitImage")) textures_use(A(3)); v_any(c); }
+static void v_view(CPU* c) { if (textures_view(P(VkImageViewCreateInfo, 1), P(uint64_t, 3))) GIVE(0); const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
 static void v_framebuffer(CPU* c) {
     const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
     const uint64_t to = A(3);
@@ -301,7 +310,7 @@ static void v_framebuffer(CPU* c) {
 }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
-    pipelines_begin(A(0));
+    pipelines_begin(A(0)), textures_begin(A(0));
     set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && is_unseen((uint64_t)i->pInheritanceInfo->framebuffer));
     v_any(c);
 }
@@ -318,12 +327,13 @@ static void v_image(CPU* c) {
     if (hidden) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
     if (!r) set_unseen(rd64(A(3)), hidden);
+    if (!r && !hidden) textures_made(rd64(A(3)), &i);
     if (!r && !hidden && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
     if (!r && render) render->made(rd64(A(3)), NULL, &i);
     GIVE((uint32_t)r);
 }
-static void v_gone(CPU* c) { set_unseen(A(1), 0); if (memory_wanted() && A(1)) thing_gone(A(1)); if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); v_any(c); }
+static void v_gone(CPU* c) { set_unseen(A(1), 0); if (memory_wanted() && A(1)) thing_gone(A(1)); if (scene_wanted() && A(1)) scene_gone(A(1)); if (render && A(1)) render->gone(A(1)); textures_gone(A(1)); v_any(c); }
 static void v_surface(CPU* c) { wr64(A(3), 0x5f0); GIVE(0); }
 static void v_nothing(CPU* c) { (void)c; }
 static void v_kept(CPU* c) { if (!render) v_any(c); } // (the renderer has it, too)
@@ -401,7 +411,7 @@ static void v_acquire(CPU* c) { // (device, chain, how long, semaphore, fence, w
 static void v_queue(CPU* c) { fprintf(stderr, "vulkan: queue %u of family %u\n", U(2), U(1)); HOST(vkGetDeviceQueue)(P(void, 0), U(1), U(2), P(VkQueue, 3)); if (!first) first = *P(VkQueue, 3); }
 // ---- NMS_TIMES=1: what a frame of the game's costs. The card's time: of its submissions to the queue it presents on, from the first that begins to the last that
 // ends, without the gaps between them. The processor's: of all threads, and of the one that presents.
-enum { SLOTS = 4096, LATER = 10 };
+enum { SLOTS = 256, LATER = 10 }; // (each takes 150 KB on the Quest)
 static struct { VkQueryPool pool; VkCommandBuffer begin[SLOTS], end[SLOTS]; uint32_t frame[SLOTS], next, read, passed; double card, unit; uint64_t last; uint32_t others, counted; } times;
 static int timing(void) { static int on = -1; if (on < 0) on = getenv("NMS_TIMES") != NULL; return on; }
 static int times_ready(void) {
@@ -424,7 +434,9 @@ static int times_ready(void) {
     return 1;
 }
 static void v_submit(CPU* c) {
+    textures_submit(U(1), P(VkSubmitInfo, 2));
     pthread_mutex_lock(&queues);
+    textures_before(P(void, 0));
     const VkSubmitInfo* i = P(VkSubmitInfo, 2);
     const uint32_t n = U(1);
     if (!timing() || !device || !n || P(void, 0) != first || !frames || !times_ready()) { if (timing() && n && P(void, 0) != first) times.others++; v_any(c); pthread_mutex_unlock(&queues); return; }
@@ -512,6 +524,7 @@ static void v_present(CPU* c) {
     scene_textures(c);
     if (frame_recording()) frame_shown(frame);
     if (memory_wanted() && !(frame % 500)) memory_shown(frame);
+    textures_kept(frame);
     if (!(frame % 500)) pipelines_said();
     if (frame == 1 || !(frame % 100)) {
         static struct timespec was;
@@ -619,10 +632,10 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
-    {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
+    {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCmdBlitImage", v_from}, {"vkCmdCopyImageToBuffer", v_from}, {"vkCmdClearColorImage", v_from}, {"vkCmdResolveImage", v_from}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
     {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
-static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
+static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = textures_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {
     const char* name = import_name(import_now());
     Import* does = own_of(name);

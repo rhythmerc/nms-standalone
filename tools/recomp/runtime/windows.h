@@ -36,6 +36,7 @@ Import* find_offline(const char* library, const char* name);
 Import* find_slot(const char* name);
 Import* find_vr(const char* name);     // vr.c: a method of an OpenVR interface; a function of its library
 Import* find_openvr(const char* name);
+Import* find_sound(const char* name);  // sound.c: a method of an interface of Windows' audio
 int vr_wanted(void);
 extern uint32_t steam_has[64], steam_count; // the apps Steam said yes to, from the record
 int import_now(void);               // the import that is being answered, and its name

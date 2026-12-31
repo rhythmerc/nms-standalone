@@ -11,7 +11,7 @@ from lift import NmsLifter, PASSING, RUNTIME, Unsupported
 HERE = os.path.dirname(os.path.abspath(__file__))
 EACH = 32768  # bytes of the original's code a file
 FLAGS = '-O2 -fPIC -fvisibility=hidden -fwrapv -fno-strict-aliasing -ffp-contract=off -fno-stack-protector -w'.split()
-FIRST = {0x142C9C2E0: 'pools_ready'}  # functions that call one of the runtime's before they do anything (runtime/pools.c)
+FIRST = {0x142C9C2E0: 'pools_ready', 0x142E1B9C0: 'card_blocks', 0x142E28470: 'card_pool'}  # functions that call one of the runtime's before they do anything (runtime/pools.c)
 CLAMP = 'static inline int16_t clamp16(int v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }\n'
 
 def begin(args, by_file, sizes, ranges):

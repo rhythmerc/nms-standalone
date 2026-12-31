@@ -39,3 +39,16 @@ void pools_ready(CPU* c) { // (rcx: the pools, edx: how many bytes are asked for
         pthread_mutex_unlock(&linking);
     }
 }
+
+// The card's memory is given out by the game's copy of AMD's allocator, in pools whose first blocks, of 80 to 256 MB, are there from the start: some 450 MB that nothing was ever in.
+// Here a pool begins empty and its blocks are smaller, of a size the allocator chooses; what is larger gets memory for itself. NMS_ALL_BLOCKS=1: as the game has it.
+static int smaller(void) { return !getenv("NMS_ALL_BLOCKS"); }
+void card_blocks(CPU* c) { if (smaller()) wr64(A(1) + 0x18, 32ull << 20); } // vmaCreateAllocator(how, which): preferredLargeHeapBlockSize
+void card_pool(CPU* c) { // vmaCreatePool(allocator, how, which): blockSize, minBlockCount
+    if (!smaller()) return;
+    static __thread uint64_t how[7]; // (the game uses one description for several)
+    memcpy(how, P(void, 1), sizeof how);
+    fprintf(stderr, "vulkan: a pool of kind %u, flags %#x, blocks of %lu MB, from %lu to %lu of them\n", (uint32_t)how[0], (uint32_t)(how[0] >> 32), how[1] >> 20, how[2], how[3]);
+    if (!how[3]) how[1] = how[2] = 0; // (one that may have only so many blocks is left as it is)
+    c->rdx = PTR(how);
+}

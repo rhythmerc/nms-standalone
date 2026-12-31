@@ -195,11 +195,12 @@ static uint64_t texture_at(uint32_t number) { // its resource
     const uint64_t all = rd64(0x146f08f20), t = number && number - 1 < rd32(all + 0x5c) ? rd64(rd64(all + 0x60) + 8 * (uint64_t)(number - 1)) : 0;
     return t && rd32(t + 8) == 7 && rd32(t + 0x130) == number ? t : 0;
 }
-void textures_said(FILE* f) { // for NMS_MEMORY: all of the game's: bytes, the size loaded and the smallest there is (0: the largest), whether our lists held it, the frame the game last used it in, name
+int textures_here(uint64_t image); // textures.c
+void textures_said(FILE* f) { // for NMS_MEMORY: all of the game's: bytes, the size loaded and the smallest there is (0: the largest), whether our lists held it, the frame the game last used it in, name, on the card and why (textures.c)
     const uint64_t all = rd64(0x146f08f20);
     for (uint32_t n = 1; f && all && n <= rd32(all + 0x5c); n++) {
         const uint64_t t = texture_at(n);
-        if (t) fprintf(f, "named\t%lu\t%d of %d\t%d\t%u\t%.200s\n", image_bytes(rd64(t + 0x268)), (int16_t)rd16(t + 0x25a), (int16_t)rd16(t + 0x258), n < NUMBERS && noted.ever[n], rd32(t + 0x234), (const char*)(t + 0xc));
+        if (t) fprintf(f, "named\t%lu\t%d of %d\t%d\t%u\t%.200s\t%d\n", image_bytes(rd64(t + 0x268)), (int16_t)rd16(t + 0x25a), (int16_t)rd16(t + 0x258), n < NUMBERS && noted.ever[n], rd32(t + 0x234), (const char*)(t + 0xc), textures_here(rd64(t + 0x268)));
     }
 }
 void scene_textures(const CPU* c) {

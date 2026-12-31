@@ -1,6 +1,7 @@
 // KERNEL32, as far as the game has asked for it: threads, locks, memory, time, modules.
 #define _GNU_SOURCE
 #include "windows.h"
+#include <fcntl.h>
 #include <malloc.h>
 #include <sys/uio.h>
 #include <errno.h>
@@ -326,12 +327,17 @@ void memory_back(void* p, int whole) { // (before it is freed; `whole`: from Vir
     }
     __atomic_fetch_sub(&small_bytes, size + 16, __ATOMIC_RELAXED), __atomic_fetch_sub(&small_count, 1, __ATOMIC_RELAXED);
 }
-static uint64_t there(uint64_t at, uint64_t size) { // how much of it is in memory
-    static unsigned char pages[1 << 20];
-    const uint64_t from = at & ~4095ull, n = (at + size + 4095 - from) / 4096;
-    uint64_t k = 0;
-    if (n <= sizeof pages && !mincore((void*)from, n * 4096, pages)) for (uint64_t i = 0; i < n; i++) k += pages[i] & 1;
-    return k * 4096;
+static uint64_t there(uint64_t at, uint64_t size) { // how much of it has been written to: in memory or swapped
+    static int map = -2;
+    static uint64_t pages[4096];
+    if (map == -2) map = open("/proc/self/pagemap", O_RDONLY | O_CLOEXEC);
+    uint64_t n = 0;
+    for (uint64_t p = at >> 12, end = (at + size + 4095) >> 12; p < end; p += 4096) {
+        const uint64_t want = end - p < 4096 ? end - p : 4096;
+        const ssize_t got = pread(map, pages, want * 8, (off_t)(p * 8));
+        for (int64_t k = 0; k < got / 8; k++) n += pages[k] >> 62 != 0;
+    }
+    return n * 4096;
 }
 void memory_said(FILE* f) {
     uint64_t all = 0;

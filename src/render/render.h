@@ -33,7 +33,14 @@ typedef struct NmsEntry {
     NmsMany many;                         // which 0: none; of an emitter, a beam or a line only `moved`
 } NmsEntry;
 
+// What the runtime has for the renderer (tools/recomp/runtime/textures.c).
+typedef struct NmsGame {
+    void (*use)(uint64_t image); // one of the game's is to be looked at: without this there may be nothing in it, and no memory
+    void (*before)(void);        // before each submission to the shared queue, with its lock held
+} NmsGame;
+
 typedef struct NmsRender {
+    void (*game)(const NmsGame* game); // once the device is there
     // The game's own calls of these names. `queue`: held for whatever is done with the shared queue, by both sides.
     VkResult (*instance)(const VkInstanceCreateInfo* asked, pthread_mutex_t* queue, VkInstance* made);
     VkResult (*device)(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, VkDevice* made);
@@ -54,6 +61,10 @@ typedef struct NmsRender {
     int (*headset)(NmsHeadset* now);
     void (*shake)(int hand, float how_much, float hz, float seconds);
     void (*submitted)(int eye, uint64_t image, uint32_t w, uint32_t h, const float* part); // what the game drew for an eye itself; part: left, top, right, bottom of it, or null
+    // Sound: 32-bit floats. `open` gives 0 if there is no device; `waiting`: frames written and not yet played.
+    int (*sound_open)(int hz, int channels);
+    void (*sound_put)(const float* samples, uint32_t frames);
+    uint32_t (*sound_waiting)(void);
 } NmsRender;
 
 __attribute__((visibility("default"))) const NmsRender* nms_render(void);

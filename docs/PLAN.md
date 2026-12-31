@@ -227,7 +227,7 @@ Input for tests: `NMS_HANDS` (controllers; `px`, `py`, `pz` move one), `NMS_KEYS
 
 ## Memory (2026-12-30)
 
-(On the headset itself, 31 December: `docs/QUEST.md`, "The game itself". It reaches the planet and is ended there for memory.)
+(On the headset itself, 31 December: `docs/QUEST.md`, "The game itself". Since then textures are on the card only once they are used, and the game's blocks there are smaller: the figures below are from before.)
 
 An app on the Quest 3 gets 5.75 GB, for processor and graphics together. **The game does not adapt to the memory there is**: it asks for the amount three times, twice for its log and once for a warning. Its pools are a fixed table in the program
 (TkGeneral 1100 MB, Graphics 2240, Voxels 420, Global 400, SingleBuffer 256, Audio 210, small blocks 1004), 7.4 GB in all, of which only what is touched takes memory. Reporting a 2 GB card saved some 70 MB of textures.

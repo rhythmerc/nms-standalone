@@ -29,6 +29,7 @@ static const struct { const char *library, *name; Import* does; } all[] = {
     {"ProfanityFilter_x64_v120.dll", NULL, o_nothing}, {"IPHLPAPI.DLL", NULL, o_nothing}, {"WINHTTP.dll", NULL, o_nothing}, {"COMDLG32.dll", NULL, o_nothing}, {"dbghelp.dll", NULL, o_nothing}, {0}};
 Import* find_offline(const char* library, const char* name) {
     if (!strcmp(library, "vr")) return find_vr(name);
+    if (!strcmp(library, "sound")) return find_sound(name);
     if (vr_wanted() && !strcasecmp(library, "openvr_api.dll")) return find_openvr(name);
     for (int i = 0; all[i].library; i++) if (!strcasecmp(all[i].library, library) && (!all[i].name || !strcmp(all[i].name, name))) return all[i].does;
     return NULL;

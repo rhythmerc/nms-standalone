@@ -6,7 +6,7 @@ set -e
 here=$(cd "$(dirname "$0")" && pwd); cd "$1"
 cc=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang
 mkdir -p quest
-all="machine kernel runtime files cpplib more steam vulkan frame passes scene window offline vr pools quality card pipelines watch"
+all="machine kernel runtime files cpplib more steam vulkan frame passes scene window offline vr pools quality card pipelines textures sound watch"
 for f in pc $all; do
     $cc -O2 -g -Wall -Wno-unused-function -Wno-asm-operand-widths -march=armv8.4-a -fPIC -fvisibility=hidden -fno-strict-aliasing -fno-emulated-tls -I "$here/runtime" -I "$here/../../third_party/vulkan" -c "$here/runtime/$f.c" -o quest/$f.o &
     jobs="$jobs $!"

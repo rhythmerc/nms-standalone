@@ -109,7 +109,8 @@ static void m_RtlCaptureContext(CPU* c) {
 }
 static void m_BCryptGenRandom(CPU* c) { size_t n = 0; while (n < U(2)) { const ssize_t k = getrandom(P(uint8_t, 1) + n, U(2) - n, 0); if (k <= 0) GIVE(0xc0000001); n += (size_t)k; } GIVE(0); }
 static void m_CoCreateGuid(CPU* c) { if (getrandom(P(void, 0), 16, 0) != 16) GIVE(0x80004005); P(uint8_t, 0)[7] = (P(uint8_t, 0)[7] & 15) | 0x40; GIVE(0); }
-static void m_CoCreateInstance(CPU* c) { if (A(4)) wr64(A(4), 0); GIVE(0x80040154); } // "not registered"
+int sound_create(uint64_t kind, uint64_t to); // sound.c
+static void m_CoCreateInstance(CPU* c) { if (A(4) && sound_create(A(0), A(4))) GIVE(0); if (A(4)) wr64(A(4), 0); GIVE(0x80040154); } // "not registered"
 static void m_registry(CPU* c) { GIVE(2); } // no key is there
 
 // ---- The C runtime

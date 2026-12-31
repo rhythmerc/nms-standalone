@@ -96,6 +96,7 @@ SDL_GPUBuffer* Live::buffer(std::uint64_t which) {
     return t.buffer;
 }
 Resources::Texture Live::texture(std::uint64_t which) {
+    if (the_game) the_game->use(which);
     const std::lock_guard hold(things_lock_);
     const auto i = things_.find(which);
     if (i == things_.end() || !i->second.is_image) return {};
@@ -262,8 +263,24 @@ void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal
     if (panels_->left_out > panels_said_) panels_said_ = panels_->left_out, std::fprintf(stderr, "render: frame %u: %d of the display's and menus' pieces drawn, %d left out\n", frame_, panels_->drawn, panels_->left_out);
 }
 
+float Live::sized(Headset* headset, bool first) {
+    static const float most = std::getenv("NMS_MOST") ? std::strtof(std::getenv("NMS_MOST"), nullptr) : 1, least = std::getenv("NMS_LEAST") ? std::strtof(std::getenv("NMS_LEAST"), nullptr) : 0.5f;
+    if (!headset || least >= most) return most;
+    size_.set_most(most, least / most);
+    if (first) size_.set_fixed(0.6), size_.restart(), last_scene_ = 0; // (0.6: of what docs/QUEST.md has at 0.5 and 0.6)
+    const Uint64 now = SDL_GetTicksNS();
+    if (last_scene_) {
+        const double ms = double(now - last_scene_) / 1e6, budget = headset->frame_ms();
+        // (No more than half: with a slower game than that a smaller picture is no help.)
+        beside_ += (std::clamp(ms - double(waited_last_) / 1e6, 0.0, budget / 2) - beside_) / 8;
+        size_.frame(ms, budget, 0);
+    }
+    last_scene_ = now;
+    return size_.size();
+}
+
 bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
-    const auto [target, format, width, height, shown_w, shown_h, headset] = goal;
+    const auto [target, format, own_w, own_h, shown_w, shown_h, headset] = goal;
     Scene scene;
     Sunlight sun;
     Space space;
@@ -301,7 +318,10 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal) {
     const Timed timed{drawing_time_};
     galaxy_.reset(); // (its pictures are large)
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
-    if (times) SDL_TimeGPUCommandBuffer(cmd, frame_); // (from here to its end)
+    const float share = sized(headset, last_ + 1 != frame_);
+    const auto part_of = [&](int own, int most) { return std::clamp(int(std::lround(float(own) * share / 8)) * 8, 8, most); };
+    const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
+    timer_.time(cmd, Uint64(std::lround(share * 1000)) << 32 | frame_); // (from here to its end)
     try {
         if (!renderer_ || shown_w != w_ || shown_h != h_ || format != format_) {
             w_ = shown_w, h_ = shown_h, format_ = format;
@@ -384,8 +404,14 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
     if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) {
         SDL_WaitForGPUFences(gpu()->device(), true, &fence, 1);
         SDL_ReleaseGPUFence(gpu()->device(), fence);
-        for (Uint64 tag, begin, end; times && SDL_GetGPUCommandBufferTime(gpu()->device(), &tag, &begin, &end);) card_ += end - begin, card_count_++;
-        if (times && frame_ % 100 == 0 && card_count_) {
+        waited_last_ = SDL_GetTicksNS() - timed.from;
+        for (const auto& t : timer_.take(gpu()->device())) {
+            card_ += std::uint64_t(t.ms * 1e6), card_count_++;
+            if (t.tag >> 32) size_.drawn(t.ms + beside_, float(t.tag >> 32) / 1000);
+        }
+        if (frame_ % 100 == 0 && last_ == frame_ && size_.size() > 0)
+            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), size_.slow_ms(), beside_, size_.why());
+        if (frame_ % 100 == 0 && card_count_) {
             const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
             card_ = 0, card_count_ = 0;

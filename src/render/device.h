@@ -24,6 +24,7 @@ SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageF
 
 // The game's own buffer or image as one of SDL's, for drawing with. Never to be released: SDL would fill the gap by moving others.
 // An image is to be in VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL whenever it is used.
+extern const NmsGame* the_game; // null: all of its images are as it made them
 SDL_GPUBuffer* borrow(VkBuffer buffer, Uint32 size);
 SDL_GPUTexture* borrow(VkImage image, const SDL_GPUTextureCreateInfo& info, Uint32 from = 0); // `from`: its levels from there on, as if there were no larger ones
 
