@@ -15,13 +15,17 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <string>
 
 using namespace nms;
 using namespace gt3r::render;
@@ -70,6 +74,19 @@ int run(int argc, char** argv) {
     SDL_GPUTexture* const target = SDL_CreateGPUTexture(device, &ti);
     const SDL_GPUTransferBufferCreateInfo bi{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(shown_w * shown_h * 4 * eyes), 0};
     SDL_GPUTransferBuffer* const back = SDL_CreateGPUTransferBuffer(device, &bi);
+    gt3r::render::TemporalAdded other; // NMS_UPSCALER=<name>: the upscaler by <name>.still.spv and <name>.moves.spv (tools/render/upscaler_steps.py)
+    const std::array<std::byte, 16> nothing{};
+    if (const char* const name = std::getenv("NMS_UPSCALER")) {
+        std::string code[2];
+        for (const int moves : {0, 1}) {
+            std::ifstream in(name + std::string(moves ? ".moves.spv" : ".still.spv"), std::ios::binary);
+            code[moves].assign(std::istreambuf_iterator<char>(in), {});
+            if (code[moves].empty()) throw std::runtime_error(std::string("no such upscaler: ") + name);
+        }
+        const auto of = [&](int moves) { return gt3r::render::ShaderCode{reinterpret_cast<const unsigned char*>(code[moves].data()), code[moves].size(), "", "", "", ""}; };
+        const gt3r::render::ShaderCode ways[2][3] = {{of(0), of(0), of(0)}, {of(1), of(1), of(1)}};
+        temporal.set_added(ways, 0), other.is = true, other.numbers = nothing;
+    }
     TemporalOptions how;
     how.thin = cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : "").thin;
     const float turn = std::getenv("NMS_TURN") ? std::stof(std::getenv("NMS_TURN")) : 0; // degrees a frame
@@ -110,7 +127,7 @@ int run(int argc, char** argv) {
         const EyeViews views = SceneRenderer::views(scene);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         if ((swaying || wind) && !held) renderer.movers(cmd, scene, resources, temporal, views);
-        temporal.resolve(cmd, views, target, how);
+        temporal.resolve(cmd, views, target, how, {}, other);
         if (swaying && f + 1 == frames) std::printf("%zu things sway: %.0f%% of the view has the dearer shader\n", swaying->count(), double(temporal.moving_share() * 100));
         if (f + 1 == frames) {
             SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);

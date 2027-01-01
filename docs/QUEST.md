@@ -217,7 +217,11 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   - It does not wait for memory: with all reads from 16 x 16 texels (`hot-all`; 2 MB read, not 51) it takes 8.4. Shaders are busy 97% of the time and stalled 1%, texture fetches stall 0.0%. It is what the shader has to work out: 624 instructions a pixel.
   - `thin` is dear for its registers. It adds 13% of instructions and 37% of time: the registers go from 8 to 14 (Qualcomm's compiler, by `VK_KHR_pipeline_executable_properties`), the share of waves that fit from 73 to 37%, and the ALUs' use from 82 to 68%.
     `thin=0` hides this, as the code is still there: only a shader without it tells.
-  - The same test worked in ratios and half precision needs 10 registers: 5.3 to 4.6 ms (the pass's rendering alone) where nothing moves, 7.8 to 7.6 with what is for moving things. Its pictures are not compared yet.
+  - So that test takes what it needs of the frame before the history is looked at, as four numbers in half precision, and the samples' depths and the history filter's weights are in half precision too: 8 registers again, the picture the same
+    (`scene_view` with `NMS_UPSCALER=<name>`, four scenes still, turning and swaying: 0.001% of the pixels differ by more than 8 of 255). Where nothing moves 6.1 to 4.2 ms, as without `thin`; with what is for moving things in all of the view 8.5 to 6.65
+    (16 registers to 11; 0.2 of it a look that the four depths before it answer). The steps above are from before that.
+  - Tried for the rest and not worth it: the history's depths and the last frame's movers as ratios in half precision, less kept over the movers' lookup (10 registers, the same time), one look at the movers for two (0.1 more), leaving out the look at the last
+    frame's movers where the four before it answer it (0.05). Of the 6.9 then the movers' lookup was 1.0, the last frame's movers 0.85, the sharp history 0.55.
   - The results' writing takes 1.4 to 2.4 ms only if the shader is short; under a long one it goes on beside it. Pictures that do not compress cost more: noise 5.3.
 - **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
 

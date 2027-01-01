@@ -15,8 +15,8 @@ def ends(color, depth='1.0'):
 
 NOISE = 'fract(gl_FragCoord.xyx * vec3(0.7548777, 0.5698403, 0.3819660) + gl_FragCoord.yxy * vec3(0.2451223, 0.6180340, 0.1380340))'
 MAIN = 'void main() {\n'
-OWN = '    vec4 own = LOOK(0, 0);\n'
-FIVE = '    vec4 n = LOOK(0, -1), s = LOOK(0, 1), e = LOOK(1, 0), w = LOOK(-1, 0);\n'
+OWN = '    mediump vec4 own = LOOK(0, 0);\n'
+FIVE = '    mediump vec4 n = LOOK(0, -1), s = LOOK(0, 1), e = LOOK(1, 0), w = LOOK(-1, 0);\n'
 WAY = '        const vec4 last = was_at[v_layer]'
 SAME = '            // The same surface when one of the four depths'
 GATHER = 'then = textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0), before.xy - 1.0) * before.zw, float(v_layer)), 3)'
