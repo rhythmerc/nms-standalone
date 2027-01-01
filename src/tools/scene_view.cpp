@@ -2,7 +2,6 @@
 //   scene_view <scene.bin> <picture.ppm> [width height] [frames] [eyes]
 // eyes 2: both of a headset's, side by side, from where the game's camera was (width and height: one's).
 // NMS_PARTS=1: what each part of the frame draws. NMS_WITHOUT=<n>: without these parts (SceneRenderer::Part), 16: plants.
-// NMS_LESS=<0..1>: as when the card cannot keep up (SceneRenderer::less).
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
 // NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; NMS_WIND=1: so do the plants; and NMS_HELD=1: they stand where they are in frame 59 (so: the other with 60 frames), and the picture is the plain mean of all frames, to compare with; =2: with the usual blending.
@@ -93,7 +92,6 @@ int run(int argc, char** argv) {
     temporal.set_part(width, height, shown_w, shown_h);
     int frame_said = 0;
     SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes, cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : ""));
-    if (const char* const l = std::getenv("NMS_LESS")) renderer.less = std::stof(l);
     if (const char* const d = std::getenv("NMS_DOTS")) renderer.dots = std::uint32_t(std::atoi(d)); // SceneRenderer::Dots
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();

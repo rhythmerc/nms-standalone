@@ -123,7 +123,7 @@ with half the fragments for one of their eyes: their time is triangles. What the
 The first round, the usual spot at 0.5 (all in `quest`):
 
 - 2.0 ms at the wreck (33.6 to 31.6): **large things near by before the ground** (`walls=0.3`): the depth of what has no holes and is that large for its distance is drawn first of all. Indoors the ground and much else is behind it. The picture is the same to the bit.
-- 1.8 ms there (30.3 to 28.5), only under load: **one color for several pixels** (`coarse=211`, VK_KHR_fragment_shading_rate): plants 2 x 2, ground and objects 2 x 1. Edges stay as fine as they were. Plants alone: 0.7 ms, so most of their 4 ms is the depth pass that cuts out their shapes. 2 x 2 for all saves 2.3 and makes the ground blocky.
+- 1.8 ms there (30.3 to 28.5): **one color for several pixels** (`coarse=211`, VK_KHR_fragment_shading_rate): plants 2 x 2, ground and objects 2 x 1. Edges stay as fine as they were. Plants alone: 0.7 ms, so most of their 4 ms is the depth pass that cuts out their shapes. 2 x 2 for all saves 2.3 and makes the ground blocky.
 - 1.7 ms there: **smoke at half the size** (`smoke=0.1`): large particles that only cover what is behind them are drawn into a picture of their own, half as large a side, and laid over the scene by its depth (`smoke.frag`). Sparks, weather and what shines by itself stay as they are. Our own times had particles at 3 ms; the headset's profiler says 5.5.
 - 1.6 to 2 ms: **the nearest first** (`nearest-first`): the ground before all else, then the objects whose textures have no holes, each once; only what has holes has its depth drawn first. More than 9 in 10 of the objects'
   textures have none (`scene/holes.h`). Either half alone gains nothing, or loses.
@@ -264,9 +264,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   | two pictures under way | 1.8 of the frame |
 
   Then the display once instead of once for each eye: 1.7 ms (22.6 to 20.9). What is left of it costs 1.1.
-- **When half size is not enough** (`strain_` in `src/render/live.h`, `SceneRenderer::less`), step by step: things up to 30 pixels across are left out instead of 12, details of meshes up to two pixels wide fall together instead of one, lamps go that reach less than 15% of how far
-  away they are instead of 5%, and plants' own motion is followed for 7.5 m instead of 30, beyond which up to 70% of the grass is left out (`cuts=grass=<share>`), each tuft by a number of its own and shrinking away. `less=<0..1>` in a tune file, `NMS_LESS` for `scene_view`. What is shown stays at 120% of the headset's size (the user's choice). In the heaviest view measured, at a wreck in high grass, all of it took the card's time from 41 to 31 ms, of which the scene 23.8 to 15.7.
-  With `detail=4` thin slats there fell together. Of what remains the upscaler is 5.9 and the smoke 3.0.
+- **No saving waits for load** (the user's decision, 2027-01-01): what used to give way only at the smallest size is now always so, and the time goes into more pixels. Things up to 20 pixels across are left out, details up to two pixels wide fall together, lamps go that reach less than 15% of how far
+  away they are, plants' own motion is followed for 7.5 m (beyond it they are softer), and past that up to 70% of the grass is left out (`grass=<share>`), each tuft by a number of its own and shrinking away. What is shown stays at 120% of the headset's size. Things up to 30 pixels took away small flowers one could see;
+  with `detail=4` thin slats fell together.
 - **A menu with a thing in it** (the inventory; `runtime/vulkan.c`, WORLD): for that figure the game's own view is drawn again, but only up to the world's first pass. With the world, which nobody sees, the game's part of the card's time was 18.8 ms; now 7.0,
   3.6 of it the menu itself. Frames there still take 30 to 38 ms: the thread that presents needs 29.6 of them. `NMS_TIMES=3` lists every pass of each 500th frame.
 - **A cockpit in space** (2026-12-31, sitting still): 36 a second at 0.825 of the headset's size.

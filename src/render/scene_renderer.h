@@ -58,10 +58,10 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
-    std::array<int, 3> coarse{}; // plants, ground and rocks, the other objects: one color for 2 pixels side by side (1) or 2 x 2 (2); their edges stay (not with msaa). Only under load (`less` from a half on)
+    std::array<int, 3> coarse{}; // plants, ground and rocks, the other objects: one color for 2 pixels side by side (1) or 2 x 2 (2); their edges stay (not with msaa).
     float smoke = 0;            // with lean: particles that only cover what is behind them (smoke, dust) at half the size a side, from this share of half the picture's height on for half of one; 0: none
     float walls = 0;            // with nearest_first: the depth of what has no holes and looks this large (its radius over how far off it is) before the ground; 0: of nothing
-    float grass = 0.7f;         // the share of far grass that is left out while the GPU cannot keep up (SceneRenderer::less)
+    float grass = 0;         // the share of far grass that is left out, from where its motion is no longer followed (`sway`, 7.5 m at least) to three times as far; each tuft by a number of its own, and shrinking away
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
@@ -99,9 +99,6 @@ public:
     std::uint32_t dots = DotsEvenly | DotsBlue;
     std::vector<Globe> globes; // planets seen from afar, for the next draw()
     std::vector<Ring> rings;
-    float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
-    float sway_now() const { return cuts_.sway * (1 - 0.75f * less); } // (those farther off are softer)
-    static constexpr float kLess = 2.5f, kLessDetail = 2, kLessLamps = 3; // (and Cuts::detail and lamp_small so many times as large: at 4 times the detail, thin slats on a wreck fell together)
     gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
     float shaded = 1;               // of the last draw(): how much of the scene's fragments its density map has shaded
     gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)
@@ -151,7 +148,7 @@ private:
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
+    SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *many_cast_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
     // A pipeline takes the headset's driver 50 to 300 ms, and which ones a place needs shows only when something of it comes into view. So what was ever needed is kept as numbers in
     // <NMS_HOME>/drawn.txt, and made when the renderer is: the mesh's layout, and `how` the rest of what mesh_pipeline() and mover_pipeline() are asked, with the cuts it was for.

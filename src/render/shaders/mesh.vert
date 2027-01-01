@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "eyes.glsl"
-#ifdef MANY
+#if defined(MANY) && !defined(CAST)
 #include "noise.glsl"
 #endif
 // A mesh of the game's: its place and texture coordinates in one buffer, its packed normal in another.
@@ -58,7 +58,7 @@ void main() {
 #ifndef CAST
     v_color = a_color, v_up = vec3(0.0, 1.0, 0.0);
 #endif
-#ifdef MANY
+#if defined(MANY) && !defined(CAST)
     v_up = normalize(which[k].y.xyz + x * which[k].x.w + z * which[k].y.w);
     if (scales.x > 0.0) v_color.a = smoothstep(0.0, 0.24, second_kind(which[k].at.xyz, scales) - 0.38);
 #endif

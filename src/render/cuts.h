@@ -41,7 +41,7 @@ inline Cuts cuts_of(std::string names) {
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
-        if (all) c.walls = 0.3f, c.smoke = 0.1f, c.coarse = {2, 1, 1}, c.small = 12, c.detail = 1, c.lamp_small = 0.05f;
+        if (all) c.walls = 0.3f, c.smoke = 0.1f, c.coarse = {2, 1, 1}, c.small = 20, c.detail = 2, c.lamp_small = 0.15f, c.sway = 7.5f, c.grass = 0.7f;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
         if (n.starts_with("msaa=")) { c.msaa = std::clamp(std::stoi(n.substr(5)), 1, 4); c.lean |= c.msaa > 1; continue; }

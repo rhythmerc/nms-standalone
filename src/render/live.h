@@ -87,9 +87,6 @@ private:
     Uint64 last_scene_ = 0; // when the last frame of the world began
     std::atomic<float> beside_{0};            // what the card does in a frame beside it, for the game, ms
     float sized(Headset* headset, bool first);
-    // What gives way where even the smallest size is too much, 0..1: small things, details, lamps, how far plants' motion is followed (SceneRenderer::less). What is shown stays at 120% of the headset's size.
-    float strain_ = 0;
-    int strain_wait_ = 0; // frames until it may change again
     // What the developer's panel sets (controls()), and what it shows; both on the thread that draws.
     struct Dev {
         enum Shown { All120, All100 };
@@ -115,7 +112,7 @@ private:
     // up=<name>: the upscaler's pass by <name>.still.spv and <name>.moves.spv in the folder `up` beside that file (tools/render/upscaler_steps.py)
     // dots=<SceneRenderer::Dots> without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
     struct Tune {
-        struct Line { std::string text, cuts, up; float size = 0, shown = 1, less = 0; std::uint32_t without = 0; int dots = -1; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
+        struct Line { std::string text, cuts, up; float size = 0, shown = 1; std::uint32_t without = 0; int dots = -1; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
         std::vector<Line> lines;
         std::size_t at = 0;
         int frames = 0;            // of this line

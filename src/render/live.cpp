@@ -340,7 +340,6 @@ const Live::Tune::Line* Live::tune() {
                 else if (w.starts_with("cuts=")) l.cuts = value;
                 else if (w.starts_with("wait=")) l.wait = std::atoi(value.c_str());
                 else if (w == "lens=0") l.lens = false;
-                else if (w.starts_with("less=")) l.less = std::stof(w.substr(5)); // SceneRenderer::less
                 else if (w.starts_with("shown=")) l.shown = std::stof(w.substr(6));
                 else if (w == "panels=0") l.panels = false;
                 else if (w == "effects=0") l.effects = false;
@@ -410,14 +409,6 @@ float Live::sized(Headset* headset, bool first) {
         const double ms = double(now - last_scene_) / 1e6, budget = headset->frame_ms();
         size_.frame(ms, budget, 0);
         dev_.frames[dev_.at++ % dev_.frames.size()] = float(ms);
-        // At the smallest size, when that is not enough (strain_), step by step; back, slower, once there is room or the size has grown.
-        const double slow = size_.slow_ms();
-        if (strain_wait_ > 0) strain_wait_--;
-        else if (slow > 0) {
-            const bool least_size = size_.size() <= std::max(least, 0.5f) + 1e-3f;
-            if (least_size && slow > 0.98 * budget && strain_ < 1) strain_ = std::min(strain_ + (slow > 1.1 * budget ? 0.25f : 0.125f), 1.f), strain_wait_ = 12;
-            else if (strain_ > 0 && (!least_size || slow < 0.86 * budget)) strain_ = std::max(strain_ - 0.0625f, 0.f), strain_wait_ = 36;
-        }
     }
     last_scene_ = now;
     return size_.size();
@@ -602,8 +593,8 @@ void Live::apply(const View& view) {
     double sum = 0;
     for (std::size_t k = 0; k < have; k++) sum += double(dev_.frames[k]);
     char text[500];
-    std::snprintf(text, sizeof text, "frame %u, %.1f ms each over the last %zu, GPU %.1f + %.1f ms\ndrawn %dx%d, shown %dx%d, strain %.2f; %s; %s, dither %d%d, plants' motion %d, thin %d, without %x\n", frame_, have ? sum / double(have) : 0.0, have, double(dev_.card), double(beside_),
-                  dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h, double(strain_), theirs_ ? "the game's picture" : "ours", dev_.samples > 1 ? dev_.samples > 2 ? "MSAA 4x" : "MSAA 2x" : "TAAU", dev_.evenly, dev_.blue, dev_.sway, dev_.thin, dev_.without);
+    std::snprintf(text, sizeof text, "frame %u, %.1f ms each over the last %zu, GPU %.1f + %.1f ms\ndrawn %dx%d, shown %dx%d; %s; %s, dither %d%d, plants' motion %d, thin %d, without %x\n", frame_, have ? sum / double(have) : 0.0, have, double(dev_.card), double(beside_),
+                  dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h, theirs_ ? "the game's picture" : "ours", dev_.samples > 1 ? dev_.samples > 2 ? "MSAA 4x" : "MSAA 2x" : "TAAU", dev_.evenly, dev_.blue, dev_.sway, dev_.thin, dev_.without);
     if (const std::string to = drop_tag(own, view, text); !to.empty()) tag_ = to, tag_seen_ = to + "/seen.ppm", tagged_ = true;
 }
 
@@ -645,8 +636,6 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     const float usual = sized(headset, last_ + 1 != frame_), share = tuned && tuned->size > 0 ? tuned->size : dev_.fixed ? dev_.size : usual;
     const auto part_of = [&](int own, int most) { return std::clamp(int(std::lround(float(own) * share / 8)) * 8, 8, most); };
     // (Of the target as much is drawn as is shown: nothing is made anew when it changes.)
-    static const float kept = std::getenv("NMS_STRAIN") ? std::strtof(std::getenv("NMS_STRAIN"), nullptr) : -1; // to try it: held at that
-    if (kept >= 0) strain_ = kept;
     static const char* const usual_cuts = std::getenv("NMS_CUTS");
     Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
     if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
@@ -714,7 +703,6 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             if (!(c = SDL_AcquireGPUCommandBuffer(gpu()->device()))) throw std::runtime_error(SDL_GetError());
             timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
         };
-        renderer_->less = tuned ? tuned->less : strain_;
         renderer_->dots = tuned && tuned->dots >= 0 ? std::uint32_t(tuned->dots) : (dev_.evenly ? SceneRenderer::DotsEvenly : 0u) | (dev_.blue ? SceneRenderer::DotsBlue : 0u);
         renderer_->without = tuned ? tuned->without : dev_.without;
         const bool lens = headset && cuts.lens && (tuned ? tuned->lens : dev_.lens);
@@ -811,7 +799,7 @@ void Live::controls() {
     for (std::size_t k = 0; k < have; k++) sum += double(dev_.frames[k]), worst = std::max(worst, dev_.frames[k]);
     const double each = have ? sum / double(have) : 0;
     ImGui::Text("%.1f ms a frame (%.1f fps), slowest %.1f; GPU %.1f ms ours + %.1f the game's", each, each > 0 ? 1000 / each : 0.0, double(worst), double(dev_.card), double(beside_));
-    ImGui::Text("drawn %d x %d, shown %d x %d an eye; strain %.2f", dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h, double(strain_));
+    ImGui::Text("drawn %d x %d, shown %d x %d an eye", dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h);
     ImGui::PlotLines("##frames", dev_.frames.data(), int(dev_.frames.size()), int(dev_.at % dev_.frames.size()), nullptr, 0, 60, {ImGui::GetContentRegionAvail().x, 90});
     ImGui::SeparatorText("Drawn");
     ImGui::Checkbox("display", &dev_.panels), ImGui::SameLine();
@@ -847,7 +835,7 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             if (t.tag >> 32) size_.drawn(t.ms + double(beside_), float(t.tag >> 32) / 1000);
         }
         if (frame_ % 100 == 0 && last_ == frame_ && size_.size() > 0)
-            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size, shown %d x %d, strain %.2f; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), dev_.shown_w, dev_.shown_h, double(strain_), size_.slow_ms(), double(beside_), size_.why());
+            std::fprintf(stderr, "render: frame %u drawn at %.3f of the headset's size, shown %d x %d; the last second's slow ones %.1f ms, %.1f of it beside the card; last moved: %s\n", frame_, double(size_.size()), dev_.shown_w, dev_.shown_h, size_.slow_ms(), double(beside_), size_.why());
         if (frame_ % 100 == 0 && card_count_) {
             const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
