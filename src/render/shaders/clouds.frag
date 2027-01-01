@@ -1,14 +1,15 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
-// The clouds as seen from the eye, for every direction: a round map, straight up in its middle. A strip of it at a time, mixed over what was there.
+// The low clouds as seen from the eye, for every direction: a round map, straight up in its middle. A strip of it at a time, mixed with what the last whole map has there.
 #include "clouds.glsl"
+#include "clouds_moved.glsl"
 layout(set = 2, binding = 0) uniform sampler2DArray cover_map; // how far to the next one, how much, which kind
 layout(set = 2, binding = 1) uniform sampler2DArray kinds;     // by kind and height: how thick
 layout(set = 2, binding = 2) uniform sampler2DArray around;    // by the angle to the sun: how much light comes on
-layout(set = 2, binding = 3) uniform sampler2DArray high_map;
-layout(set = 2, binding = 4) uniform sampler3D noise_map;
-layout(set = 2, binding = 5) uniform sampler3D detail_map;
-layout(set = 2, binding = 6) uniform sampler2D even_noise;      // render/even_noise.h
+layout(set = 2, binding = 3) uniform sampler3D noise_map;
+layout(set = 2, binding = 4) uniform sampler3D detail_map;
+layout(set = 2, binding = 5) uniform sampler2D even_noise;      // render/even_noise.h
+layout(set = 2, binding = 6) uniform sampler2D before;          // the last whole map
 layout(location = 0) in vec2 v_at;
 layout(location = 0) out vec4 o_color; // times its cover, which is in alpha
 const float kCover = 8e-5, kNoise = 1.0 / 1275.0, kDetail = 1.0 / 127.5;
@@ -42,7 +43,7 @@ void main() {
     const vec3 d = vec3(v_at / max(off, 1e-5) * sin(zenith), cos(zenith)).xzy, from = vec3(0.0, eye.y, 0.0);
     const vec3 sun = texture(around, vec3(clamp(dot(d, light.xyz) * 0.5 + 0.5, 0.0, 1.0) * 0.9998, 0.0, 0.0)).rgb * sun_color.rgb, base = base_color.rgb * 0.5;
     o_color = vec4(0.0);
-    const vec2 ground = through(from, d, eye.w), low = through(from, d, eye.w + heights.x), top = through(from, d, eye.w + heights.y), high = through(from, d, eye.w + heights.z);
+    const vec2 ground = through(from, d, eye.w), low = through(from, d, eye.w + heights.x), top = through(from, d, eye.w + heights.y);
     // Into the layer: from below, within, or above.
     float t = eye.y < eye.w + heights.x ? low.y : eye.y < eye.w + heights.y ? 0.0 : top.x;
     float end = eye.y < eye.w + heights.x ? top.y : low.x > 0.0 ? low.x : top.y;
@@ -81,11 +82,5 @@ void main() {
         const float a = clamp((1.0 - left) * shows, 0.0, 1.0);
         o_color = vec4(sum * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815) * a, a);
     }
-    if (shape.z > 0.0 && ground.x <= 0.0 && high.y > 0.0 && eye.y < eye.w + heights.z) { // the thin ones, far above
-        const vec3 c = texture(high_map, vec3((from + d * high.y).xz * kCover + at.zw, 0.0)).rgb;
-        const float which = shape.y < 0.5 ? mix(c.b, c.r, shape.y * 2.0) : mix(c.r, c.g, shape.y * 2.0 - 1.0);
-        const float least = mix(0.333, 0.0, clamp((shape.z - 0.333) * 1.49925, 0.0, 1.0));
-        const float a = clamp((which - least) / (1.0 - least), 0.0, 1.0) * shape.z * seen(high.y, eye.w + heights.z);
-        o_color += vec4(sun + base, 1.0) * a * (1.0 - o_color.a);
-    }
+    if (eye.z < 1.0) o_color = mix(textureLod(before, clamp(on_clouds(d, vec3(eye.y, eye.w + mix(heights.x, heights.y, 0.3), heights.w), then.xyz), 0.0, 1.0), 0.0), o_color, eye.z);
 }

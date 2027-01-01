@@ -97,7 +97,7 @@ public:
     std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;
 
 private:
-    static constexpr int kClouds = 1024, kCloudStrips = 32; // their map's side; a frame draws one strip
+    static constexpr int kClouds = 1024, kCloudStrips = 32; // their map's side; a frame draws one strip of the next, and that is shown only when it is whole
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
     enum class Depth { Both, First, After, Once, Mark }; // what a pipeline is for: with its color, before it, once it is there, with its color and no holes, or only its depth, in both pictures
     enum class Kind : std::uint32_t { One, Many, Skinned };
@@ -123,6 +123,8 @@ private:
     int across(float width, float detail) const; // how finely what is so many pixels wide is to be drawn (Resources::simpler); 0: whole
     void draw_piece(SDL_GPURenderPass* pass, const Item& i, SDL_GPUBuffer* vertices, Resources& resources);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);
+    struct CloudPlace { double x = 0, z = 0; float high = 0; }; // how far the low ones have come, and how high the eye is
+    static std::array<float, 4> cloud_then(const CloudPlace& now, const CloudPlace& then); // clouds_moved.glsl
     void draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources);
     // The ground on all sides now and then, for what lights and is mirrored: drawn apart from the frame, and fetched when it is done. `light`: the frame's, for the shader.
     void draw_around(const Scene& scene, Resources& resources, const void* light, std::uint32_t light_size, const SDL_GPUTextureSamplerBinding (&maps)[11]);
@@ -152,13 +154,13 @@ private:
     SDL_GPUGraphicsPipeline* unsampled_ = nullptr;
     SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr, *cover_frag_ = nullptr; // Cuts::dark, Cuts::msaa
     SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
-    SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
+    SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *clouds_even_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
     SDL_GPUShader *globe_vert_ = nullptr, *globe_frag_ = nullptr, *globe_air_frag_ = nullptr, *ring_vert_ = nullptr, *ring_frag_ = nullptr;
     SDL_GPUShader *sea_vert_ = nullptr, *sea_frag_ = nullptr, *sea_mark_frag_ = nullptr;
     SDL_GPUGraphicsPipeline *sea_ = nullptr, *sea_mark_ = nullptr; // its surface; its depth for the upscaler, before that
     SDL_GPUGraphicsPipeline *globe_ = nullptr, *globe_air_ = nullptr, *rings_ = nullptr;
-    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *space_frag_ = nullptr;
+    SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *clouds_even_frag_ = nullptr, *space_frag_ = nullptr;
     SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* around_ = nullptr;
     SDL_GPUTexture *around_map_ = nullptr, *around_depth_ = nullptr;
@@ -188,11 +190,14 @@ private:
     bool filmed_ = false; // film_ is made
     SDL_GPUTransferBuffer* sky_up_ = nullptr;
     SDL_GPUSampler *clamped_ = nullptr, *compared_ = nullptr, *wrapped_ = nullptr, *nearest_ = nullptr;
-    SDL_GPUTexture *shadows_ = nullptr, *cloud_map_ = nullptr, *nebula_map_ = nullptr, *depth_ = nullptr, *surface_ = nullptr, *none_ = nullptr;
+    SDL_GPUTexture *shadows_ = nullptr, *cloud_maps_[2]{}, *cloud_shown_[2]{}, *nebula_map_ = nullptr, *depth_ = nullptr, *surface_ = nullptr, *none_ = nullptr;
     bool shadowed_ = false, clouded_ = false;
     std::uint32_t nebula_frame_ = 0; // the same of the nebulae's; and of which system it is
     float nebula_of_ = 0;
     std::uint32_t cloud_frame_ = 0; // since the map was begun
+    std::array<std::array<float, 4>, 11> cloud_look_{};   // the clouds as the next began, so that all its strips are of one moment
+    CloudPlace cloud_now_, cloud_rest_, cloud_next_at_, cloud_last_at_, cloud_shown_at_[2];
+    int cloud_last_ = 0, cloud_from_ = 0; // which of cloud_maps_ is whole, the other is drawn from it; which of cloud_shown_ is turning into the other meanwhile
     std::vector<std::array<float, 4>> rows_; // the scene's bones, then where the copies are
     Plan shadow_plans_[3];
     SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr;

@@ -5,6 +5,7 @@
 // NMS_CUTS=<names>: with what a headset leaves out (tools/on_card.h).
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
 // NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; NMS_WIND=1: so do the plants; and NMS_HELD=1: they stand where they are in frame 59 (so: the other with 60 frames), and the picture is the plain mean of all frames, to compare with; =2: with the usual blending.
+// NMS_BREEZE=<meters a frame>: the clouds drift; NMS_EACH=<n>: the last n frames' pictures, too, as <picture>.<frame>.ppm, one eye's.
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
@@ -61,7 +62,7 @@ int run(int argc, char** argv) {
         }
     }
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
-    const Sky sky = capture.sky({eye.x, eye.y, eye.z});
+    Sky sky = capture.sky({eye.x, eye.y, eye.z});
     const int width = argc > 4 ? std::atoi(argv[3]) : 1280, height = argc > 4 ? std::atoi(argv[4]) : 720, frames = argc > 5 ? std::atoi(argv[5]) : 32;
     std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
                 sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
@@ -149,6 +150,7 @@ int run(int argc, char** argv) {
             scene.view = seen_by(camera, left);
             if (eyes > 1) scene.right = seen_by(camera, right);
         }
+        if (const char* const breeze = std::getenv("NMS_BREEZE")) sky.clouds.begins[0] += std::stof(breeze), sky.clouds.wind[0] += std::stof(breeze), renderer.light(sky, sun, scene);
         const EyeViews views = SceneRenderer::views(scene);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         if ((swaying || wind) && !held) renderer.movers(cmd, scene, resources, temporal, views);
@@ -182,7 +184,8 @@ int run(int argc, char** argv) {
             SDL_EndGPUCopyPass(copy);
         }
         SDL_SubmitGPUCommandBuffer(cmd);
-        if (crawl && f + 8 >= frames) { // NMS_CRAWL=1: how much each pixel changes over the last eight frames (of what stands still: how much it crawls)
+        const int each = std::getenv("NMS_EACH") ? std::atoi(std::getenv("NMS_EACH")) : 0;
+        if ((crawl && f + 8 >= frames) || f + each >= frames) { // NMS_CRAWL=1: how much each pixel changes over the last eight frames (of what stands still: how much it crawls)
             SDL_GPUCommandBuffer* const c = SDL_AcquireGPUCommandBuffer(device);
             SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(c);
             for (int e = 0; e < eyes; e++) {
@@ -194,6 +197,11 @@ int run(int argc, char** argv) {
             SDL_SubmitGPUCommandBuffer(c), SDL_WaitForGPUIdle(device);
             const auto* const p = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
             const std::size_t n = std::size_t(shown_w) * std::size_t(shown_h) * std::size_t(eyes);
+            if (f + each >= frames) if (std::FILE* const one = std::fopen((std::string(argv[2]) + "." + std::to_string(f) + ".ppm").c_str(), "wb")) {
+                std::fprintf(one, "P6\n%d %d\n255\n", shown_w, shown_h);
+                for (std::size_t k = 0; k < n / std::size_t(eyes); k++) std::fwrite(p + k * 4, 1, 3, one);
+                std::fclose(one);
+            }
             sums.resize(n), squares.resize(n);
             for (std::size_t k = 0; k < n; k++) { const float l = 0.3f * float(p[k * 4]) + 0.6f * float(p[k * 4 + 1]) + 0.1f * float(p[k * 4 + 2]); sums[k] += l, squares[k] += l * l; }
             SDL_UnmapGPUTransferBuffer(device, back);
