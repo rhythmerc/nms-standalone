@@ -28,21 +28,23 @@ void main() {
         o_color = vec4(4.0 * mix(0.015, 0.485, clamp(8.0 / max(max(sum.r, max(sum.g, sum.b)), 1e-4), 0.0, 1.0)) * how.y);
         return;
     }
-    vec3 c = vec3(0.0);
+    vec3 c = vec3(0.0), least = vec3(1e9), most = vec3(0.0);
     if (how.x == 0.0) { // smaller
         for (float y = -1.0; y < 2.0; y += 2.0) for (float x = -1.0; x < 2.0; x += 2.0) c += at(uv + vec2(x, y) * how.zw);
         c *= 0.25;
     } else { // larger: a tent
-        c = at(uv) * 4.0 + (at(uv + how.zw * vec2(1.0, 0.0)) + at(uv - how.zw * vec2(1.0, 0.0)) + at(uv + how.zw * vec2(0.0, 1.0)) + at(uv - how.zw * vec2(0.0, 1.0))) * 2.0
-          + at(uv + how.zw) + at(uv - how.zw) + at(uv + how.zw * vec2(1.0, -1.0)) + at(uv + how.zw * vec2(-1.0, 1.0));
+        for (int y = -1; y < 2; y++) for (int x = -1; x < 2; x++) {
+            const vec3 one = at(uv + vec2(x, y) * how.zw);
+            c += one * float((2 - abs(x)) * (2 - abs(y))), least = min(least, one), most = max(most, one);
+        }
         c /= 16.0;
-        if (how.x >= 3.0) c *= textureLod(other, SEEN_AT(vec2(0.5)), 0.0).r;
+        if (how.x >= 3.0) { const float times = textureLod(other, SEEN_AT(vec2(0.5)), 0.0).r; c *= times, least *= times, most *= times; }
     }
     if (how.x == 4.0) { // most of the last one, where this direction was in it
         const int e = EYE * 3;
         const vec3 p = turned_(e, vec3(v_at.x, -v_at.y, 1.0));
         const vec2 was = vec2(p.x, -p.y) / max(p.z, 1e-3) * 0.5 + 0.5;
-        if (p.z > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) { const vec3 l = textureLod(last, SEEN_AT(was), 0.0).rgb; if (!any(isnan(l))) c = mix(min(l, 256.0), c, 0.4); }
+        if (p.z > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) { const vec3 l = textureLod(last, SEEN_AT(was), 0.0).rgb; if (!any(isnan(l))) c = mix(clamp(l, least * 0.75, most * 1.25), c, 0.4); } // (what is near goes elsewhere as one walks: not past what is about here now, or it is drawn out behind)
     }
     o_color = vec4(c * how.y, 1.0);
 }
