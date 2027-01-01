@@ -156,6 +156,9 @@ the bright among noise and would lose the shadows.
 
 **Leaves and skin** let light through by the material's masks (`gBuffer` alpha of the game); plants have normals turned upwards, more so far away.
 
+**How much grows where** is the engine's: each kind of plant has an entry (`GcObjectSpawnData`) with coverage, densities, the distances at which its details change and at which it fades, and others for other quality settings. They count when a piece of ground is made, so they are not for changing from frame to frame.
+Grass has flat pictures for far off as trees do, but its tufts are 16 to 33 triangles there already: its cost is the pixels it covers.
+
 **Which kind of ground** a place has comes from the engine's `TEXTURES/SHADER/NOISEHALF.DDS` (its green channel), in the planet's own coordinates.
 
 **Decals, painted things, the ground's kinds** (compared with the game's own picture at a wreck): decals are laid on the ground by the depth behind them and leave out what stands up in them (`decal.frag`). A material with flag 512 is painted: four colors
