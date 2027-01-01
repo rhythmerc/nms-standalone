@@ -58,6 +58,8 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
+    int empty = 0;              // so many draws of nothing in the scene's pass, each by a call of its own; less than 0: all by one. The driver counts what is drawn by way of a buffer when it chooses how to draw a pass (docs/QUEST.md)
+    int empty_over = 0;         // as `empty`, by one call: in the passes of smoke and particles
     int lists = 0;              // with lean: plants by lists of our own (shaders/plants.comp), finer and coarser ones apart; of the five sizes, the nearest first, so many have their depth drawn first. 0: as the game lists them
     std::array<int, 3> coarse{}; // plants, ground and rocks, the other objects: one color for 2 pixels side by side (1) or 2 x 2 (2); their edges stay (not with msaa).
     float smoke = 0;            // with lean: particles that only cover what is behind them (smoke, dust) at half the size a side, from this share of half the picture's height on for half of one; 0: none
@@ -77,7 +79,7 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.coarse = b.coarse, a.grass = b.grass, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.grass = b.grass, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }

@@ -48,6 +48,7 @@ Panels::~Panels() {
     for (SDL_GPUShader* s : {vertex_, skinned_, fragment_, none_}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUSampler(device_, sampler_);
     if (depth_) SDL_ReleaseGPUTexture(device_, depth_);
+    if (nothing_) SDL_ReleaseGPUBuffer(device_, nothing_);
     if (rows_) SDL_ReleaseGPUBuffer(device_, rows_), SDL_ReleaseGPUTransferBuffer(device_, rows_up_);
 }
 
@@ -183,6 +184,19 @@ void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& reso
         if (i.bone_rows) bones.insert(bones.end(), scene.bones.begin() + i.bones, scene.bones.begin() + i.bones + i.bone_rows);
     }
     SDL_GPUBuffer* const moved = bones.empty() ? nullptr : rows(cmd, bones);
+    if (constexpr Uint32 kMost = 1000; empty > 0 && !nothing_) {
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_INDIRECT, kMost * sizeof(SDL_GPUIndirectDrawCommand), 0};
+        const SDL_GPUTransferBufferCreateInfo t{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, b.size, 0};
+        SDL_GPUTransferBuffer* const up = SDL_CreateGPUTransferBuffer(device_, &t);
+        void* const at = up ? SDL_MapGPUTransferBuffer(device_, up, false) : nullptr;
+        if (!at || !(nothing_ = SDL_CreateGPUBuffer(device_, &b))) fail();
+        std::memset(at, 0, b.size), SDL_UnmapGPUTransferBuffer(device_, up);
+        SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+        const SDL_GPUTransferBufferLocation from{up, 0};
+        const SDL_GPUBufferRegion to{nothing_, 0, b.size};
+        SDL_UploadToGPUBuffer(copy, &from, &to, false);
+        SDL_EndGPUCopyPass(copy), SDL_ReleaseGPUTransferBuffer(device_, up);
+    }
 
     SDL_GPUColorTargetInfo c{};
     c.texture = target, c.load_op = clear ? SDL_GPU_LOADOP_CLEAR : before ? SDL_GPU_LOADOP_DONT_CARE : SDL_GPU_LOADOP_LOAD, c.store_op = SDL_GPU_STOREOP_STORE, c.clear_color = {0, 0, 0, 1};
@@ -230,6 +244,7 @@ void Panels::draw(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& reso
         SDL_PushGPUFragmentUniformData(cmd, 0, how, sizeof how);
         one(i, first[scene.body.size() + k], pipeline(true, i.bone_rows ? &i.mesh : nullptr)) ? drawn++ : left_out++;
     }
+    if (empty > 0 && bound) SDL_DrawGPUPrimitivesIndirect(pass, nothing_, 0, Uint32(std::min(empty, 1000)));
     SDL_EndGPURenderPass(pass);
 }
 

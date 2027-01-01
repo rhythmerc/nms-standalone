@@ -31,6 +31,7 @@ public:
     void shown(int width, int height) { shown_w_ = width, shown_h_ = height; } // as much of the target is drawn, at its top left (0: all)
     static constexpr std::uint32_t kTiles = 16; // of an eye's view, a side (effects.vert)
     gt3r::render::Lenses::Numbers lenses; // what of the views is seen: only there are effects laid
+    int empty = 0; // so many draws of nothing, for the driver to draw directly, not in tiles (Cuts::empty)
     int drawn = 0, left_out = 0; // of the last draw(); left out: their pictures or meshes were not there
 
 private:
@@ -48,6 +49,7 @@ private:
     SDL_GPUSampler* sampler_ = nullptr;
     SDL_GPUTexture* depth_ = nullptr;
     SDL_GPUBuffer* rows_ = nullptr;
+    SDL_GPUBuffer* nothing_ = nullptr; // `empty` draws of it
     SDL_GPUTransferBuffer* rows_up_ = nullptr;
     std::uint32_t rows_room_ = 0; // bytes
 };

@@ -319,6 +319,7 @@ void Live::draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal
     if (scene.panels.empty() && !alone && !effects) return;
     make_panels(goal, scene.eyes);
     if (temporal_) panels_->lenses = temporal_->lenses;
+    panels_->empty = cuts_.empty_over;
     panels_->draw(cmd, scene, *this, SceneRenderer::views(scene), goal.target, alone, effects, before);
     if (panels_->left_out > panels_said_) panels_said_ = panels_->left_out, std::fprintf(stderr, "render: frame %u: %d of the display's and menus' pieces drawn, %d left out\n", frame_, panels_->drawn, panels_->left_out);
 }

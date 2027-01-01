@@ -737,6 +737,7 @@ void SceneRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene
         SDL_PushGPUVertexUniformData(cmd, 1, &f, sizeof f);
         SDL_BindGPUVertexBuffers(pass, 0, &of_particles, 1);
         for (const Run& r : runs_) if (r.half) run(pass, r, half_);
+        if (cuts_.empty_over > 0) SDL_DrawGPUPrimitivesIndirect(pass, commands_there_.buffer, 0, std::uint32_t(cuts_.empty_over));
         SDL_EndGPURenderPass(pass);
     }
     SDL_GPUColorTargetInfo ct[2]{};
@@ -809,6 +810,7 @@ void SceneRenderer::draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene
         SDL_PushGPUVertexUniformData(cmd, 1, &ends, sizeof ends), SDL_PushGPUFragmentUniformData(cmd, 1, &b, sizeof b);
         SDL_DrawGPUPrimitives(pass, 18, 1, 0, 0), work.draws++, work.triangles += 6;
     }
+    if (cuts_.empty_over > 0 && !runs_.empty()) SDL_DrawGPUPrimitivesIndirect(pass, commands_there_.buffer, 0, std::uint32_t(cuts_.empty_over)); // (by the last pipeline)
     SDL_EndGPURenderPass(pass);
 }
 
@@ -1381,7 +1383,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     const auto wanted = [&](const Item& i) { return Wanted{&i, fine_[&i] = across(width(i), cuts_.detail), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
     const bool early = cuts_.nearest_first && cuts_.depth_first;
     rows_ = scene.bones, rows_.resize((rows_.size() + 3) / 4 * 4);
-    commands_.clear();
+    commands_.assign(std::size_t(std::max(std::abs(cuts_.empty), cuts_.empty_over)), {});
     plan_shadows(scene, resources);
     Plan walls, first, others, over_them;
     {
@@ -1529,6 +1531,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     SDL_GPUGraphicsPipeline* bound = nullptr;
     int rate = 0;
+    bool emptied = cuts_.empty == 0;
     const auto coarse = [&](int to) {
 #ifdef SDL_GPU_SHADING_RATE
         if (cuts_.msaa > 1) to = 0;
@@ -1588,6 +1591,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         } else {
             if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &rows_there_.buffer, 1);
             const std::uint32_t count = s.known ? s.count : i.count;
+            if (!emptied) {
+                if (cuts_.empty < 0) SDL_DrawGPUIndexedPrimitivesIndirect(pass, commands_there_.buffer, 0, std::uint32_t(-cuts_.empty));
+                else for (int k = 0; k < cuts_.empty; k++) SDL_DrawGPUIndexedPrimitivesIndirect(pass, commands_there_.buffer, 0, 1);
+                emptied = true;
+            }
             SDL_DrawGPUIndexedPrimitives(pass, count, copies->count, s.first, 0, copies->first), work.draws++, work.triangles += std::uint64_t(count / 3) * copies->count;
         }
         drawn += when == Depth::First ? 0 : copies ? int(copies->count) : 1;
