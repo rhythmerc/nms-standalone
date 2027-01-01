@@ -99,6 +99,7 @@
 #include "render/shaders/generated/movers_frag.h"
 #include "render/temporal.h"
 
+#include <optional>
 #include <numbers>
 #include <algorithm>
 #include <bit>
@@ -117,7 +118,25 @@ using gt3r::render::Vec3;
 constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
 
 struct FrameBlock { Mat4 view_proj[2]; float eye[2][4]; };
-struct LightBlock { float sun[4], sun_color[4], up[4], eye[2][4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> upright, fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how, cloud_sun; Mat4 last_view[2]; float glow_how[4]; std::array<float, 4> sea_lost, sea_sent, sea_dims, sea_how, sea_x, sea_z; };
+// How what carries the player, a ship or another vehicle, has moved since the last frame: from where it is now to where it was. Nothing when none does.
+static std::optional<std::array<double, 16>> carried(const Scene& scene, const Vec3& eye) {
+    for (const Item& i : scene.meshes) {
+        if (i.world == i.was || std::hypot(i.world[12] - eye.x, i.world[13] - eye.y, i.world[14] - eye.z) > 3) continue;
+        const auto m = scene.materials.find(i.material);
+        if (m == scene.materials.end() || (m->second.name.find("COCKPIT") == std::string::npos && m->second.name.find("VEHICLES/") == std::string::npos)) continue;
+        std::array<double, 16> d{};
+        const double size = double(i.world[0]) * i.world[0] + double(i.world[1]) * i.world[1] + double(i.world[2]) * i.world[2];
+        if (!(size > 0)) continue;
+        for (std::size_t r = 0; r < 3; r++) {
+            for (std::size_t c = 0; c < 3; c++) for (std::size_t k = 0; k < 3; k++) d[4 * c + r] += double(i.was[4 * k + r]) * i.world[4 * k + c] / size;
+            d[12 + r] = double(i.was[12 + r]) - (d[r] * i.world[12] + d[4 + r] * i.world[13] + d[8 + r] * i.world[14]);
+        }
+        d[15] = 1;
+        return d;
+    }
+    return std::nullopt;
+}
+struct LightBlock { float sun[4], sun_color[4], up[4], eye[2][4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> upright, fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how, cloud_sun; Mat4 last_view[2], carried_view[2]; float glow_how[4]; std::array<float, 4> sea_lost, sea_sent, sea_dims, sea_how, sea_x, sea_z; };
 struct SeaBlock { float under[4], aside[4], ahead[4], rings[4]; };
 constexpr int kSeaRings = 40, kSeaAround = 64;
 struct CloudBlock { std::array<float, 4> light, sun_color, base_color, eye, heights, shape, step, at, at_noise, at_detail; };
@@ -1180,6 +1199,14 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         for (std::size_t k = 0; k < 3; k++) light.cloud_sun[k] = -(c.light[0] * c.axis[0][k] + c.light[1] * c.axis[1][k] + c.light[2] * c.axis[2][k]);
     }
     light.last_view[0] = last_view_[0], light.last_view[1] = last_view_[1], light.glow_how[0] = glow_->made() && !(without & Glows) ? 1.f : 0.f;
+    if (const auto by = carried(scene, eye)) {
+        for (std::size_t k = 0; k < 2; k++) for (std::size_t c = 0; c < 4; c++) for (std::size_t r = 0; r < 4; r++) {
+            double x = 0;
+            for (std::size_t n = 0; n < 4; n++) x += double(last_view_[k].m[4 * n + r]) * (*by)[4 * c + n];
+            light.carried_view[k].m[4 * c + r] = float(x);
+        }
+        light.glow_how[3] = 12 * 12;
+    }
     if (last_part_.w && !(without & Near) && !cuts_.lean) { // what the last frame's depth says of what is near
         gt3r::render::Occlusion::Eye saw[2]{};
         for (int k = 0; k < eyes_; k++) {

@@ -41,7 +41,8 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 cloud_how;           // from the planet's middle; how far from one its shadow goes; how dark; are there any
     vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
     mat4 last_views[2];       // the last frame's view and projection
-    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame, or -1: nothing is mixed over time
+    mat4 carried_views[2];    // the same for what goes along with the player's ship: from where it is now
+    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame, or -1: nothing is mixed over time; how near that is that goes along (0: nothing does)
     vec4 sea_lost, sea_sent, sea_dims; // of the sea, per meter: what gets lost, what is sent back, how daylight fades with the depth; w: shares of the light from the ground below
     vec4 sea_how;             // is there one; how high its waves are; the sun's height as seen from in it
     vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins
@@ -94,6 +95,7 @@ float surface_code(vec3 n, float thin) { // (as occlusion.frag reads it: a half'
     const uint code = (uint(clamp(thin, 0.0, 1.0) * 7.0 + 0.5) * 87u + k.y) * 87u + k.x;
     return unpackHalf2x16(code % 30720u + 1024u + (code / 30720u << 15)).x;
 }
+vec4 last_place(vec3 at) { const vec3 away = at - eye.xyz; return (dot(away, away) < glow_how.w ? carried_views[EYE] : last_view) * vec4(at, 1.0); } // on the last frame's picture
 vec3 seen(vec3 c, vec3 at, float shines, float share) {
 #ifndef LEAN
     o_surface = 0.0;
@@ -102,7 +104,7 @@ vec3 seen(vec3 c, vec3 at, float shines, float share) {
     glows(c, shines);
     c = toned(c);
     if (glow_how.x > 0.0) {
-        const vec4 p = last_view * vec4(at, 1.0);
+        const vec4 p = last_place(at);
         c += textureLod(glow, SEEN_AT(vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5), 0.0).rgb;
     }
     return shown(c, share);
@@ -189,7 +191,7 @@ vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's dire
     return vec2(1.0, 0.0);
 #else
     if (glow_how.y == 0.0) return vec2(1.0, 0.0);
-    const vec4 p = last_view * vec4(at, 1.0);
+    const vec4 p = last_place(at);
     const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
     if (p.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) return vec2(1.0, 0.0);
     const vec2 t = uv * vec2(textureSize(near_map, 0).xy) - 0.5, f = fract(t);
