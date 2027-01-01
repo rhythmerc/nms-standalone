@@ -136,8 +136,8 @@ The second round, from 24.1 to 22.3 ms at 0.5, by leaving out parts of the shade
 - About 1 ms: **lamps only where one reaches.** The suit's lamps, which light the player alone, were in every tile, and the ship's in all the tiles behind it: each pixel there went through them to find that none reached it. Now each draw has a mask
   of the lamps that reach it, a pixel looks only at those at its own distance (`LampDepths`), and what no lamp reaches has shaders without them (`dark`; that last part alone, now, 0.1 to 0.3 ms). The picture is the same, to a level of 255.
 - 0.8 ms: **the upscaler without what is for moving things**, when nothing moves (`STILL` in the engine's temporal.frag): that code cost as much where it was skipped.
-  With something moving it is only where that is, and where it was a frame before (`moving-parts`, the engine's `render/moving_parts.h`): 5.0 ms, against 6.4 with it in all of the view, as its lookups are then really done; 4.65 with nothing moving. The head's
-  turning and walking are not moving: that way back is by the depth. Above 70% of the view all of it has the full shader. To try it: `--sway 5` in the viewer; `NMS_SWAY`, `NMS_TURN` (degrees a frame) on the PC, where the pictures are the same both ways.
+  With something moving it is only where that is (`moving-parts`, the engine's `render/moving_parts.h`). The head's
+  turning and walking are not moving: that way back is by the depth. To try it: `--sway 5` in the viewer; `NMS_SWAY`, `NMS_TURN` (degrees a frame) on the PC, where the pictures are the same both ways.
 
 What did not help: plants' lamps at their corners, the lamps by the draw's mask alone (slower), the lamps' sum first or in half precision, a history of 10 bits a color with its depth apart. What helps and was not taken: 0.6 ms without anisotropic
 filtering (the ground blurs far off), 0.2 with the plain history filter where the picture is even (thin things there would blur). Gloss, clouds, shadows' lookup and haze take 0.3 to 0.6 ms each.
@@ -222,6 +222,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
     (16 registers to 11; 0.2 of it a look that the four depths before it answer). The steps above are from before that.
   - Tried for the rest and not worth it: the history's depths and the last frame's movers as ratios in half precision, less kept over the movers' lookup (10 registers, the same time), one look at the movers for two (0.1 more), leaving out the look at the last
     frame's movers where the four before it answer it (0.05). Of the 6.9 then the movers' lookup was 1.0, the last frame's movers 0.85, the sharp history 0.55.
+  - Then less of what it does (2026-12-31). The dearer shader is only in those of 24 x 24 cells that have something that moves, which the card itself finds from the picture of what moves: before, all of the view had it as soon as
+    plants swayed, since of those only the card knows where they are. In four scenes 9 to 48% of the view. And where a mover was in the last frame stands in the history, in place of the picture of the last frame's movers (17 MB less, two looks less).
+    On the planet in turns within one run: 5.3 ms with the cells, 6.3 with that shader everywhere (6.7 before both changes), and 0.1 more for finding them. In space, in the cockpit: 5.9 and 6.4, mostly at 599 MHz (6.8 before, at 640). The picture is the same with cells and without, and as far from the true one (`NMS_HELD=1`) as before, within 0.01 of 255.
   - The results' writing takes 1.4 to 2.4 ms only if the shader is short; under a long one it goes on beside it. Pictures that do not compress cost more: noise 5.3.
 - **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
 

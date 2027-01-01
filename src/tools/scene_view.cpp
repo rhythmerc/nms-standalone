@@ -128,7 +128,25 @@ int run(int argc, char** argv) {
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         if ((swaying || wind) && !held) renderer.movers(cmd, scene, resources, temporal, views);
         temporal.resolve(cmd, views, target, how, {}, other);
-        if (swaying && f + 1 == frames) std::printf("%zu things sway: %.0f%% of the view has the dearer shader\n", swaying->count(), double(temporal.moving_share() * 100));
+        if ((swaying || wind) && !held && f + 1 == frames) { // how much of the view has the upscaler's dearer shader
+            constexpr Uint32 n = gt3r::render::ViewCells::kCells;
+            SDL_GPUCommandBuffer* const c = SDL_AcquireGPUCommandBuffer(device);
+            SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(c);
+            const SDL_GPUTransferBufferCreateInfo ci{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, n * n * Uint32(eyes), 0};
+            SDL_GPUTransferBuffer* const cells = SDL_CreateGPUTransferBuffer(device, &ci);
+            for (int e = 0; e < eyes; e++) {
+                const SDL_GPUTextureRegion from{temporal.moving_cells(), 0, Uint32(e), 0, 0, 0, n, n, 1};
+                const SDL_GPUTextureTransferInfo to{cells, n * n * Uint32(e), 0, 0};
+                SDL_DownloadFromGPUTexture(copy, &from, &to);
+            }
+            SDL_EndGPUCopyPass(copy), SDL_SubmitGPUCommandBuffer(c), SDL_WaitForGPUIdle(device); // (of the frame before: this one is not submitted yet)
+            const auto* const p = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, cells, false));
+            int moves = 0;
+            for (Uint32 k = 0; k < n * n * Uint32(eyes); k++) moves += p[k] > 127;
+            for (Uint32 r = 0; r < n; r++, std::printf("\n")) for (Uint32 k = 0; k < n; k++) std::printf("%c", p[r * n + k] > 127 ? '#' : '.');
+            std::printf("%zu things sway: %.0f%% of the view has the dearer shader\n", swaying ? swaying->count() : 0, 100.0 * moves / (n * n * eyes));
+            SDL_UnmapGPUTransferBuffer(device, cells), SDL_ReleaseGPUTransferBuffer(device, cells);
+        }
         if (f + 1 == frames) {
             SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
             for (int e = 0; e < eyes; e++) {

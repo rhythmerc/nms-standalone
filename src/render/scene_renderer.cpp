@@ -1308,13 +1308,10 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
     const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)
     for (const Item& i : scene.meshes) if (i.count && fine_.contains(&i) && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
     moving = int(all.size());
-    std::vector<gt3r::render::Ball> where;
-    for (const Item* i : all) if (i->radius > 0) where.push_back({{i->world[12], i->world[13], i->world[14]}, i->radius});
-    if (where.size() < all.size() || !cuts_.moving_parts) where.clear(); // (of one it is not known: then it may be anywhere)
     const bool sways = cuts_.sway > 0 && !(without & Plants) && !scene.many.empty();
-    if (sways) where.clear(); // (they are all about)
     if (all.empty() && !sways) return;
-    work.passes++;
+    work.passes += 2;
+    temporal.by_cells = cuts_.moving_parts;
     temporal.movers(cmd, views, [&](SDL_GPURenderPass* pass, const EyeViews& now, const EyeViews& last) {
         const MoverViews both{{now.view_proj[0], now.view_proj[1]}, {last.view_proj[0], last.view_proj[1]}};
         SDL_PushGPUVertexUniformData(cmd, 0, &both, sizeof both);
@@ -1352,7 +1349,7 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, m.seen, s.first, 0, m.first), work.draws++, work.triangles += int(s.count / 3 * m.seen);
             else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, m.arguments_at, 1), work.indirect++;
         }
-    }, where);
+    });
 }
 
 } // namespace nms

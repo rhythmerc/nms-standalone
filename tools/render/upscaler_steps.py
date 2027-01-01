@@ -23,7 +23,8 @@ GATHER = 'then = textureGather(u_history, vec3(clamp(was * before.xy, vec2(1.0),
 ONE = 'if (reach.w < 0.5) return'
 THIN = 'if (thin.x > 0.0) {'
 MOVED = 'if (movers.x > 0.0) there'
-LEFT = 'if (left.x > 0.0) {'
+COVERED = '            if (meets == 0.0 && (through ?'
+EDGE = '            } else if (meets == 0.0 && in_front'
 HELD = 'clamp(to_ycc(history_at(was)), mean - most, mean + most)'
 LOOK = 'texelFetch(u_color, ivec3(clamp(here + ivec2(x, y), ivec2(part.xy), ivec2(part.zw)), v_layer), 0)'
 AFTER = 'mediump vec3 seen(vec3 c)'
@@ -32,8 +33,7 @@ AFTER = 'mediump vec3 seen(vec3 c)'
 HOT_HISTORY = [('textureLod(u_history, vec3(', 'textureLod(u_history, hot(', 6), ('textureGather(u_history, vec3(', 'textureGather(u_history, hot(', 1),
                ('// Catmull-Rom', 'vec3 hot(vec2 p, float l) { return vec3(fract(p * 126.0) / 126.0 + 0.25, l); }\nvec3 hot(float x, float y, float l) { return hot(vec2(x, y), l); }\n// Catmull-Rom', 1)]
 HOT_FRAME = [(LOOK, 'texelFetch(u_color, ivec3((clamp(here + ivec2(x, y), ivec2(part.xy), ivec2(part.zw)) & 15) + 512, v_layer), 0)', 1)]
-HOT_MOVERS = [('textureGather(movers, vec3(at * picture.zw, layer), 3)', 'textureGather(movers, vec3(fract(at * picture.zw * 60.0) / 60.0 + 0.2, layer), 3)', 1),
-              ('textureGather(u_left, vec3(clamp(was * left.xy, vec2(1.0), left.xy - 1.0) * left.zw, float(v_layer)), 3)', 'textureGather(u_left, vec3(fract(was * left.xy * left.zw * 60.0) / 60.0 + 0.2, float(v_layer)), 3)', 1)]
+HOT_MOVERS = [('textureGather(movers, vec3(at * picture.zw, layer), 3)', 'textureGather(movers, vec3(fract(at * picture.zw * 60.0) / 60.0 + 0.2, layer), 3)', 1),]
 
 FORMS = { # name: (the shader for what moves by itself, over all of the view?, changes); without `up=`: as in the game, that one only where something does
     # built up, each to its end; without what is for moving things
@@ -50,7 +50,7 @@ FORMS = { # name: (the shader for what moves by itself, over all of the view?, c
     'full': (1, []),
     'no-thin': (1, [(THIN, 'if (false) {', 1)]),
     'no-movers': (1, [(MOVED, 'if (false) there', 1)]),
-    'no-left': (1, [(LEFT, 'if (false) {', 1)]),
+    'no-covered': (1, [(COVERED, '            if (false && (through ?', 1), (EDGE, '            } else if (false && in_front', 1)]),
     'no-gather': (1, [(GATHER, 'then = vec4(sqrt(max(expected, 0.0)))', 1)]),
     'one-tap': (1, [(ONE, 'if (true) return', 1)]),
     'no-history': (1, [(HELD, 'clamp(mean, mean - most, mean + most)', 1)]),
