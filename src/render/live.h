@@ -87,13 +87,13 @@ private:
     Uint64 last_scene_ = 0; // when the last frame of the world began
     std::atomic<float> beside_{0};            // what the card does in a frame beside it, for the game, ms
     float sized(Headset* headset, bool first);
-    // What gives way where even the smallest size is too much, 0..1: over the first half what is shown, from 120% of the headset's size to all of it; over the second the small things (SceneRenderer::less).
+    // What gives way where even the smallest size is too much, 0..1: small things, details, lamps, how far plants' motion is followed (SceneRenderer::less). What is shown stays at 120% of the headset's size.
     float strain_ = 0;
     int strain_wait_ = 0; // frames until it may change again
     // What the developer's panel sets (controls()), and what it shows; both on the thread that draws.
     struct Dev {
-        enum Shown { Follows, All120, All100 };
-        int shown = [] { const char* const v = std::getenv("NMS_DEV"); const int n = v ? std::atoi(v) : 0; return n == 120 ? All120 : n == 100 ? All100 : Follows; }(); // with one of the others strain_ is all for the small things
+        enum Shown { All120, All100 };
+        int shown = [] { const char* const v = std::getenv("NMS_DEV"); return v && std::atoi(v) == 100 ? All100 : All120; }(); // (100: to compare with)
         int samples = 1; // instead of the upscaler; 1: that
         bool sway = true, thin = true, evenly = true, blue = true; // (SceneRenderer::Dots)
         bool fixed = false, panels = true, body = true, effects = true, lens = true;

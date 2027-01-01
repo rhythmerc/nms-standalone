@@ -259,8 +259,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   | two pictures under way | 1.8 of the frame |
 
   Then the display once instead of once for each eye: 1.7 ms (22.6 to 20.9). What is left of it costs 1.1.
-- **When half size is not enough** (`strain_` in `src/render/live.h`): first what is shown goes from 120% of the headset's size to 100%, which the upscaler and the display's pass both go by (3.0 ms, 22.6 to 19.5, measured twice in turn),
-  then the small things go. On foot frames take 28 to 39 ms, the slowest where new ground comes; before all this it was 40 to 65.
+- **When half size is not enough** (`strain_` in `src/render/live.h`, `SceneRenderer::less`), step by step: things up to 30 pixels across are left out instead of 12, details of meshes up to two pixels wide fall together instead of one, lamps go that reach less than 15% of how far
+  away they are instead of 5%, and plants' own motion is followed for 7.5 m instead of 30. What is shown stays at 120% of the headset's size (the user's choice). In the heaviest view measured, at a wreck in high grass, all of it took the card's time from 41 to 31 ms, of which the scene 23.8 to 15.7.
+  With `detail=4` thin slats there fell together. Of what remains the upscaler is 5.9 and the smoke 3.0.
 - **A menu with a thing in it** (the inventory; `runtime/vulkan.c`, WORLD): for that figure the game's own view is drawn again, but only up to the world's first pass. With the world, which nobody sees, the game's part of the card's time was 18.8 ms; now 7.0,
   3.6 of it the menu itself. Frames there still take 30 to 38 ms: the thread that presents needs 29.6 of them. `NMS_TIMES=3` lists every pass of each 500th frame.
 - **A cockpit in space** (2026-12-31, sitting still): 36 a second at 0.825 of the headset's size.
@@ -269,7 +270,7 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
 - **Antialiasing with several samples a pixel** (`msaa=2` or `4` in `NMS_CUTS`, or the developer's panel) in place of the upscaler: what is drawn is shown at that size and the headset enlarges it, the display with it. At 0.55, in one night scene:
   the upscaler 24.1 ms of the card, 2 samples 23.9, 4 samples 30.7. At 0.8, by day and before leaves had samples of their own: 29.0, 30.9 and 42.5. Leaves take their samples by their picture's alpha (`cover.glsl`), and the ground's pictures meet in hard
   edges, since what mixes them is the upscaler (`ground_lean.glsl`). The motion of plants (`sway=12`) costs 1.1 to 1.4 ms of the card with the upscaler.
-- **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
+- **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (120%, or 100% to compare with),
   the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
 - **Tags** (`src/render/tags.h`): both sticks held down, or the panel's button, write down where the player stands and looks, with the picture of it, the time and a copy of the saves. `tools/quest/tags.sh list`, `pull`, and `go <name>`, after which
   `dev.go=1` in a hand script (`NMS_HANDS`) puts the player there and turns them; only on the same planet. `home <name> <home>` makes a folder to play from that place's saves on the PC, and says the clock that gives the planet its hour.

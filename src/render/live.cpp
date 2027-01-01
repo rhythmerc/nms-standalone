@@ -572,7 +572,7 @@ void Live::apply(const View& view) {
         else if (what == "go") going_.begin(own, int(how));
         else if (what == "msaa") dev_.samples = int(how);
         else if (what == "size") dev_.fixed = how > 0, dev_.size = how;
-        else if (what == "shown") dev_.shown = how >= 120 ? Dev::All120 : how >= 100 ? Dev::All100 : Dev::Follows;
+        else if (what == "shown") dev_.shown = how == 100 ? Dev::All100 : Dev::All120;
         else if (what == "display") dev_.panels = how > 0;
         else if (what == "dots") dev_.evenly = int(how) & 1, dev_.blue = int(how) & 2;
         else std::fprintf(stderr, "render: no setting %s\n", what.c_str());
@@ -634,7 +634,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
     if (!tuned && !dev_.sway) cuts.sway = 0;
     const bool samples = cuts.msaa > 1; // (then nothing is enlarged here: as much is shown as is drawn)
-    const float shown = tuned ? tuned->shown : dev_.shown == Dev::All120 ? 1 : dev_.shown == Dev::All100 ? 5 / 6.f : 1 - std::min(strain_ * 2, 1.f) / 6;
+    const float shown = tuned ? tuned->shown : dev_.shown == Dev::All100 ? 5 / 6.f : 1;
     int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
     const int width = part_of(own_w, shown_w), height = part_of(own_h, shown_h);
     if (samples) shown_w = width, shown_h = height;
@@ -695,7 +695,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             if (!(c = SDL_AcquireGPUCommandBuffer(gpu()->device()))) throw std::runtime_error(SDL_GetError());
             timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
         };
-        renderer_->less = tuned ? 0 : dev_.shown != Dev::Follows ? strain_ : std::max(strain_ * 2 - 1, 0.f);
+        renderer_->less = tuned ? 0 : strain_;
         renderer_->dots = tuned && tuned->dots >= 0 ? std::uint32_t(tuned->dots) : (dev_.evenly ? SceneRenderer::DotsEvenly : 0u) | (dev_.blue ? SceneRenderer::DotsBlue : 0u);
         renderer_->without = tuned ? tuned->without : dev_.without;
         const bool lens = headset && cuts.lens && (tuned ? tuned->lens : dev_.lens);
@@ -775,9 +775,8 @@ void Live::controls() {
     ImGui::Checkbox(dev_.samples > 1 ? "dither: another each frame" : "dither: even over time", &dev_.evenly), ImGui::SameLine();
     ImGui::Checkbox("dither: blue noise", &dev_.blue);
     ImGui::SeparatorText("Shown size (of the headset's own)");
-    ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();
-    ImGui::RadioButton("Static 100%", &dev_.shown, Dev::All100), ImGui::SameLine();
-    ImGui::RadioButton("Dynamic 120-100%", &dev_.shown, Dev::Follows);
+    ImGui::RadioButton("120%", &dev_.shown, Dev::All120), ImGui::SameLine();
+    ImGui::RadioButton("100%, to compare", &dev_.shown, Dev::All100);
     ImGui::SeparatorText("Drawn size (before the upscaler)");
     int fixed = dev_.fixed;
     ImGui::RadioButton("Dynamic", &fixed, 0), ImGui::SameLine();
