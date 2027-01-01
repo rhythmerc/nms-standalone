@@ -184,6 +184,8 @@ private:
     SDL_GPUGraphicsPipeline* hide_ = nullptr;
     std::unique_ptr<gt3r::render::DensityMaps> density_;
     SDL_GPUGraphicsPipeline* bake_ = nullptr;
+    SDL_GPUShader* clouds_over_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* clouds_over_ = nullptr; // the sky's clouds, before a planet
     SDL_GPUTexture *baked_ = nullptr, *baked_near_ = nullptr;
     SDL_GPUTexture *baked_of_[2]{}, *baked_near_of_ = nullptr;
     float baked_over_ = -1;

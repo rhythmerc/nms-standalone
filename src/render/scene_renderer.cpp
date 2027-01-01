@@ -97,6 +97,9 @@
 #include "render/shaders/compiled/sky_frag.h"
 #include "render/shaders/compiled/sky_frag_eyes.h"
 #include "render/shaders/compiled/sky_frag_eyes_lean.h"
+#include "render/shaders/compiled/sky_frag_over.h"
+#include "render/shaders/compiled/sky_frag_over_eyes.h"
+#include "render/shaders/compiled/sky_frag_over_eyes_lean.h"
 #include "render/shaders/compiled/sky_vert.h"
 #include "render/shaders/compiled/sky_vert_eyes.h"
 #include "render/shaders/compiled/stars_frag.h"
@@ -255,6 +258,8 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     sea_vert_ = shader(gpu, sea_vert_spv, sea_vert_eyes_spv, eyes, true), sea_mark_frag_ = shader(gpu, sea_frag_mark_spv, sea_frag_mark_eyes_spv, eyes, false);
     sea_frag_ = cuts.lean ? shader(gpu, sea_frag_eyes_lean_spv, false) : shader(gpu, sea_frag_spv, sea_frag_eyes_spv, eyes, false);
     sea_ = make(sea_vert_, sea_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, false, false, Depth::After), sea_mark_ = make(sea_vert_, sea_mark_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Solid, false, false, Depth::Mark);
+    clouds_over_frag_ = cuts.lean ? shader(gpu, sky_frag_over_eyes_lean_spv, false, 0, 14) : shader(gpu, sky_frag_over_spv, sky_frag_over_eyes_spv, eyes, false, 0, 14);
+    clouds_over_ = make(globe_vert_, clouds_over_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, false, false, Depth::After);
     globe_air_ = make(globe_vert_, globe_air_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through);
     rings_ = make(ring_vert_, ring_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through);
     {
@@ -397,7 +402,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
 
 SceneRenderer::~SceneRenderer() {
     for (const auto* all : {&meshes_, &movers_}) for (const auto& [key, p] : *all) SDL_ReleaseGPUGraphicsPipeline(device_, p);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_even_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_mark_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_even_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_over_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_mark_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     if (heights_fence_) SDL_ReleaseGPUFence(device_, heights_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, heights_back_), SDL_ReleaseGPUTexture(device_, heights_map_), SDL_ReleaseGPUGraphicsPipeline(device_, weigh_), SDL_ReleaseGPUShader(device_, heights_frag_);
@@ -406,7 +411,7 @@ SceneRenderer::~SceneRenderer() {
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_, ghost_frag_}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUGraphicsPipeline(device_, decals_);
-    for (SDL_GPUShader* s : {decal_vert_, decal_frag_, sea_vert_, sea_frag_, sea_mark_frag_, globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, clouds_even_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* s : {clouds_over_frag_, decal_vert_, decal_frag_, sea_vert_, sea_frag_, sea_mark_frag_, globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, clouds_even_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : samples_) if (t) SDL_ReleaseGPUTexture(device_, t);
     if (unsampled_) SDL_ReleaseGPUGraphicsPipeline(device_, unsampled_), SDL_ReleaseGPUShader(device_, unsampled_frag_);
     for (SDL_GPUTexture* t : {cloud_maps_[0], cloud_maps_[1], cloud_shown_[0], cloud_shown_[1], nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, even_noise_, around_map_, around_depth_, baked_, baked_near_}) SDL_ReleaseGPUTexture(device_, t);
@@ -1628,6 +1633,13 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
                 SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
                 SDL_DrawGPUPrimitives(pass, 6, n.count, 0, 0), work.draws++;
             }
+        }
+        if (clouded_) for (const auto& [ball, b] : far_off) if (b.how[2] <= 0) { // the clouds here go before the planets there
+            SDL_BindGPUGraphicsPipeline(pass, clouds_over_);
+            bind({}, {});
+            SDL_BindGPUFragmentSamplers(pass, 0, maps, 2), SDL_BindGPUFragmentSamplers(pass, 11, more, 3);
+            SDL_PushGPUVertexUniformData(cmd, 1, &ball, sizeof ball);
+            SDL_DrawGPUPrimitives(pass, 96, 1, 0, 0), work.draws++, work.triangles += 32;
         }
         for (auto& [ball, b] : far_off) if (b.how[1] > 0) {
             SDL_BindGPUGraphicsPipeline(pass, globe_air_);

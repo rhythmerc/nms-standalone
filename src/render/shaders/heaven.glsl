@@ -18,6 +18,14 @@ vec4 high_clouds(vec3 l) {
     const float a = clamp((which - least) / (1.0 - least), 0.0, 1.0) * high_how.z * high_how.w * (1.0 - clamp(t / to_level, 0.0, 1.0));
     return vec4(textureLod(around_sun, vec3(clamp(dot(l, high_light.xyz) * 0.5 + 0.5, 0.0, 1.0) * 0.9998, 0.0, 0.0), 0.0).rgb * high_sun.rgb + high_base.rgb, 1.0) * a;
 }
+vec4 clouds_there(vec3 d) { // (not yet in the picture's primaries; times a)
+    if (cloud_axis[0].w <= 0.0) return vec4(0.0);
+    const vec3 l = vec3(dot(d, cloud_axis[0].xyz), dot(d, cloud_axis[1].xyz), dot(d, cloud_axis[2].xyz));
+    if (acos(clamp(l.y, -1.0, 1.0)) >= cloud_axis[0].w) return vec4(0.0);
+    const vec3 now = vec3(cloud_now.xy, cloud_axis[0].w);
+    const vec4 cloud = mix(textureLod(clouds, on_clouds(l, now, cloud_then[0].xyz), 0.0), textureLod(clouds_next, on_clouds(l, now, cloud_then[1].xyz), 0.0), cloud_axis[1].w);
+    return cloud + high_clouds(l) * (1.0 - cloud.a);
+}
 vec3 heaven(vec3 d, out float through) { // through: how much of what shines behind the air is seen
     const vec4 air = sky(d);
     const float cover = clamp(air.a, 0.0, 1.0); // (little at night)
@@ -37,16 +45,8 @@ vec3 heaven(vec3 d, out float through) { // through: how much of what shines beh
     }
     behind += min(shine, 64.0);
     vec3 c = mix(wide(behind), air.rgb, cover);
-    if (cloud_axis[0].w > 0.0) {
-        const vec3 l = vec3(dot(d, cloud_axis[0].xyz), dot(d, cloud_axis[1].xyz), dot(d, cloud_axis[2].xyz));
-        const float off = acos(clamp(l.y, -1.0, 1.0)) / cloud_axis[0].w;
-        if (off < 1.0) {
-            const vec3 now = vec3(cloud_now.xy, cloud_axis[0].w);
-            vec4 cloud = mix(textureLod(clouds, on_clouds(l, now, cloud_then[0].xyz), 0.0), textureLod(clouds_next, on_clouds(l, now, cloud_then[1].xyz), 0.0), cloud_axis[1].w);
-            cloud += high_clouds(l) * (1.0 - cloud.a);
-            c = c * (1.0 - cloud.a) + wide(cloud.rgb);
-            through *= 1.0 - cloud.a;
-        }
-    }
+    const vec4 cloud = clouds_there(d);
+    c = c * (1.0 - cloud.a) + wide(cloud.rgb);
+    through *= 1.0 - cloud.a;
     return c;
 }
