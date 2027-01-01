@@ -5,6 +5,8 @@
 #include "render/headset.h"
 #include "render/live.h"
 #include "render/gpu_context.h"
+#include "render/shaders/compiled/clouds_vert.h"
+#include "render/shaders/compiled/theirs_frag.h"
 
 #include <SDL3/SDL.h>
 
@@ -110,12 +112,12 @@ void write(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_GPUTextureFormat
 }
 
 // What the game drew for an eye itself, as it hands it to OpenVR.
-struct Theirs { std::uint64_t image = 0; Uint32 x = 0, y = 0, w = 0, h = 0; };
+struct Theirs { std::uint64_t image = 0; Uint32 x = 0, y = 0, w = 0, h = 0; Uint32 whole_w, whole_h; };
 Theirs theirs[2];
 void submitted(int eye, uint64_t image, uint32_t w, uint32_t h, const float* part) {
     if (eye != 0 && eye != 1) return;
     const float whole[4] = {0, 0, 1, 1}, *const p = part ? part : whole; // (left, top, right, bottom)
-    theirs[eye] = {image, Uint32(p[0] * float(w)), Uint32(p[1] * float(h)), Uint32((p[2] - p[0]) * float(w)), Uint32((p[3] - p[1]) * float(h))};
+    theirs[eye] = {image, Uint32(p[0] * float(w)), Uint32(p[1] * float(h)), Uint32((p[2] - p[0]) * float(w)), Uint32((p[3] - p[1]) * float(h)), w, h};
 }
 void submit(VkCommandBuffer b) {
     VK(vkQueueSubmit);
@@ -123,7 +125,42 @@ void submit(VkCommandBuffer b) {
     const VkSubmitInfo i{VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &b, 0, nullptr};
     with_queue([&] { vkQueueSubmit(queue, 1, &i, VK_NULL_HANDLE); });
 }
-void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Uint32 h) { // both eyes, into two layers; submits `cmd`
+// Part of the game's picture into a layer of one whose format encodes what is written: a blit would encode it a second time.
+bool draw_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, const Theirs& e, SDL_GPUTexture* target, SDL_GPUTextureFormat format, Uint32 layer) {
+    static SDL_GPUGraphicsPipeline* pipeline;
+    static SDL_GPUSampler* sampler;
+    static SDL_GPUTextureFormat made;
+    SDL_GPUDevice* const d = gpu()->device();
+    if (!sampler) {
+        SDL_GPUSamplerCreateInfo i{};
+        i.min_filter = i.mag_filter = SDL_GPU_FILTER_LINEAR, i.address_mode_u = i.address_mode_v = i.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        sampler = SDL_CreateGPUSampler(d, &i);
+    }
+    if (!pipeline || made != format) {
+        if (pipeline) SDL_ReleaseGPUGraphicsPipeline(d, pipeline);
+        SDL_GPUShader* const v = gpu()->create_shader({clouds_vert_spv, sizeof clouds_vert_spv, nullptr, nullptr, nullptr, nullptr}, true, 0, 0);
+        SDL_GPUShader* const f = gpu()->create_shader({theirs_frag_spv, sizeof theirs_frag_spv, nullptr, nullptr, nullptr, nullptr}, false, 1, 1);
+        SDL_GPUColorTargetDescription c{};
+        c.format = made = format;
+        SDL_GPUGraphicsPipelineCreateInfo i{};
+        i.vertex_shader = v, i.fragment_shader = f, i.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST, i.rasterizer_state.enable_depth_clip = true;
+        i.target_info.color_target_descriptions = &c, i.target_info.num_color_targets = 1;
+        pipeline = SDL_CreateGPUGraphicsPipeline(d, &i);
+        SDL_ReleaseGPUShader(d, v), SDL_ReleaseGPUShader(d, f);
+    }
+    if (!pipeline || !sampler) return false;
+    SDL_GPUColorTargetInfo c{};
+    c.texture = target, c.layer_or_depth_plane = layer, c.load_op = SDL_GPU_LOADOP_DONT_CARE, c.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &c, 1, nullptr);
+    const float x = 1 / float(e.whole_w), y = 1 / float(e.whole_h);
+    const float part[8] = {float(e.x) * x, float(e.y) * y, float(e.w) * x, float(e.h) * y, (float(e.x) + 0.5f) * x, (float(e.y) + 0.5f) * y, (float(e.x + e.w) - 0.5f) * x, (float(e.y + e.h) - 0.5f) * y};
+    const SDL_GPUTextureSamplerBinding t{from, sampler};
+    SDL_BindGPUGraphicsPipeline(pass, pipeline), SDL_BindGPUFragmentSamplers(pass, 0, &t, 1);
+    SDL_PushGPUFragmentUniformData(cmd, 0, part, sizeof part);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0), SDL_EndGPURenderPass(pass);
+    return true;
+}
+void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, SDL_GPUTextureFormat format, Uint32 w, Uint32 h) { // both eyes, into two layers; submits `cmd`
     const bool there = live().theirs(); // (else it did not draw them: tools/recomp/runtime/vulkan.c)
     if (!there) {
         for (Uint32 k = 0; k < 2; k++) {
@@ -141,7 +178,9 @@ void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Ui
     auto& t = turns[image];
     const auto vk = reinterpret_cast<VkImage>(image);
     if (!t.first) t = {hand_over(vk, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL), hand_over(vk, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)};
+    const bool encodes = format == SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
     for (Uint32 k = 0; k < 2; k++) {
+        if (encodes && draw_theirs(cmd, from, theirs[k], target, format, k)) continue;
         SDL_GPUBlitInfo blit{};
         blit.source = {from, 0, 0, theirs[k].x, theirs[k].y, theirs[k].w, theirs[k].h}, blit.destination = {target, 0, k, 0, 0, w, h};
         blit.load_op = SDL_GPU_LOADOP_DONT_CARE, blit.filter = SDL_GPU_FILTER_LINEAR;
@@ -185,7 +224,7 @@ void picture(const NmsTarget* t, const char* file, Live::Frame&& frame, Headset*
             else live().finish(cmd);
             live().done();
         } else {
-            if (two) show_theirs(cmd, target, w, h);
+            if (two) show_theirs(cmd, target, format, w, h);
             else {
                 SDL_GPUBlitInfo blit{};
                 blit.source = {static_cast<SDL_GPUTexture*>(t->texture), 0, 0, 0, 0, t->width, t->height}, blit.destination = {ours, 0, 0, 0, 0, w, h};
