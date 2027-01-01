@@ -8,6 +8,9 @@ layout(location = 3) in vec4 v_color;
 layout(location = 4) in vec3 v_up;
 #define LAMPS
 #include "light.glsl"
+#ifndef WHOLE
+#include "dither.glsl"
+#endif
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
 layout(set = 2, binding = 1) uniform sampler2DArray normal_map;
 layout(set = 2, binding = 11) uniform sampler2DArray masks; // rough, metal (or how much light goes through), glow
@@ -24,7 +27,7 @@ void main() {
     if (has.x > 1.5) t = vec4(linear(t.rgb), 1.0); // (Resources::Texture::drawn)
 #ifndef WHOLE
     if (fade.x < 1.0) { // coming, going, or changing for a finer one, which has the other dots
-        const float dot_ = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        const float dot_ = dots_of_fading();
         if (fade.x < 0.0 ? 1.0 - dot_ > fade.x + 2.0 : dot_ >= fade.x) discard;
     }
     past_ = past != vec4(0.0) ? max(dot(past.xyz, v_world) - past.w, 0.0) * 20.0 : 0.0;

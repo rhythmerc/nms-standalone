@@ -343,6 +343,7 @@ const Live::Tune::Line* Live::tune() {
                 else if (w == "panels=0") l.panels = false;
                 else if (w == "effects=0") l.effects = false;
                 else if (w == "body=0") l.body = false;
+                else if (w.starts_with("dots=")) l.dots = std::atoi(value.c_str());
                 else if (w == "parts") l.parts = true;
                 else if (w.starts_with("up=")) l.up = value;
                 else if (w.starts_with("without=")) for (const auto& p : kParts) if (("," + value + ",").find("," + std::string(p.name) + ",") != std::string::npos) l.without |= p.part;
@@ -655,6 +656,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
         };
         renderer_->less = tuned ? 0 : dev_.shown != Dev::Follows ? strain_ : std::max(strain_ * 2 - 1, 0.f);
+        renderer_->dots = tuned && tuned->dots >= 0 ? std::uint32_t(tuned->dots) : (dev_.evenly ? SceneRenderer::DotsEvenly : 0u) | (dev_.blue ? SceneRenderer::DotsBlue : 0u);
         renderer_->without = tuned ? tuned->without : dev_.without;
         const bool lens = headset && cuts.lens && (tuned ? tuned->lens : dev_.lens);
         renderer_->hidden = lens ? headset->lenses(scene.view, scene.right, 0.02f, 1) : Lenses::Numbers{};
@@ -722,7 +724,9 @@ void Live::controls() {
     ImGui::BeginDisabled(dev_.samples > 1);
     ImGui::Checkbox("plants' own motion", &dev_.sway), ImGui::SameLine();
     ImGui::Checkbox("thin things steadied", &dev_.thin);
+    ImGui::Checkbox("dither: even over time", &dev_.evenly), ImGui::SameLine();
     ImGui::EndDisabled();
+    ImGui::Checkbox("dither: blue noise", &dev_.blue);
     ImGui::SeparatorText("Shown size (of the headset's own)");
     ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();
     ImGui::RadioButton("Static 100%", &dev_.shown, Dev::All100), ImGui::SameLine();

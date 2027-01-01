@@ -8,6 +8,7 @@ layout(set = 2, binding = 2) uniform sampler2DArray around;    // by the angle t
 layout(set = 2, binding = 3) uniform sampler2DArray high_map;
 layout(set = 2, binding = 4) uniform sampler3D noise_map;
 layout(set = 2, binding = 5) uniform sampler3D detail_map;
+layout(set = 2, binding = 6) uniform sampler2D even_noise;      // render/even_noise.h
 layout(location = 0) in vec2 v_at;
 layout(location = 0) out vec4 o_color; // times its cover, which is in alpha
 const float kCover = 8e-5, kNoise = 1.0 / 1275.0, kDetail = 1.0 / 127.5;
@@ -49,7 +50,7 @@ void main() {
     const float shows = seen(max(t, 0.0), eye.w + heights.x);
     if (t >= 0.0 && end > t && shows > 0.01) {
         const uvec2 px = uvec2(gl_FragCoord.xy);
-        const float dice = fract(fract(52.9829189 * fract(dot(vec2(px), vec2(0.06711056, 0.00583715)))) + step_.z * 0.61803399) * 2.0 - 1.0;
+        const float dice = fract((eye.x > 0.5 ? texelFetch(even_noise, ivec2(px & 63u), 0).x : fract(52.9829189 * fract(dot(vec2(px), vec2(0.06711056, 0.00583715))))) + step_.z) * 2.0 - 1.0;
         float left = 1.0, step_now = step_.x, some = 0.0;
         bool outside = true;
         vec3 sum = vec3(0.0);

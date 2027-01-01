@@ -212,7 +212,7 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   made-up headset run at a Quest's speed from that frame on: things then move as far from frame to frame as they do there. `NMS_WHERE=1` with `NMS_MOVERS=1` logs where in the left eye what moves is.
 - **By itself, without anyone wearing it**: `NMS_HANDS` scripts the controllers as on the PC, and then the game is told of a head that stays where the PC's made-up one is. `adb shell am broadcast -a com.oculus.vrpowermanager.prox_close` keeps the headset awake on a table.
 - **From a copy of a save**: `NMS_BENCH=home-bench` has the app play in a new copy (`home-test`) of that folder beside the player's own, so that a run by itself never writes to their saves.
-- **What each thing costs, in the running game**: `NMS_TUNE=<file>` waits for that file and then draws by each of its lines in turn, 40 frames to settle and 110 measured: `size=0.5 cuts=quest,small=16 without=lamps,plants lens=0 effects=0 body=0 panels=0 parts`. The log has a `tune:` line for each. Repeat the first line at
+- **What each thing costs, in the running game**: `NMS_TUNE=<file>` waits for that file and then draws by each of its lines in turn, 40 frames to settle and 110 measured: `size=0.5 cuts=quest,small=16 dots=3 without=lamps,plants lens=0 effects=0 body=0 panels=0 parts`. The log has a `tune:` line for each. Repeat the first line at
   the end: the same line differs by up to 1.5 ms between a run's start and its end.
 - **The upscaler, step by step** (2026-12-31, `home-bench` by day, half size shown at 2016 x 2112, both eyes, 640 MHz). `tools/render/upscaler_steps.py out/steps` makes cut-down versions of its shader; put them into `up` beside the `NMS_TUNE` file, and
   `up=<name>` in a line uses one. `ovrgpuprofiler -e` before the app starts, then `-t0.12 -s <counters>` (`-m -t` lists them) has the GPU's own counters for each pass; the upscaler's is 2016 x 2112, 64 bits, no depth.
@@ -271,6 +271,11 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   edges, since what mixes them is the upscaler (`ground_lean.glsl`). The motion of plants (`sway=12`) costs 1.1 to 1.4 ms of the card with the upscaler.
 - **The developer's panel** (Dear ImGui, `src/render/dev_panel.cpp`, its widgets in `Live::controls()`): both sticks pressed at once open and close it in the headset, the right hand points and its trigger clicks. The size shown (always 120%, always 100%, or as above),
   the size drawn, times, and what is drawn at all. `NMS_DEV=1` opens it from the start; `120` or `100` also with that size.
+- **How mixes are dealt out to the pixels** (`src/render/shaders/dither.glsl`, `SceneRenderer::dots`; in the panel "dither: even over time" and "dither: blue noise", both on; `dots=0..3` in a tune file, `NMS_DOTS` for `scene_view`).
+  The ground's tiles, a plant's pictures, what comes and goes, and the clouds take one of several things in each pixel by a number, and the upscaler makes the mix. By a slope (interleaved gradient noise) moved on by the same step
+  in each frame, every fifth frame had about the same numbers again, so a grid was left at half size. Even over time: the golden ratio's steps; blue noise: a 64 x 64 picture (`tools/render/even_noise.py`).
+  At half size against the mean of 400 frames (`scene-bench`), what is left in one direction and period: 0.126 levels before, 0.088 even over time, 0.068 blue noise, 0.060 both. With the head turning 0.3 degrees a frame only blue noise helps (0.223, 0.224, 0.156, 0.156).
+  On a Quest 3 neither costs anything that can be measured (23.9 ms before, 23.7 with both, in turns; the same one differs by more).
 
   Not worth it: the display within the upscaler's pass (0.65 ms more, measured three times in turn), shadows without plants or with fewer details (0.5 to 0.8, about as much as the measuring varies), `detail=2` (0.2), `moving-parts=0` (0).
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.

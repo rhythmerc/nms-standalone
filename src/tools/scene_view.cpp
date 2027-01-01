@@ -90,6 +90,7 @@ int run(int argc, char** argv) {
     temporal.set_part(width, height, shown_w, shown_h);
     int frame_said = 0;
     SceneRenderer renderer(*gpu, Temporal::kColor, shown_w, shown_h, eyes, cuts_of(std::getenv("NMS_CUTS") ? std::getenv("NMS_CUTS") : ""));
+    if (const char* const d = std::getenv("NMS_DOTS")) renderer.dots = std::uint32_t(std::atoi(d)); // SceneRenderer::Dots
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();
     renderer.light(sky, sun, scene);

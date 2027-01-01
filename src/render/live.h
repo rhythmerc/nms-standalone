@@ -90,7 +90,7 @@ private:
         enum Shown { Follows, All120, All100 };
         int shown = [] { const char* const v = std::getenv("NMS_DEV"); const int n = v ? std::atoi(v) : 0; return n == 120 ? All120 : n == 100 ? All100 : Follows; }(); // with one of the others strain_ is all for the small things
         int samples = 1; // instead of the upscaler; 1: that
-        bool sway = true, thin = true;
+        bool sway = true, thin = true, evenly = true, blue = true; // (SceneRenderer::Dots)
         bool fixed = false, panels = true, body = true, effects = true, lens = true;
         float size = 0.5f; // drawn, while `fixed`
         std::uint32_t without = 0;
@@ -101,9 +101,9 @@ private:
     } dev_;
     // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
     // up=<name>: the upscaler's pass by <name>.still.spv and <name>.moves.spv in the folder `up` beside that file (tools/render/upscaler_steps.py)
-    // without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
+    // dots=<SceneRenderer::Dots> without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.
     struct Tune {
-        struct Line { std::string text, cuts, up; float size = 0, shown = 1; std::uint32_t without = 0; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
+        struct Line { std::string text, cuts, up; float size = 0, shown = 1; std::uint32_t without = 0; int dots = -1; bool lens = true, parts = false, panels = true, effects = true, body = true; int wait = 0; };
         std::vector<Line> lines;
         std::size_t at = 0;
         int frames = 0;            // of this line

@@ -46,6 +46,7 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 sea_lost, sea_sent, sea_dims; // of the sea, per meter: what gets lost, what is sent back, how daylight fades with the depth; w: shares of the light from the ground below
     vec4 sea_how;             // is there one; how high its waves are; the sun's height as seen from in it
     vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins
+    vec4 dots_now, dots_how;  // dither.glsl: what this frame adds to each of the four; blue noise; how far the slope is moved; what is added for what comes or goes
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }
