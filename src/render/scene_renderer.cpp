@@ -11,6 +11,7 @@
 #include "render/shaders/compiled/decal_frag_eyes.h"
 #include "render/shaders/compiled/decal_frag_eyes_lean.h"
 #include "render/shaders/compiled/bake_frag.h"
+#include "render/shaders/compiled/heights_frag.h"
 #include "render/shaders/compiled/clouds_frag.h"
 #include "render/shaders/compiled/clouds_even_frag.h"
 #include "render/shaders/compiled/clouds_vert.h"
@@ -166,7 +167,7 @@ struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], d
 struct DecalBlock { float middle[2][4], right[2][4], top[2][4]; Mat4 to_box; float facing[4], how[4]; std::uint32_t kinds[4]; float depth[4]; };
 struct CornersBlock { float middle[2][4], right[2][4], top[2][4]; };
 struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
-struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; std::array<float, 4> past; float fade[4]; };
+struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; std::array<float, 4> past; float fade[4]; std::array<std::uint32_t, 4> paint; };
 struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; LampDepths deep; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
 struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; float heights[46][4]; };
@@ -378,6 +379,13 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         bake_ = make(clouds_vert_, bake_frag_, {}, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kDepth, false, Item::Solid, true, true);
         t = {SDL_GPU_TEXTURETYPE_3D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Film::kSize, Film::kSize, Film::kSize, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         baked_ = SDL_CreateGPUTexture(device_, &t);
+        heights_.fill(0.5f);
+        heights_frag_ = shader(gpu, heights_frag_spv, false, 0, 2, 0);
+        weigh_ = make(clouds_vert_, heights_frag_, {}, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kDepth, false, Item::Solid, true, true);
+        const SDL_GPUTextureCreateInfo row{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(heights_.size()), 1, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
+        const SDL_GPUTransferBufferCreateInfo back{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, Uint32(heights_.size() * 8), 0};
+        heights_map_ = SDL_CreateGPUTexture(device_, &row), heights_back_ = SDL_CreateGPUTransferBuffer(device_, &back);
+        if (!heights_map_ || !heights_back_) throw std::runtime_error(std::string("the ground's heights: ") + SDL_GetError());
         baked_near_ = SDL_CreateGPUTexture(device_, &t);
         if (!baked_ || !baked_near_) throw std::runtime_error(std::string("tables: ") + SDL_GetError());
     }
@@ -391,6 +399,8 @@ SceneRenderer::~SceneRenderer() {
     for (const auto* all : {&meshes_, &movers_}) for (const auto& [key, p] : *all) SDL_ReleaseGPUGraphicsPipeline(device_, p);
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_even_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_mark_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
+    if (heights_fence_) SDL_ReleaseGPUFence(device_, heights_fence_);
+    SDL_ReleaseGPUTransferBuffer(device_, heights_back_), SDL_ReleaseGPUTexture(device_, heights_map_), SDL_ReleaseGPUGraphicsPipeline(device_, weigh_), SDL_ReleaseGPUShader(device_, heights_frag_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
@@ -706,7 +716,7 @@ int SceneRenderer::across(float width, float detail) const {
 }
 
 SceneRenderer::Plan SceneRenderer::plan(const std::vector<Wanted>& items, By by, const Scene& scene, Resources& resources) {
-    using Key = std::array<std::uint64_t, 7>;
+    using Key = std::array<std::uint64_t, 9>;
     struct Hash { std::size_t operator()(const Key& k) const { std::uint64_t h = 0; for (const std::uint64_t v : k) h = (h ^ v) * 0x9e3779b97f4a7c15u, h ^= h >> 29; return std::size_t(h); } };
     std::unordered_map<Key, std::size_t, Hash> known;
     std::unordered_map<Address, Resources::Texture> colors;
@@ -715,7 +725,8 @@ SceneRenderer::Plan SceneRenderer::plan(const std::vector<Wanted>& items, By by,
     for (const Wanted& w : items) {
         const Item& i = *w.item;
         if (!i.count) continue;
-        Key key{i.mesh.places, i.mesh.indices, std::uint64_t(i.count) | std::uint64_t(w.across) << 32, std::uint64_t(i.fade) << 48 | std::uint64_t(w.lit_by) << 8 | unsigned(i.way) << 1 | (i.bone_rows ? 1u : 0u), i.material, i.mesh.vertices, 0};
+        Key key{i.mesh.places, i.mesh.indices, std::uint64_t(i.count) | std::uint64_t(w.across) << 32, std::uint64_t(i.fade) << 48 | std::uint64_t(w.lit_by) << 8 | unsigned(i.way) << 1 | (i.bone_rows ? 1u : 0u), i.material, i.mesh.vertices, 0,
+                std::uint64_t(i.paint[0]) << 32 | i.paint[1], (std::uint64_t(i.paint[2]) << 32 | i.paint[3]) ^ std::uint64_t(std::bit_cast<std::uint32_t>(i.layer)) << 20};
         for (const float t : i.times) key[6] = key[6] << 16 | std::uint64_t(std::clamp(t, 0.f, 15.f) * 4096);
         bool solid = false;
         if (by == By::Shape) {
@@ -724,7 +735,7 @@ SceneRenderer::Plan SceneRenderer::plan(const std::vector<Wanted>& items, By by,
             const std::uint64_t color = m.color;
             if (is_new && !m.whole) c->second = resources.texture(color);
             solid = !c->second.texture || c->second.solid;
-            key[3] &= 1, key[4] = solid ? 0 : color, key[5] = i.bone_rows ? i.mesh.vertices : 0, key[6] = 0;
+            key[3] &= 1, key[4] = solid ? 0 : color, key[5] = i.bone_rows ? i.mesh.vertices : 0, key[6] = key[7] = key[8] = 0;
         }
         std::size_t at = plan.size();
         if (cuts_.combine) {
@@ -1036,6 +1047,40 @@ bool SceneRenderer::fetch_around() {
     std::memcpy(around_is_.half.data(), from, Around::kSize * Around::kSize * 8);
     SDL_UnmapGPUTransferBuffer(device_, around_back_);
     return true;
+}
+
+void SceneRenderer::weigh_ground(const Scene& scene, Resources& resources) {
+    if (!weigh_ || scene.grounds.empty() || frame_ < 2) return;
+    if (heights_fence_) {
+        if (!SDL_QueryGPUFence(device_, heights_fence_)) return;
+        SDL_ReleaseGPUFence(device_, heights_fence_), heights_fence_ = nullptr;
+        if (const auto* const from = static_cast<const Uint16*>(SDL_MapGPUTransferBuffer(device_, heights_back_, false))) {
+            for (std::size_t k = 0; k < heights_.size(); k++) { // (halves from 0 to 1)
+                const int e = from[4 * k] >> 10 & 31;
+                heights_[k] = e ? std::ldexp(float(from[4 * k] & 1023) / 1024 + 1, e - 15) : 0;
+            }
+            SDL_UnmapGPUTransferBuffer(device_, heights_back_);
+        }
+    }
+    const Material& m = scene.materials.at(scene.grounds.front().material);
+    SDL_GPUTexture *const tiles = resources.texture(m.normal).texture, *const substances = resources.texture(m.substance_normal).texture;
+    if (!tiles || !substances || (tiles == heights_of_ && frame_ - heights_frame_ < 600)) return;
+    SDL_GPUCommandBuffer* const cmd = SDL_AcquireGPUCommandBuffer(device_);
+    if (!cmd) return;
+    SDL_GPUColorTargetInfo ct{};
+    ct.texture = heights_map_, ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+    if (!pass) { SDL_CancelGPUCommandBuffer(cmd); return; }
+    const SDL_GPUTextureSamplerBinding maps[] = {{tiles, sampler_}, {substances, sampler_}};
+    SDL_BindGPUGraphicsPipeline(pass, weigh_), SDL_BindGPUFragmentSamplers(pass, 0, maps, 2);
+    SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
+    SDL_EndGPURenderPass(pass);
+    SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
+    const SDL_GPUTextureRegion from{heights_map_, 0, 0, 0, 0, 0, Uint32(heights_.size()), 1, 1};
+    const SDL_GPUTextureTransferInfo to{heights_back_, 0, 0, 0};
+    SDL_DownloadFromGPUTexture(copy, &from, &to);
+    SDL_EndGPUCopyPass(copy);
+    heights_of_ = tiles, heights_frame_ = frame_, heights_fence_ = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd);
 }
 
 void SceneRenderer::draw_around(const Scene& scene, Resources& resources, const void* light, std::uint32_t light_size, const SDL_GPUTextureSamplerBinding (&maps)[11]) {
@@ -1380,7 +1425,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             SDL_BindGPUFragmentSamplers(pass, 0, &t, 1);
         } else {
             const auto normal = resources.texture(m.normal), masks = resources.texture(m.masks);
-            bind(base, normal, masks, {}, 12);
+            const auto paints = m.painted() ? resources.texture(m.paints) : Resources::Texture{};
+            bind(base, normal, masks, paints, paints.texture ? 13 : 12);
             if (i.way == Item::Ghost) {
                 const std::array<std::array<float, 4>, 5> ghost{{{m.tint[0], m.tint[1], m.tint[2], base.texture ? 1.f : 0.f}, m.ghost, m.ghost_color, m.ghost_own, {float(width_), float(height_), 1 / float(width_), 1 / float(height_)}}};
                 SDL_PushGPUFragmentUniformData(cmd, 1, &ghost, sizeof ghost);
@@ -1393,7 +1439,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             surface.has[0] = !base.texture ? 0.f : base.drawn ? 2.f : 1.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way != Item::Solid ? 0.f : base.drawn || m.whole ? 0.25f : 1.f;
             surface.more[1] = i.way == Item::Light ? 1.f : i.way == Item::Added ? 2.f : i.way == Item::Through ? 3.f : m.unlit() ? 1.f : 0.f, surface.more[2] = m.slid(light.eye[0][3])[0], surface.more[3] = m.slid(light.eye[0][3])[1];
             surface.has[3] = grass ? 2.f : i.mesh.color_at != ~0u && m.vertex_colors() ? 1.f : 0.f;
-            surface.past = m.past, surface.fade[0] = float(i.fade) * 3 / 255 - 2;
+            surface.past = m.past, surface.fade[0] = float(i.fade) * 3 / 255 - 2, surface.fade[1] = i.layer, surface.fade[2] = paints.texture ? 1.f : 0.f, surface.paint = i.paint;
             if (grass) for (int k = 0; k < 2; k++) rgb(sky_is_.ground.palette[std::size_t(1 + 2 * k)], surface.ground[k]);
             SDL_PushGPUFragmentUniformData(cmd, 1, &surface, sizeof surface);
             }
@@ -1421,11 +1467,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         TilesBlock tiles{};
         tiles.whole[0] = 1 - std::clamp((sky_is_.ground.distance - 2000) / 2000, 0.f, 1.f);
         std::memcpy(tiles.average, sky_is_.ground.average.data(), sizeof tiles.average), std::memcpy(tiles.palette, sky_is_.ground.palette.data(), sizeof tiles.palette);
-        for (std::uint32_t t = 0; t < 46; t++) { // (as ground.frag's pictures() and shape_of() have it, for a height in the middle)
+        for (std::uint32_t t = 0; t < 46; t++) { // (as ground.frag's pictures() and shape_of() have it)
             const std::uint32_t k = t % 23, of[4] = {k, k >= 16 ? k : k + 2, k >= 20 ? k : k + 1, k >= 20 ? k : k >= 16 ? k + 1 : k + 3};
             for (std::size_t p = 0; p < 4; p++) {
                 const std::uint32_t q = std::min(of[p] + (k < 16 && t >= 23 ? 8u : 0u), 22u);
-                tiles.heights[t][p] = std::clamp(tiles.palette[q][3] * std::max(tiles.average[q][3] + 1, 0.f) + 0.5f, 0.f, 1.f);
+                tiles.heights[t][p] = std::clamp((heights_[q] + tiles.palette[q][3] - 0.5f) * std::max(tiles.average[q][3] + 1, 0.f) + 0.5f, 0.f, 1.f);
             }
         }
         tiles.layers[0] = scene.grounds.empty() ? 3 : scene.materials.at(scene.grounds.front().material).layers;
@@ -1632,7 +1678,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     done(cmd, "the scene");
     {
         const SDL_GPUTextureSamplerBinding maps[11] = {{none_, sampler_}, {none_, sampler_}, {sky_map_, clamped_}, {own_table ? own_table : no_table_, clamped_}, {own_over ? own_over : no_table_, clamped_}, {shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {glow_->picture(), clamped_}, {near_->picture(), nearest_}, {film_, clamped_}};
-        draw_around(scene, resources, &light, sizeof light, maps);
+        draw_around(scene, resources, &light, sizeof light, maps), weigh_ground(scene, resources);
     }
     if (part_done) { // (another command buffer may know none of it)
         SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame), SDL_PushGPUFragmentUniformData(cmd, 0, &light, sizeof light);

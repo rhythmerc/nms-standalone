@@ -43,5 +43,10 @@ void main() {
     const float steep = (length(ax) + length(ay)) / max(length(to) * right[1].w, 1e-6);
     const vec3 n = normalize(mix(normalize(c * sign(dot(c, to)) + f * 1e-9), f, clamp(steep * 0.06, 0.25, 1.0)));
     layers = kinds.x, own_lamps = kinds.y;
-    o_color = vec4(seen(light_of(t.rgb, n, at, vec4(how.x * m.x, how.y * m.y, 0.5, 0.0)), at, 0.0) * a, a), o_bright *= a;
+    // (What it lies on keeps how it mirrors, in the game; here that is not known any more, and it is left out.)
+    vec3 l = all_round(n, 0.0) * 0.85;
+    const float facing_sun = max(dot(n, sun.xyz), 0.0);
+    if (facing_sun > 0.0) l += sun_color.rgb * (facing_sun * sunlit(at, n) * under_clouds(at));
+    l += of_lamps(n, at);
+    o_color = vec4(seen(hazed(wide(t.rgb) * (1.0 - 0.5 * how.y * m.y) * l, at), at, 0.0) * a, a), o_bright *= a;
 }

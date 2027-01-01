@@ -164,6 +164,15 @@ private:
     SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* around_ = nullptr;
     SDL_GPUTexture *around_map_ = nullptr, *around_depth_ = nullptr;
+    void weigh_ground(const Scene& scene, Resources& resources);
+    std::array<float, 23> heights_; // of the ground's pictures, each on the whole
+    SDL_GPUShader* heights_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* weigh_ = nullptr;
+    SDL_GPUTexture* heights_map_ = nullptr;
+    SDL_GPUTransferBuffer* heights_back_ = nullptr;
+    SDL_GPUFence* heights_fence_ = nullptr;
+    SDL_GPUTexture* heights_of_ = nullptr; // (which textures they are of, and since when)
+    std::uint32_t heights_frame_ = 0;
     SDL_GPUTransferBuffer* around_back_ = nullptr;
     SDL_GPUFence* around_fence_ = nullptr; // while one is being drawn
     Around around_is_, around_next_;

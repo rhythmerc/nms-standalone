@@ -14,7 +14,8 @@ layout(location = 4) in vec3 v_up;
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
 layout(set = 2, binding = 1) uniform sampler2DArray normal_map;
 layout(set = 2, binding = 11) uniform sampler2DArray masks; // rough, metal (or how much light goes through), glow
-layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[2]; vec4 how; vec4 more; uvec4 kinds; vec4 past; vec4 fade; }; // ground's w: how much light goes through, how much of its own normals grass has nearby; kinds: the lamps' that light it, Material::through(), flags: 1 has metal, 2 its normals are drawn towards its stem's
+layout(set = 2, binding = 12) uniform sampler2DArray paints; // which of its own colors a place has
+layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[2]; vec4 how; vec4 more; uvec4 kinds; vec4 past; vec4 fade; uvec4 paint; }; // fade: how much of it is there; its pictures' layer; is it painted; // ground's w: how much light goes through, how much of its own normals grass has nearby; kinds: the lamps' that light it, Material::through(), flags: 1 has metal, 2 its normals are drawn towards its stem's
                                                                                                         // how: rough, mirrors, metal, glows; more.x: has masks; y: 1 is not lit, 2 is not lit and only added, 3 lets through; zw: how its picture moves in a second
                                                                                                         // // has: a color map (2: one the game draws), a normal map, holes; 1: vertex colors, 2: the ground's
 #ifdef COVER
@@ -22,7 +23,7 @@ layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[
 #endif
 float past_ = 0.0;
 void main() {
-    const vec3 uv = vec3(v_uv.xy + fract(more.zw * eye.w), 0.0);
+    const vec3 uv = vec3(v_uv.xy + fract(more.zw * eye.w), fade.y);
     vec4 t = has.x > 0.0 ? texture(color_map, uv) : vec4(1.0);
     if (has.x > 1.5) t = vec4(linear(t.rgb), 1.0); // (Resources::Texture::drawn)
 #ifndef WHOLE
@@ -65,6 +66,10 @@ void main() {
     }
     if (has.w > 1.5) t.rgb = linear(mix(ground[0].rgb, ground[1].rgb, v_color.a) * mix(1.0, min(max(t.r, max(t.g, t.b)) * 2.0, 1.0), clamp(1.75 - distance(v_world, eye.xyz) / 32.0, 0.0, 1.0)));
     else if (has.w > 0.5) t.rgb *= v_color.rgb;
+    if (fade.z > 0.0) {
+        const int k = 4 - int(texture(paints, uv).x * 4.0 + 0.5);
+        if (k < 4) t.rgb *= unpackUnorm4x8(paint[k]).wzy;
+    }
     const vec3 m = more.x > 0.0 ? texture(masks, uv).xyz : vec3(1.0);
     vec4 g = vec4(how.x * m.x, (kinds.z & 1u) != 0u ? m.y : how.z, how.y, how.w * m.z);
     t.rgb = mix(t.rgb, vec3(1.0), past_), g.w = mix(g.w, 4.0, past_); // (its edge glows)

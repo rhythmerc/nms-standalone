@@ -1,8 +1,9 @@
 // The ground from one tile's two pictures instead of up to sixteen's: which tile, kind, slope and size, each by its share, by a noise that
 // changes with each frame. The upscaler makes the mix of it. Without that (several samples a pixel: glow_how.z < 0) each is taken where it has the larger share.
 // The higher picture shows where two meet, as over() has it, but by how high each is on the whole: `y`, 0..1, is where in the change this pixel is taken to be.
+// Of its two kinds, which cover much of the ground, it is how high each is right there, where that can decide.
 #include "dither.glsl"
-bool second_shows(float low, float high, float share, float y) { return share * (low + high) > y * 0.2 - 0.1 + low; }
+bool second_shows(float low, float high, float share, float y) { return smoothstep(0.0, 1.0, (0.1 - low * (1.0 - share) + high * share) * 5.0) > y; }
 void main() {
     const vec3 n = normalize(v_normal);
     const float far = distance(v_world, eye.xyz);
@@ -31,11 +32,20 @@ void main() {
     const vec4 h = heights[tile + finer];
     const bool flat_ = second_shows(mix(h.x, h.y, second), mix(h.z, h.w, second), leveled(tile, flatness, far), y.z);
     const vec2 kinds = flat_ ? h.zw : h.xy;
-    const uint k = pictures(tile, near)[(flat_ ? 2 : 0) + (second_shows(kinds.x, kinds.y, second, y.w) ? 1 : 0)];
     const vec3 lx = dFdx(v_world) * size, ly = dFdy(v_world) * size;
     const vec3 at = fract(v_local.xyz * size) + fract(v_origin * size);
     const Place p = side == 0 ? Place(at.yz, lx.yz, ly.yz) : side == 1 ? Place(at.zx, lx.zx, ly.zx) : Place(at.xy, lx.xy, ly.xy);
-    const vec4 s = shape_of(k, p);
+    const uvec4 four = pictures(tile, near);
+    const uvec2 of_ = flat_ ? four.zw : four.xy;
+    const float lead = 0.1 - kinds.x * (1.0 - second) + kinds.y * second;
+    uint k = lead > 0.1 ? of_.y : of_.x;
+    vec4 s = shape_of(k, p);
+    if (of_.x != of_.y && second > 0.05 && second < 0.95 && abs(lead - 0.1) < 0.35) {
+        const uint o = k == of_.x ? of_.y : of_.x;
+        const vec4 t_ = shape_of(o, p);
+        const bool second_ = k == of_.x ? second_shows(s.z, t_.z, second, y.w) : second_shows(t_.z, s.z, second, y.w);
+        if (second_ != (k == of_.y)) k = o, s = t_;
+    }
     const vec3 tn = side == 0 ? n.yzx : side == 1 ? n.zxy : n;
     const vec3 base = vec3(tn.xy, abs(tn.z) + 1.0), bent = vec3(-s.xy, sqrt(max(1.0 - dot(s.xy, s.xy), 0.0)));
     vec3 r = base * dot(base, bent) / base.z - bent;

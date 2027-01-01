@@ -417,6 +417,11 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     }
     if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(memory, i.material);
     if (kind == List::Meshes) i.times = times_of(memory, entry, s.materials.at(i.material));
+    if (kind == List::Meshes) {
+        const Material& its = s.materials.at(i.material);
+        if (its.painted()) memory.read(entry + 0xb0, i.paint.data(), sizeof i.paint);
+        if (its.many_pictures()) if (const float l = memory.get<float>(entry + 0xfc); l >= 0 && l < 256) i.layer = l;
+    }
     if (kind == List::Meshes) i.fade = memory.get<std::uint8_t>(entry + 0xde);
     if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
     (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
@@ -558,7 +563,7 @@ Material material_of(const Memory& memory, Address at) {
         }
         if (pictures_end - pictures < 0x68 * 32) for (Address u = pictures; u < pictures_end; u += 0x68) {
             const std::string n = text(memory, u);
-            for (const auto& [name, to] : {std::pair<const char*, std::uint64_t Material::*>{"gDiffuseMap", &Material::color}, {"gNormalMap", &Material::normal}, {"gMasksMap", &Material::masks}, {"gSubstanceDiffuseMap", &Material::substance}, {"gSubstanceNormalMap", &Material::substance_normal}})
+            for (const auto& [name, to] : {std::pair<const char*, std::uint64_t Material::*>{"gDiffuseMap", &Material::color}, {"gNormalMap", &Material::normal}, {"gMasksMap", &Material::masks}, {"gColouriseMaskMap", &Material::paints}, {"gSubstanceDiffuseMap", &Material::substance}, {"gSubstanceNormalMap", &Material::substance_normal}})
                 if (n == name) f.pictures.push_back({u, to});
         }
     }
