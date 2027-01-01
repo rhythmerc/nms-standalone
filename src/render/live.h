@@ -104,7 +104,7 @@ private:
         std::array<float, 180> frames{};
         std::size_t at = 0;
     } dev_;
-    static const bool switches_; // NMS_SWITCH: the game's own pictures have their memory, so that it can draw at any time
+    static bool switches(); // NMS_SWITCH: the game's own pictures have their memory, so that it can draw at any time
     std::atomic<bool> theirs_{std::getenv("NMS_GAME_DRAWS") != nullptr}, tag_wanted_{false};
     std::string tag_, tag_seen_; // the last one's folder, and its picture's
     bool tagged_ = false;        // the picture is still to be made

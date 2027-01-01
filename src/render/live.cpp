@@ -560,14 +560,14 @@ Live::Frame Live::take() {
     return f;
 }
 
-const bool Live::switches_ = std::getenv("NMS_SWITCH") != nullptr;
+bool Live::switches() { static const bool is = std::getenv("NMS_SWITCH") != nullptr; return is; } // (not as the library loads: on the headset args.txt is read after that)
 void Live::dev(const char* what, float how) { const std::lock_guard hold(next_lock_); asked_.emplace_back(what, how); }
 const char* Live::tag_picture() { return std::exchange(tagged_, false) ? tag_seen_.c_str() : nullptr; }
 void Live::apply(const View& view) {
     std::vector<std::pair<std::string, float>> asked;
     { const std::lock_guard hold(next_lock_); asked.swap(asked_); }
     for (const auto& [what, how] : asked) {
-        if (what == "game") theirs_ = switches_ && how > 0;
+        if (what == "game") theirs_ = switches() && how > 0;
         else if (what == "tag") tag_wanted_ = true;
         else if (what == "go") going_.begin(own, int(how));
         else if (what == "msaa") dev_.samples = int(how);
@@ -760,7 +760,7 @@ void Live::controls() {
     if (ImGui::Button("Drop a tag")) tag();
     ImGui::SameLine(), ImGui::Text("%s", tag_.empty() ? "(or hold both sticks down)" : ("last: " + tag_.substr(tag_.rfind('/') + 1)).c_str());
     ImGui::SameLine(820);
-    ImGui::BeginDisabled(!switches_);
+    ImGui::BeginDisabled(!switches());
     bool theirs = theirs_;
     if (ImGui::Checkbox("the game's own renderer", &theirs)) theirs_ = theirs;
     ImGui::EndDisabled();

@@ -90,7 +90,7 @@ public:
     std::vector<Globe> globes; // planets seen from afar, for the next draw()
     std::vector<Ring> rings;
     float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
-    static constexpr float kLess = 2.5f;
+    static constexpr float kLess = 2.5f, kLessDetail = 2, kLessLamps = 3; // (and Cuts::detail and lamp_small so many times as large: at 4 times the detail, thin slats on a wreck fell together)
     gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
     float shaded = 1;               // of the last draw(): how much of the scene's fragments its density map has shaded
     gt3r::render::Lenses::Numbers hidden; // what the lenses show, with depth 1 (Cuts::lens)

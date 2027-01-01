@@ -158,6 +158,10 @@ the bright among noise and would lose the shadows.
 
 **Which kind of ground** a place has comes from the engine's `TEXTURES/SHADER/NOISEHALF.DDS` (its green channel), in the planet's own coordinates.
 
+**Decals, painted things, the ground's kinds** (compared with the game's own picture at a wreck): decals are laid on the ground by the depth behind them and leave out what stands up in them (`decal.frag`). A material with flag 512 is painted: four colors
+of the piece's own, by a mask (`Item::paint`), and pictures of several layers have the piece's layer. Where two kinds of ground meet, the higher one by their height pictures shows (`heights.frag`, `ground_lean.glsl`). Light added at night over what is dark
+counts for less (`laid_over()` in `light.glsl`), else the soft round pictures round lamps stood there as orbs. Clouds are drawn once more over the planets in the sky (`sky.frag`, OVER).
+
 **Space** (`space.frag`): nebulae by the numbers on the planet's sky material, into a map kept between frames.
 **From outside a planet's air** the air is a shell (`through_air()` in `src/scene/sky.cpp`): how much it covers goes by the way through it, so it no longer fills the sky from 1,000 km off, and haze and clouds end above it. Compared with the game's own picture from a cockpit in space; landing and taking off were not looked at.
 

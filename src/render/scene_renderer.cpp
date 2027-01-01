@@ -1235,7 +1235,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_EndGPUCopyPass(copy);
         sky_new_ = false;
     }
-    const std::vector<Lamp> lamps = lamps_seen(scene, !(without & Lamps), cuts_.lamp_small);
+    const std::vector<Lamp> lamps = lamps_seen(scene, !(without & Lamps), cuts_.lamp_small * (1 + (kLessLamps - 1) * less));
     const float pixels = float(part.h) * scene.view.projection[5]; // a ball's width in these, over its radius over its distance
     const auto width = [&](const Item& i) { // 0: not known; without an end where the eye is within it
         const float far = gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) - i.radius;
@@ -1273,7 +1273,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     // What is drawn, in what order, and which copies at once.
     const auto far = [&](const Item& i) { return gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye); };
     fine_.clear();
-    const auto wanted = [&](const Item& i) { return Wanted{&i, fine_[&i] = across(width(i), cuts_.detail), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
+    const auto wanted = [&](const Item& i) { return Wanted{&i, fine_[&i] = across(width(i), cuts_.detail * (1 + (kLessDetail - 1) * less)), lamps_near({i.world[12], i.world[13], i.world[14]}, i.radius, scene.materials.at(i.material).layers)}; };
     const bool early = cuts_.nearest_first && cuts_.depth_first;
     rows_ = scene.bones, rows_.resize((rows_.size() + 3) / 4 * 4);
     commands_.clear();
@@ -1419,7 +1419,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     }
     SDL_GPUGraphicsPipeline* bound = nullptr;
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr) {
-        const int fine = copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
+        const int fine = copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail * (1 + (kLessDetail - 1) * less)) : 0;
         const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
         if (s.known && !s.count) return;
         work.simpler += s.known && when != Depth::First ? copies ? int(copies->count) : 1 : 0;
