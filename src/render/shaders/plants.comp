@@ -1,0 +1,42 @@
+#version 450
+// Of one kind's plants or rocks those that the game's own job has let through (mesh.vert, MANY): which are drawn, and how finely. Each goes into the
+// list for how large it looks; the far grass that is left out into none. Those near enough to be followed in the wind are listed a second time.
+layout(local_size_x = 64) in;
+struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high; float levels[4]; uint more[12]; };
+layout(std430, set = 0, binding = 0) readonly buffer Which { One which[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; };
+layout(std430, set = 0, binding = 2) readonly buffer Arguments { uint arguments[]; }; // the game's: how many at [1], the first at [4]
+layout(std430, set = 1, binding = 0) writeonly buffer Lists { uint lists[]; };
+layout(std430, set = 1, binding = 1) buffer Draws { uint draws[]; }; // five each: how many of it at [1]
+layout(set = 2, binding = 0) uniform Plants {
+    vec4 eye;   // w: pixels a radius looks wide, over how many radii it is away
+    vec4 moved; // added to their places; w: which share of the far grass is left out (mesh.vert)
+    uvec4 at;   // where this kind's begin: in `seen`, in `arguments`, in `lists`, in `draws`
+    vec4 how;   // from how many meters on grass is left out, the mesh's radius, how far off the wind is followed, details of so many pixels are one
+    uvec4 room; // x: in each list
+};
+const uint kSizes = 5u; // whole, and up to 128, 64, 32 and 16 details across
+void put(uint list, uint number) {
+    const uint d = at.w + list * 5u + 1u, k = atomicAdd(draws[d], 1u);
+    if (k < room.x) lists[at.z + list * room.x + k] = number;
+    else atomicAdd(draws[d], uint(-1));
+}
+void main() {
+    const uint id = gl_GlobalInvocationID.x;
+    if (id >= arguments[at.y + 1u]) return;
+    const uint number = seen[at.x + arguments[at.y + 4u] + id], k = number >> 12;
+    const vec3 x = which[k].x.xyz;
+    const float away = distance(which[k].at.xyz + moved.xyz, eye.xyz);
+    if (moved.w > 0.0) { // (as mesh.vert has it)
+        const float gone = moved.w * smoothstep(how.x, how.x * 3.0, away);
+        if (fract(dot(normalize(x), vec3(127.1, 311.7, 74.7)) * 43.7585) - gone * 1.15 <= -0.15) return;
+    }
+    uint size = 0u;
+    const float r = how.y * max(length(x), max(length(which[k].y.xyz), length(which[k].z.xyz)));
+    if (how.w > 0.0 && r > 0.0 && away > r) {
+        const float across = r * eye.w / (away - r) / how.w;
+        size = across > 128.0 ? 0u : across > 64.0 ? 1u : across > 32.0 ? 2u : across > 16.0 ? 3u : 4u;
+    }
+    put(size, number);
+    if (away < how.z && (which[k].x.w != which[k].z.w || which[k].y.w != which[k].at.w)) put(kSizes + size, number);
+}

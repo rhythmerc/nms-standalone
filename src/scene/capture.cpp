@@ -114,7 +114,7 @@ void Capture::measure(Scene& s) const {
         if (m.arguments_at + sizeof a > arguments.size()) return;
         std::memcpy(a, &arguments[m.arguments_at], sizeof a);
         if (a[2] || a[3] || !a[1] || a[0] != m.item.count) return;
-        const float r = radius(m.item);
+        const float r = m.item.radius = radius(m.item);
         float wide = 0, near = 0, low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
         for (std::uint32_t k = 0; k < a[1]; k++) {
             const std::size_t at = m.numbers_at + (a[4] + std::size_t(k)) * 4;

@@ -58,6 +58,7 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
+    int lists = 0;              // with lean: plants by lists of our own (shaders/plants.comp), finer and coarser ones apart; of the five sizes, the nearest first, so many have their depth drawn first. 0: as the game lists them
     std::array<int, 3> coarse{}; // plants, ground and rocks, the other objects: one color for 2 pixels side by side (1) or 2 x 2 (2); their edges stay (not with msaa).
     float smoke = 0;            // with lean: particles that only cover what is behind them (smoke, dust) at half the size a side, from this share of half the picture's height on for half of one; 0: none
     float walls = 0;            // with nearest_first: the depth of what has no holes and looks this large (its radius over how far off it is) before the ground; 0: of nothing
@@ -76,7 +77,7 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.walls = b.walls, a.smoke = b.smoke, a.coarse = b.coarse, a.grass = b.grass, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.coarse = b.coarse, a.grass = b.grass, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }
@@ -124,7 +125,14 @@ private:
     // A buffer written anew each frame.
     struct Fresh { SDL_GPUBuffer* buffer = nullptr; SDL_GPUTransferBuffer* up = nullptr; std::uint32_t room = 0; };
     void upload(SDL_GPUCommandBuffer* cmd, Fresh& to, std::span<const std::byte> bytes, SDL_GPUBufferUsageFlags usage);
-    Fresh rows_there_, commands_there_;
+    Fresh rows_there_, commands_there_, plants_there_; // plants_there_: the draws' arguments, that plants.comp counts in
+    static constexpr std::uint32_t kSizes = 5, kListed = 8192; // (plants.comp)
+    SDL_GPUComputePipeline* lister_ = nullptr;
+    SDL_GPUBuffer* lists_ = nullptr;
+    std::uint32_t lists_room_ = 0;
+    struct Listed { std::array<Resources::Simpler, kSizes> sizes{}; std::uint32_t at = 0; }; // at: which of the lists is its first
+    std::unordered_map<const Item*, Listed> listed_; // this frame's
+    void list_plants(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, float pixels);
     Plan plan(const std::vector<Wanted>& items, By by, const Scene& scene, Resources& resources);
     void plan_shadows(const Scene& scene, Resources& resources);
     bool turn(int square, const Scene& scene) const { return !cuts_.shadow_turns || scene.cascades.size() < 3 || !squared_ || !square || square == 1 + int(frame_ & 1); } // it is drawn in this frame

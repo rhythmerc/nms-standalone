@@ -115,7 +115,7 @@ public:
 
 private:
     SDL_GPUBuffer* make(std::span<const std::byte> bytes, std::size_t room = 0) {
-        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, Uint32(std::max(bytes.size(), room)), 0};
+        const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, Uint32(std::max(bytes.size(), room)), 0};
         SDL_GPUBuffer* const b = SDL_CreateGPUBuffer(device_, &info);
         if (!b) throw std::runtime_error(std::string("cannot make a buffer: ") + SDL_GetError());
         if (!bytes.empty()) write(b, 0, bytes);

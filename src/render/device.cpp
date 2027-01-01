@@ -432,7 +432,7 @@ SDL_GPUTexture* make_texture(const SDL_GPUTextureCreateInfo& info, VkImageUsageF
 
 const NmsGame* the_game;
 SDL_GPUBuffer* borrow(VkBuffer buffer, Uint32 size) {
-    const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ, size, 0};
+    const SDL_GPUBufferCreateInfo info{SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX | SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, size, 0};
     made_it = false, borrowed = reinterpret_cast<std::uint64_t>(buffer);
     SDL_GPUBuffer* const b = SDL_CreateGPUBuffer(context->device(), &info);
     borrowed = 0;

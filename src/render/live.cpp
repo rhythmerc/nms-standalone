@@ -154,6 +154,7 @@ void Live::learn(Scene& scene) {
         return b && t != things_.end() ? Learned::Bytes{b, t->second.size} : Learned::Bytes{};
     };
     for (Item& i : scene.meshes) i.radius = learned_->radius(i, find);
+    for (Many& m : scene.many) m.item.radius = learned_->radius(m.item, find);
     for (Item& i : scene.over) i.radius = learned_->radius(i, find);
     for (Item& i : scene.body) i.radius = learned_->radius(i, find);
     std::erase_if(scene.body, [&](const Item& i) { return nothing_of(i, scene); });

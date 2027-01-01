@@ -62,6 +62,7 @@
 #include "render/shaders/compiled/particles_frag_eyes.h"
 #include "render/shaders/compiled/particles_frag_eyes_lean.h"
 #include "render/shaders/compiled/particles_frag_half_eyes_lean.h"
+#include "render/shaders/compiled/plants_comp.h"
 #include "render/shaders/compiled/smoke_frag_eyes.h"
 #include "render/shaders/compiled/particles_vert.h"
 #include "render/shaders/compiled/particles_vert_eyes.h"
@@ -407,6 +408,12 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     }
     if (!depth_ || !surface_ || !none_ || !sky_map_ || !mirrored_ || !no_table_ || !film_ || !even_noise_ || !sky_up_ || !clamped_ || !compared_ || !nearest_ || !shadows_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
     glow_ = std::make_unique<Glow>(gpu, clouds_vert_, width, height, eyes);
+    if (cuts.lean) {
+        SDL_GPUComputePipelineCreateInfo c{};
+        c.code = plants_comp_spv, c.code_size = sizeof plants_comp_spv, c.entrypoint = "main", c.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        c.num_readonly_storage_buffers = 3, c.num_readwrite_storage_buffers = 2, c.num_uniform_buffers = 1, c.threadcount_x = 64, c.threadcount_y = c.threadcount_z = 1;
+        if (!(lister_ = SDL_CreateGPUComputePipeline(device_, &c))) throw std::runtime_error(std::string("the plants' lists: ") + SDL_GetError());
+    }
     if (smoke_frag_) smoke_ = make(clouds_vert_, smoke_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, true);
     near_ = std::make_unique<gt3r::render::Occlusion>(gpu, (width + 1) / 2, (height + 1) / 2, eyes), width_ = width, height_ = height;
     make_needed();
@@ -430,7 +437,8 @@ SceneRenderer::~SceneRenderer() {
     for (SDL_GPUTexture* t : {cloud_maps_[0], cloud_maps_[1], cloud_shown_[0], cloud_shown_[1], nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, even_noise_, around_map_, around_depth_, baked_, baked_near_}) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
-    for (const Fresh& f : {rows_there_, commands_there_}) if (f.buffer) SDL_ReleaseGPUBuffer(device_, f.buffer), SDL_ReleaseGPUTransferBuffer(device_, f.up);
+    SDL_ReleaseGPUComputePipeline(device_, lister_), SDL_ReleaseGPUBuffer(device_, lists_);
+    for (const Fresh& f : {rows_there_, commands_there_, plants_there_}) if (f.buffer) SDL_ReleaseGPUBuffer(device_, f.buffer), SDL_ReleaseGPUTransferBuffer(device_, f.up);
     if (particle_buffer_) SDL_ReleaseGPUBuffer(device_, particle_buffer_), SDL_ReleaseGPUTransferBuffer(device_, particles_up_);
 }
 
@@ -581,6 +589,45 @@ void SceneRenderer::upload(SDL_GPUCommandBuffer* cmd, Fresh& to, std::span<const
     const SDL_GPUBufferRegion in{to.buffer, 0, size};
     SDL_UploadToGPUBuffer(copy, &from, &in, true);
     SDL_EndGPUCopyPass(copy);
+}
+
+void SceneRenderer::list_plants(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, float pixels) {
+    listed_.clear();
+    if (!lister_ || cuts_.lists <= 0 || without & Plants) return;
+    std::vector<const Many*> all;
+    std::vector<std::array<std::uint32_t, 5>> draws;
+    for (const Many& m : scene.many) {
+        if (!m.item.count || !resources.buffer(m.which) || !resources.buffer(m.numbers) || !resources.buffer(m.arguments)) continue;
+        Listed& l = listed_[&m.item];
+        l.at = std::uint32_t(draws.size());
+        for (std::uint32_t k = 1; k < kSizes; k++) if (const auto s = resources.simpler(m.item, 256 >> k); s.known) l.sizes[k] = s;
+        for (std::uint32_t k = 0; k < 2 * kSizes; k++) { const auto& s = l.sizes[k % kSizes]; draws.push_back({s.known ? s.count : m.item.count, 0, s.first, 0, 0}); }
+        all.push_back(&m);
+    }
+    if (all.empty()) return;
+    upload(cmd, plants_there_, std::as_bytes(std::span(draws)), SDL_GPU_BUFFERUSAGE_INDIRECT | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE);
+    if (const auto size = std::uint32_t(draws.size()) * kListed * 4; size > lists_room_) {
+        SDL_ReleaseGPUBuffer(device_, lists_);
+        const SDL_GPUBufferCreateInfo b{SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_WRITE, lists_room_ = size + size / 4, 0};
+        if (!(lists_ = SDL_CreateGPUBuffer(device_, &b))) throw std::runtime_error(std::string("the plants' lists: ") + SDL_GetError());
+    }
+    const SDL_GPUStorageBufferReadWriteBinding to[] = {{lists_, false}, {plants_there_.buffer, false}};
+    SDL_GPUComputePass* const pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, to, 2);
+    if (!pass) throw std::runtime_error(std::string("the plants' lists: ") + SDL_GetError());
+    SDL_BindGPUComputePipeline(pass, lister_);
+    const Vec3 eye = views(scene).eye[0];
+    for (const Many* const m : all) {
+        SDL_GPUBuffer* const from[] = {resources.buffer(m->which), resources.buffer(m->numbers), resources.buffer(m->arguments)};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, from, 3);
+        const std::uint32_t first = listed_.at(&m->item).at;
+        const bool grass = scene.materials.at(m->item.material).ground_tinted() && sky_is_.ground.known;
+        const struct { float eye[4], moved[4]; std::uint32_t at[4]; float how[4]; std::uint32_t room[4]; } block{{eye.x, eye.y, eye.z, pixels}, {m->moved[0], m->moved[1], m->moved[2], grass ? cuts_.grass : 0},
+            {m->numbers_at / 4, m->arguments_at / 4, first * kListed, first * 5}, {std::max(cuts_.sway, 7.5f), m->item.radius, cuts_.sway, cuts_.detail}, {kListed, 0, 0, 0}};
+        SDL_PushGPUComputeUniformData(cmd, 0, &block, sizeof block);
+        SDL_DispatchGPUCompute(pass, ((m->seen ? m->seen : kListed) + 63) / 64, 1, 1);
+    }
+    SDL_EndGPUComputePass(pass);
+    work.passes++;
 }
 
 void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene) {
@@ -1375,7 +1422,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         for (const Item& i : scene.rocks) if (in_view(i)) all.emplace_back(&i, false);
         rock_plan = plan_ground(all, true, resources);
     }
-    upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene);
+    upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene), list_plants(cmd, scene, resources, pixels);
     if (without & Shadows) shadowed_ = false; else draw_shadows(cmd, scene, resources);
     done(cmd, "shadows");
     if (shadowed_) {
@@ -1488,13 +1535,14 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         if (to != rate) SDL_SetGPUShadingRate(pass, to ? 2 : 1, to > 1 ? 2 : 1), rate = to;
 #endif
     };
-    const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr) {
-        const int fine = copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
-        const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
+    const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr, int size = -1) { // size: which of its lists' (list_plants)
+        const Listed* const list = size >= 0 ? &listed_.at(&i) : nullptr;
+        const int fine = list ? 0 : copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
+        const Resources::Simpler s = list ? list->sizes[std::size_t(size)] : fine ? resources.simpler(i, fine) : Resources::Simpler{};
         if (s.known && !s.count) return;
         work.simpler += s.known && when != Depth::First ? copies ? int(copies->count) : 1 : 0;
         SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = s.known ? s.indices : resources.buffer(i.mesh.indices);
-        SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, many ? resources.buffer(many->numbers) : nullptr};
+        SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, list ? lists_ : many ? resources.buffer(many->numbers) : nullptr};
         SDL_GPUBuffer* const arguments = many ? resources.buffer(many->arguments) : nullptr;
         if (!vertices || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) { left_out += when != Depth::First; return; }
         const Material& m = scene.materials.at(i.material);
@@ -1531,10 +1579,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUVertexBuffers(pass, 0, v, cast || many ? 2 : 3);
         SDL_BindGPUIndexBuffer(pass, &x, i.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
         if (many) {
-            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], grass ? cuts_.grass : 0}, {many->numbers_at / 4, 0, 0, std::bit_cast<std::uint32_t>(std::max(cuts_.sway, 7.5f))}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
+            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], grass ? cuts_.grass : 0}, {list ? (list->at + std::uint32_t(size)) * kListed : many->numbers_at / 4, 0, 0, std::bit_cast<std::uint32_t>(std::max(cuts_.sway, 7.5f))}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
-            if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
+            if (list) SDL_DrawGPUIndexedPrimitivesIndirect(pass, plants_there_.buffer, (list->at + std::uint32_t(size)) * 20, 1), work.indirect++;
+            else if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
             else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += int(i.count / 3 * many->seen);
         } else {
             if (i.bone_rows) SDL_BindGPUVertexStorageBuffers(pass, 0, &rows_there_.buffer, 1);
@@ -1610,7 +1659,12 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         coarse(when == Depth::First ? 0 : cuts_.coarse[2]);
         if (!(without & Meshes)) for (const Copies& c : others) if (c.item->way == Item::Solid || when == Depth::After) mesh(*c.item, nullptr, c.item->way == Item::Solid ? now : Depth::Both, &c);
         coarse(when == Depth::First ? 0 : cuts_.coarse[0]);
-        if (!(without & Plants)) for (const Many& i : scene.many) mesh(i.item, &i, now);
+        if (!(without & Plants)) for (const Many& i : scene.many) {
+            if (!listed_.contains(&i.item)) { mesh(i.item, &i, now); continue; }
+            for (int k = 0; k < std::min(cuts_.lists, int(kSizes)); k++) mesh(i.item, &i, now, nullptr, k);
+        }
+        coarse(0); // (the far ones once, behind the others: with their holes, that are as fine as what is drawn at once)
+        if (when == Depth::After && !(without & Plants)) for (const Many& i : scene.many) if (listed_.contains(&i.item)) for (int k = cuts_.lists; k < int(kSizes); k++) mesh(i.item, &i, Depth::Both, nullptr, k);
     }
     coarse(cuts_.coarse[1]);
     if (!early) ground();
@@ -1836,6 +1890,25 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             SDL_DrawGPUIndexedPrimitives(pass, count, 1, s.first, 0, 0), work.draws++, work.triangles += count / 3;
         }
         if (sways) for (const Many& m : scene.many) { // (which of them are near, and lean otherwise than in the last frame, only the card knows)
+            if (const auto l = listed_.find(&m.item); l != listed_.end()) {
+                SDL_GPUBuffer *const places = resources.buffer(m.item.mesh.places), *const whole = resources.buffer(m.item.mesh.indices), *const more[] = {resources.buffer(m.which), lists_};
+                if (!places || !whole || !more[0]) continue;
+                if (SDL_GPUGraphicsPipeline* const p = mover_pipeline(m.item.mesh, false, true); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
+                SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
+                const SDL_GPUBufferBinding v{places, 0};
+                SDL_BindGPUVertexBuffers(pass, 0, &v, 1);
+                for (std::uint32_t k = 0; k < kSizes; k++) {
+                    const Resources::Simpler& s = l->second.sizes[k];
+                    if (s.known && !s.count) continue;
+                    const std::uint32_t at = l->second.at + kSizes + k;
+                    const MoverBlock block{m.item.world, {m.moved[0], m.moved[1], m.moved[2], 1e9f}, {at * kListed, 0, 0, 0}};
+                    SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
+                    const SDL_GPUBufferBinding x{s.known ? s.indices : whole, 0};
+                    SDL_BindGPUIndexBuffer(pass, &x, m.item.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
+                    SDL_DrawGPUIndexedPrimitivesIndirect(pass, plants_there_.buffer, at * 20, 1), work.indirect++;
+                }
+                continue;
+            }
             SDL_GPUBuffer* const more[] = {resources.buffer(m.which), resources.buffer(m.numbers)};
             const auto f = fine_.find(&m.item);
             const Resources::Simpler s = f != fine_.end() && f->second ? resources.simpler(m.item, f->second) : Resources::Simpler{};
