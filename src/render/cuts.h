@@ -41,12 +41,13 @@ inline Cuts cuts_of(std::string names) {
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
-        if (all) c.walls = 0.3f, c.smoke = 0.1f, c.small = 12, c.detail = 1, c.lamp_small = 0.05f;
+        if (all) c.walls = 0.3f, c.smoke = 0.1f, c.coarse = {2, 1, 1}, c.small = 12, c.detail = 1, c.lamp_small = 0.05f;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
         if (n.starts_with("msaa=")) { c.msaa = std::clamp(std::stoi(n.substr(5)), 1, 4); c.lean |= c.msaa > 1; continue; }
         if (n.starts_with("sway=")) { c.sway = std::stof(n.substr(5)); continue; }
         if (n.starts_with("thin=")) { c.thin = std::stof(n.substr(5)); continue; }
+        if (n.starts_with("coarse=")) { const int v = std::stoi(n.substr(7)); c.coarse = {v / 100 % 10, v / 10 % 10, v % 10}; continue; }
         if (n.starts_with("smoke=")) { c.smoke = std::stof(n.substr(6)); continue; }
         if (n.starts_with("walls=")) { c.walls = std::stof(n.substr(6)); continue; }
         if (n.starts_with("grass=")) { c.grass = std::stof(n.substr(6)); continue; }

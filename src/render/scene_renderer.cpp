@@ -1479,6 +1479,13 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
     }
     SDL_GPUGraphicsPipeline* bound = nullptr;
+    int rate = 0;
+    const auto coarse = [&](int to) {
+#ifdef SDL_GPU_SHADING_RATE
+        if (cuts_.msaa > 1 || less < 0.5f) to = 0;
+        if (to != rate) SDL_SetGPUShadingRate(pass, to ? 2 : 1, to > 1 ? 2 : 1), rate = to;
+#endif
+    };
     const auto mesh = [&](const Item& i, const Many* many, Depth when = Depth::Both, const Copies* copies = nullptr) {
         const int fine = copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail * (1 + (kLessDetail - 1) * less)) : 0;
         const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
@@ -1592,16 +1599,21 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
     };
     if (!(without & Meshes)) for (const Copies& c : walls) mesh(*c.item, nullptr, Depth::First, &c);
-    if (early) ground();
+    if (early) coarse(cuts_.coarse[1]), ground();
+    coarse(cuts_.coarse[2]);
     if (!(without & Meshes)) for (const Copies& c : first) mesh(*c.item, nullptr, Depth::Once, &c);
     for (const Depth when : {Depth::First, Depth::After}) {
         if (when == Depth::First && !cuts_.depth_first) continue;
         const Depth now = cuts_.depth_first ? when : Depth::Both;
+        coarse(when == Depth::First ? 0 : cuts_.coarse[2]);
         if (!(without & Meshes)) for (const Copies& c : others) if (c.item->way == Item::Solid || when == Depth::After) mesh(*c.item, nullptr, c.item->way == Item::Solid ? now : Depth::Both, &c);
+        coarse(when == Depth::First ? 0 : cuts_.coarse[0]);
         if (!(without & Plants)) for (const Many& i : scene.many) mesh(i.item, &i, now);
     }
+    coarse(cuts_.coarse[1]);
     if (!early) ground();
     rocks();
+    coarse(0);
     if (!(without & (Plants | Cards))) cards();
     // Planets seen from afar: behind all that is near, before space; then their air, over it.
     std::vector<std::pair<BallBlock, GlobeBlock>> far_off;

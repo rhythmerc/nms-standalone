@@ -372,7 +372,7 @@ void open() {
     std::unique_ptr<gt3r::render::GpuContext> made;
     if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         gt3r::render::GpuOptions options;
-        options.msaa = 1, options.vsync = false, options.multiview = true;
+        options.msaa = 1, options.vsync = false, options.multiview = true, options.shading_rate = !std::getenv("NMS_DENSITY"); // (NMS_DENSITY: density maps in its place, for the cut fovea=)
         if (const char* const home = std::getenv("NMS_HOME")) options.pipeline_cache = std::string(home) + "/drawn.cache"; // (what the driver has made of our shaders; the game's own: pipelines.c)
         options.debug = std::getenv("NMS_VALIDATE") != nullptr;
         // (Not SDL_getenv: SDL keeps the environment as it found it, and on a headset the app adds to it later.)
