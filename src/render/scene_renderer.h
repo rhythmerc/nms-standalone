@@ -128,7 +128,7 @@ private:
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both, bool dark = false); // shadow: 1 with holes, 2 without
-    void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one
+    void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one: as far off, and as right here
     SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false, Depth when = Depth::Both); // once: a picture that is not an eye's, drawn once for both
 
     gt3r::render::GpuContext& gpu_;
@@ -160,8 +160,8 @@ private:
     SDL_GPUGraphicsPipeline* hide_ = nullptr;
     std::unique_ptr<gt3r::render::DensityMaps> density_;
     SDL_GPUGraphicsPipeline* bake_ = nullptr;
-    SDL_GPUTexture* baked_ = nullptr;
-    SDL_GPUTexture* baked_of_[2]{};
+    SDL_GPUTexture *baked_ = nullptr, *baked_near_ = nullptr;
+    SDL_GPUTexture *baked_of_[2]{}, *baked_near_of_ = nullptr;
     float baked_over_ = -1;
     SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth, const SDL_Rect& part) const; // of all eyes; nothing outside `part`, where it begins at the top left
     void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }

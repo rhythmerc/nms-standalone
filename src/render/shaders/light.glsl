@@ -34,7 +34,7 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 fog, fog_color;      // by distance: per meter, the most; per meter towards the sky's color, the most
     vec4 low, low_color;      // near the ground: per meter, always, how high, the most; its color, per meter back to the other
     vec4 planet;              // its middle, its radius
-    vec4 tables;              // how much of table_over; is there a table
+    vec4 tables;              // how much of table_over, at the most; is there a table; how much of that per meter away
     mat4 shadow[3];           // to a square's own 0..1 and its depth
     vec4 shadow_how;          // are there any; one over their size; how far the last goes, and over how much of that it fades
     vec4 cloud_x, cloud_z;    // the clouds' level directions, and where their picture begins
@@ -56,23 +56,28 @@ vec3 toned(vec3 c) { // before the glow is added (Hable's curve; the film has it
     return clamp(((c * (0.22 * c + 0.03) + 0.002) / (c * (0.22 * c + 0.3) + 0.06) - 1.0 / 30.0) * 2.49283, 0.0, 1.0);
 }
 const float kDark = 0.0729055, kBright = 0.77; // what the film has, of the logarithm
-vec3 developed(vec3 c) { // from the logarithm on
+float table_share(vec3 at) { return clamp(tables.z * distance(at, eye.xyz), 0.0, 1.0); } // how much of table_over's own share counts there: the game mixes it in with the distance
+vec3 developed(vec3 c, float share) { // from the logarithm on
     if (tables.y > 0.0) {
         const vec3 at = c * (32.0 / 33.0) + 0.5 / 33.0;
         c = textureLod(table, at, 0.0).rgb;
-        if (tables.x > 0.0) c = mix(c, textureLod(table_over, at, 0.0).rgb, tables.x);
+        if (tables.x * share > 0.0) c = mix(c, textureLod(table_over, at, 0.0).rgb, tables.x * share);
     }
     return textureLod(film, (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
 }
-vec3 shown(vec3 c) {
+vec3 shown(vec3 c, float share) {
     c = max(c, 0.0);
     c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
-#ifdef LEAN // (`table` is all of it: bake.frag)
-    return textureLod(table, (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
+#ifdef LEAN // (`table` is all of it as far off, `table_over` as right here: bake.frag)
+    const vec3 at = (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0;
+    if (share > 0.997) return textureLod(table, at, 0.0).rgb;
+    c = textureLod(table_over, at, 0.0).rgb;
+    return share < 0.003 ? c : mix(c, textureLod(table, at, 0.0).rgb, share);
 #else
-    return developed(c);
+    return developed(c, share);
 #endif
 }
+vec3 shown(vec3 c) { return shown(c, 1.0); }
 // The light of a surface as the picture's color; what of it glows. `shines`: 0..1, how much it is a light itself.
 void glows(vec3 c, float shines) {
     c = any(isnan(c)) ? vec3(0.0) : clamp(c, 0.0, 256.0); // (one bad pixel would stay in the glow, and spread, from frame to frame)
@@ -86,7 +91,7 @@ float surface_code(vec3 n, float thin) { // (as occlusion.frag reads it: a half'
     const uint code = (uint(clamp(thin, 0.0, 1.0) * 7.0 + 0.5) * 87u + k.y) * 87u + k.x;
     return unpackHalf2x16(code % 30720u + 1024u + (code / 30720u << 15)).x;
 }
-vec3 seen(vec3 c, vec3 at, float shines) {
+vec3 seen(vec3 c, vec3 at, float shines, float share) {
 #ifndef LEAN
     o_surface = 0.0;
 #endif
@@ -97,8 +102,9 @@ vec3 seen(vec3 c, vec3 at, float shines) {
         const vec4 p = last_view * vec4(at, 1.0);
         c += textureLod(glow, SEEN_AT(vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5), 0.0).rgb;
     }
-    return shown(c);
+    return shown(c, share);
 }
+vec3 seen(vec3 c, vec3 at, float shines) { return seen(c, at, shines, table_share(at)); }
 vec3 hazed(vec3 c, vec3 at) {
     const vec3 to = at - eye.xyz;
     const float d = length(to);
@@ -272,9 +278,9 @@ vec3 lit(vec3 color, vec3 n, vec3 at, vec4 how) {
 }
 // What light adds to the picture, laid over what is not known here: taken to be a ground of middling brightness under the light there is. (Over
 // black it would come out too bright, and in another hue: the game adds it before its last passes.)
-vec3 laid_over(vec3 c) {
+vec3 laid_over(vec3 c, float share) {
     const vec3 under = 0.2 * (all_round(up.xyz, 0.0) + sun_color.rgb * max(dot(sun.xyz, up.xyz), 0.0));
-    return max(shown(toned(under + c)) - shown(toned(under)), 0.0);
+    return max(shown(toned(under + c), share) - shown(toned(under), share), 0.0);
 }
 // The alpha of what does so, for a pipeline that keeps the least: the square root of the depth of what is behind, below 0, by which the upscaler (shaders/temporal.frag) knows not to trust its history.
 float laid_depth(vec3 c, float behind) { return max(c.r, max(c.g, c.b)) > 0.02 ? -max(sqrt(behind), 1e-4) : 6e4; }

@@ -45,7 +45,8 @@ void main() {
         const vec3 l = wide(c.rgb) * (1.0 + shining(how.w));
         if (more.y > 1.5 && more.y < 2.5) { // (added to what is shown: so without what the tables make of black)
             glows(l * a, 0.0);
-            const vec3 s = max(shown(toned(l * a)) - shown(vec3(0.0)), 0.0);
+            const float share = table_share(v_world);
+            const vec3 s = max(shown(toned(l * a), share) - shown(vec3(0.0), share), 0.0);
             o_color = vec4(s, 0.0), o_bright.a = 0.0;
         } else o_color = vec4(seen(l, v_world, more.y > 2.5 ? 0.0 : 1.0) * a, a), o_bright *= a;
         return;

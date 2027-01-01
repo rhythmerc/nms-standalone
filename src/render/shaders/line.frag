@@ -38,6 +38,6 @@ void main() {
     }
     c *= clamp(t.a * color.a, 0.0, 1.0) * (shake.w > 0.0 ? clamp(behind * 0.5, 0.0, 1.0) : 1.0);
     glows(c, 0.0);
-    o_color = vec4(laid_over(c), 0.0), o_bright.a = 0.0;
+    o_color = vec4(laid_over(c, clamp(tables.z * (behind + v_along.y), 0.0, 1.0)), 0.0), o_bright.a = 0.0;
     o_color.a = laid_depth(o_color.rgb, texelFetch(solid, AT_PIXEL, 0).r);
 }
