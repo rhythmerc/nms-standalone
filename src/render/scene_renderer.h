@@ -91,7 +91,7 @@ public:
     std::function<void(SDL_GPUCommandBuffer*& cmd, const char* part)> part_done;
 
 private:
-    static constexpr int kClouds = 1024, kCloudStrips = 16; // their map's side; a frame draws one strip
+    static constexpr int kClouds = 1024, kCloudStrips = 32; // their map's side; a frame draws one strip
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
     enum class Depth { Both, First, After, Once }; // what a pipeline is for: with its color, before it, once it is there, or with its color and no holes
     enum class Kind : std::uint32_t { One, Many, Skinned };

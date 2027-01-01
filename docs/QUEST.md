@@ -241,6 +241,9 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   | `detail=2`, `detail=4` | 0 |
 
   Without the ground or plants the scene takes longer (9.1 ms for 7.7). `fovea=1` and `2` cost 6 ms here.
+  - **The clouds' map in 32 strips instead of 16**: 0.3 ms less. What it costs is working the clouds out, not loading and storing the map (by the profiler's trace: none of that, it is drawn straight to memory); they follow the wind in 0.9 s instead of 0.4.
+  - The particles' pass (1.6 ms; some 190 of them over 0.6 to 0.9 of each eye's view) is 0.4 ms of loading and storing, and 1.1 ms with next to no shading. Not worth it: no second look at their picture when they are not between two, and those
+    too faint left before their depth is read (0). In one pass with the scene it might save that 0.4 to 0.6, but the scene is drawn straight to memory now, and a pass that reads its depth may not be.
   - The results' writing takes 1.4 to 2.4 ms only if the shader is short; under a long one it goes on beside it. Pictures that do not compress cost more: noise 5.3.
 - **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
 
