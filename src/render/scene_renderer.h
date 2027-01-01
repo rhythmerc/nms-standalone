@@ -115,7 +115,7 @@ private:
     Fresh rows_there_, commands_there_;
     Plan plan(const std::vector<Wanted>& items, By by, const Scene& scene, Resources& resources);
     void plan_shadows(const Scene& scene, Resources& resources);
-    bool turn(int square) const { return !cuts_.shadow_turns || !squared_ || !square || square == 1 + int(frame_ & 1); } // it is drawn in this frame
+    bool turn(int square, const Scene& scene) const { return !cuts_.shadow_turns || scene.cascades.size() < 3 || !squared_ || !square || square == 1 + int(frame_ & 1); } // it is drawn in this frame
     int across(float width, float detail) const; // how finely what is so many pixels wide is to be drawn (Resources::simpler); 0: whole
     void draw_piece(SDL_GPURenderPass* pass, const Item& i, SDL_GPUBuffer* vertices, Resources& resources);
     void draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources);

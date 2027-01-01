@@ -276,7 +276,7 @@ void shown(const NmsTarget* t, uint32_t, const char* file) {
 } // namespace nms
 
 const NmsRender* nms_render(void) {
-    static const NmsRender all{[](const NmsGame* game) { nms::the_game = game; }, nms::make_instance, nms::make_device, nms::target, nms::drop,
+    static const NmsRender all{sizeof(NmsRender), [](const NmsGame* game) { nms::the_game = game; }, nms::make_instance, nms::make_device, nms::target, nms::drop,
         [](uint64_t h, const VkBufferCreateInfo* b, const VkImageCreateInfo* i) { nms::live().made(h, b, i); }, [](uint64_t image, uint32_t level) { nms::live().filled(image, level); }, [](uint32_t which) -> uint64_t { return which < NMS_ASKS ? nms::live().asks(which) : 0; }, [](uint64_t h) { nms::live().gone(h); },
         [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
         [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, [](uint64_t m) { nms::live().sea(m); }, nms::shown, [] { nms::Drawing::get().settle(); },

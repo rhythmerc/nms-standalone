@@ -41,6 +41,7 @@ typedef struct NmsGame {
 } NmsGame;
 
 typedef struct NmsRender {
+    uint64_t size; // of this, in the renderer that was built: the runtime takes no other
     void (*game)(const NmsGame* game); // once the device is there
     // The game's own calls of these names. `queue`: held for whatever is done with the shared queue, by both sides.
     VkResult (*instance)(const VkInstanceCreateInfo* asked, pthread_mutex_t* queue, VkInstance* made);

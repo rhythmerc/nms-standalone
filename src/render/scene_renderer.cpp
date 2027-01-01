@@ -685,11 +685,12 @@ void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
     }
     for (std::size_t k = 0; k < 3; k++) {
         shadow_plans_[k].clear(), shadow_ground_[k].clear();
-        if (scene.cascades.size() != 3 || without & Shadows || !turn(int(k))) continue;
-        const Cascade& c = scene.cascades[k];
+        const std::size_t none = 3 - std::min<std::size_t>(scene.cascades.size(), 3); // (in space there is one, round the ship: the last)
+        if (k < none || without & Shadows || !turn(int(k), scene)) continue;
+        const Cascade& c = scene.cascades[k - none];
         const float texels = std::abs(c.view.projection[0]) * float(cuts_.shadow_size); // a ball's width in the square, over its radius
         // Whether what is in a ball need not cast: its shadow is as wide as itself, and goes on without an end.
-        const Mat4 within = square(scene.cascades[k ? k - 1 : 0].view), mine = square(c.view);
+        const Mat4 within = square(scene.cascades[k > none ? k - none - 1 : 0].view), mine = square(c.view);
         const Vec3 travel = gt3r::render::normalize({mine.at(2, 0), mine.at(2, 1), mine.at(2, 2)}); // the light's
         const auto needless = [&](const Item& i) {
             if (i.radius <= 0) return false; // (not known)
@@ -698,7 +699,7 @@ void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
             const Vec3 at{i.world[12], i.world[13], i.world[14]};
             // (A tenth is left: the squares move with the player, and the larger ones are not drawn in every frame.)
             const auto inside = [&](int r) { const Vec3 a{within.at(r, 0), within.at(r, 1), within.at(r, 2)}; return std::abs(gt3r::render::dot(a, at) + within.at(r, 3)) + i.radius * gt3r::render::length(a) < 0.9f; };
-            if (k && inside(0) && inside(1)) return true;
+            if (k > none && inside(0) && inside(1)) return true;
             for (const auto& [side, eye] : sides) if (std::ranges::none_of(side, [&](const Vec3& n) { return gt3r::render::dot(n, at - eye) < -i.radius && gt3r::render::dot(n, travel) <= 0; })) return false;
             return true;
         };
@@ -712,19 +713,21 @@ void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
 }
 
 void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources) {
-    shadowed_ = scene.cascades.size() == 3;
+    shadowed_ = !scene.cascades.empty();
+    const int none = 3 - int(std::min<std::size_t>(scene.cascades.size(), 3));
     if (!shadowed_) return;
     SDL_GPUDepthStencilTargetInfo dt{};
     dt.texture = shadows_, dt.clear_depth = 1, dt.load_op = SDL_GPU_LOADOP_CLEAR, dt.store_op = SDL_GPU_STOREOP_STORE;
     dt.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE, dt.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     for (int k = 0; k < 3; k++) {
-        if (!turn(k)) continue;
+        if (k < none) { squares_[std::size_t(k)] = Mat4{{1e4f, 0, 0, 0, 0, 1e4f, 0, 0, 0, 0, 1, 0, 1e9f, 1e9f, 0, 1}}; continue; } // (nothing is in it)
+        if (!turn(k, scene)) continue;
         dt.layer = Uint8(k);
         SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, nullptr, 0, &dt);
         work.passes++;
         if (!pass) throw std::runtime_error(std::string("shadow pass: ") + SDL_GetError());
         bind_perlin(pass, resources);
-        const Cascade& c = scene.cascades[std::size_t(k)];
+        const Cascade& c = scene.cascades[std::size_t(k - none)];
         FrameBlock frame{};
         frame.view_proj[0] = frame.view_proj[1] = squares_[std::size_t(k)] = square(c.view);
         SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
@@ -767,7 +770,7 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
         for (const Stretch& p : shadow_ground_[k]) draw_ground(pass, p, resources);
         SDL_EndGPURenderPass(pass);
     }
-    squared_ = true;
+    squared_ = !none;
 }
 
 void SceneRenderer::bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over) {
@@ -1113,7 +1116,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     done(cmd, "shadows");
     if (shadowed_) {
         for (std::size_t k = 0; k < 3; k++) light.shadow[k] = Mat4{{0.5f, 0, 0, 0, 0, -0.5f, 0, 0, 0, 0, 1, 0, 0.5f, 0.5f, 0, 1}} * squares_[k];
-        const float reach = 1 / scene.cascades[2].view.projection[0];
+        const float reach = 1 / scene.cascades.back().view.projection[0];
         const float how[4] = {1, 1.f / float(cuts_.shadow_size), reach, 5};
         std::memcpy(light.shadow_how, how, sizeof how);
     }
