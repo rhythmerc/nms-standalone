@@ -49,6 +49,11 @@ std::string tags_folder() {
     return (std::filesystem::absolute(home ? home : ".").parent_path() / "tags").string();
 }
 
+bool torch_on(const Memory& memory) {
+    const auto game = memory.get<Address>(kGame);
+    return game && memory.get<std::uint8_t>(game + kPlayer + kTorch);
+}
+
 std::string drop_tag(const Memory& memory, const View& view, const std::string& settings) {
     namespace fs = std::filesystem;
     const Here h = here(memory);

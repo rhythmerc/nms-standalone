@@ -530,6 +530,12 @@ Live::Frame Live::take() {
         return f;
     }
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
+    if (torch_on(own)) {
+        const Vec3 eye = SceneRenderer::views(scene).eye[0];
+        torch_.on++;
+        if (std::ranges::any_of(scene.lamps, [&](const Lamp& l) { return l.soft && l.reach > 50 && gt3r::render::length(Vec3{l.at[0], l.at[1], l.at[2]} - eye) < 3; })) torch_.there++;
+    }
+    torch_.fewest = std::min(torch_.fewest, scene.lamps.size()), torch_.most = std::max(torch_.most, scene.lamps.size());
     if (!scene.rocks.empty()) scene.rock = ground_of(own, scene.rocks.front().material);
     if (last_ != frame_ || (frame_ + 1) % 8 == 0) { // (it changes slowly)
         const EyeViews views = SceneRenderer::views(scene);
@@ -765,8 +771,8 @@ void Live::controls() {
     ImGui::BeginDisabled(dev_.samples > 1);
     ImGui::Checkbox("plants' own motion", &dev_.sway), ImGui::SameLine();
     ImGui::Checkbox("thin things steadied", &dev_.thin);
-    ImGui::Checkbox("dither: even over time", &dev_.evenly), ImGui::SameLine();
     ImGui::EndDisabled();
+    ImGui::Checkbox(dev_.samples > 1 ? "dither: another each frame" : "dither: even over time", &dev_.evenly), ImGui::SameLine();
     ImGui::Checkbox("dither: blue noise", &dev_.blue);
     ImGui::SeparatorText("Shown size (of the headset's own)");
     ImGui::RadioButton("Static 120%", &dev_.shown, Dev::All120), ImGui::SameLine();
@@ -827,6 +833,8 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             const SceneRenderer::Work none{}, &w = renderer_ ? renderer_->work : none;
             std::fprintf(stderr, "render: times to frame %u, a frame: card %.2f ms (of %u); %d passes, %d draws, %d indirect, %.2f million triangles without those; and the upscaler's\n", frame_, double(card_) / 1e6 / card_count_, card_count_, w.passes, w.draws, w.indirect, double(w.triangles) / 1e6);
             card_ = 0, card_count_ = 0;
+            std::fprintf(stderr, "render: lamps: %zu to %zu; the torch on in %u frames, its lamp there in %u\n", std::min(torch_.fewest, torch_.most), torch_.most, torch_.on, torch_.there);
+            torch_ = {};
             const Effects& e = effects_said_;
             std::fprintf(stderr, "render: effects: edges %.3f %.3f %.3f, low %.3f, hit %.3f %.3f %.3f, fade %.3f\n", double(e.edges[0]), double(e.edges[1]), double(e.edges[2]), double(e.low[0]), double(e.hit[0]), double(e.hit[1]), double(e.hit[3]), double(e.fade[3]));
             if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,

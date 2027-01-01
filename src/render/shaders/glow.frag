@@ -12,8 +12,13 @@
 layout(location = 0) in vec2 v_at;
 layout(set = 2, binding = 0) uniform OF_EYES from;
 layout(set = 2, binding = 1) uniform OF_EYES other; // the last step: how strong
-layout(set = 3, binding = 0) uniform Step { vec4 part, within; vec4 how; }; // of `from`: the part used, where it begins and its size; its first and last whole texels. how.x: which step; how.y: times; how.zw: one texel
+layout(set = 2, binding = 2) uniform OF_EYES last; // the last step: the last frame's
+layout(set = 3, binding = 0) uniform Step { vec4 part, within; vec4 how; vec4 turned[6]; }; // of `from`: the part used, where it begins and its size; its first and last whole texels. how.x: which step; how.y: times; how.zw: one texel
 layout(location = 0) out vec4 o_color;
+vec3 turned_(int e, vec3 p) { // (three columns of three, one after another)
+    const mat3 m = mat3(turned[e].xyz, vec3(turned[e].w, turned[e + 1].xy), vec3(turned[e + 1].zw, turned[e + 2].x));
+    return m * p;
+}
 vec3 at(vec2 uv) { const vec3 c = textureLod(from, SEEN_AT(clamp(uv, within.xy, within.zw)), 0.0).rgb; return any(isnan(c)) ? vec3(0.0) : min(c, 256.0); }
 void main() {
     const vec2 uv = part.xy + (v_at * 0.5 + 0.5) * part.zw;
@@ -31,7 +36,13 @@ void main() {
         c = at(uv) * 4.0 + (at(uv + how.zw * vec2(1.0, 0.0)) + at(uv - how.zw * vec2(1.0, 0.0)) + at(uv + how.zw * vec2(0.0, 1.0)) + at(uv - how.zw * vec2(0.0, 1.0))) * 2.0
           + at(uv + how.zw) + at(uv - how.zw) + at(uv + how.zw * vec2(1.0, -1.0)) + at(uv + how.zw * vec2(-1.0, 1.0));
         c /= 16.0;
-        if (how.x == 3.0) c *= textureLod(other, SEEN_AT(vec2(0.5)), 0.0).r;
+        if (how.x >= 3.0) c *= textureLod(other, SEEN_AT(vec2(0.5)), 0.0).r;
+    }
+    if (how.x == 4.0) { // most of the last one, where this direction was in it
+        const int e = EYE * 3;
+        const vec3 p = turned_(e, vec3(v_at.x, -v_at.y, 1.0));
+        const vec2 was = vec2(p.x, -p.y) / max(p.z, 1e-3) * 0.5 + 0.5;
+        if (p.z > 0.0 && all(greaterThanEqual(was, vec2(0.0))) && all(lessThanEqual(was, vec2(1.0)))) { const vec3 l = textureLod(last, SEEN_AT(was), 0.0).rgb; if (!any(isnan(l))) c = mix(min(l, 256.0), c, 0.4); }
     }
     o_color = vec4(c * how.y, 1.0);
 }

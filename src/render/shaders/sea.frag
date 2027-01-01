@@ -2,13 +2,14 @@
 #extension GL_GOOGLE_include_directive : require
 #include "eyes.glsl"
 #include "light.glsl"
-// The sea's surface: what it mirrors, and the sun on its waves. What is below it is as light.glsl's through_sea() has it. MARK: only its depth, for the upscaler.
+// The sea's surface: what it mirrors, and the sun on its waves. What is below it is as light.glsl's through_sea() has it. MARK: only its depth, for the upscaler, where more is seen on it than through it.
 layout(location = 0) in vec3 v_world;
 #ifndef MARK
 layout(set = 2, binding = 0) uniform sampler2D waves;
 #endif
 void main() {
 #ifdef MARK
+    if (abs(dot(normalize(eye.xyz - v_world), normalize(v_world - planet.xyz))) > 0.35) discard; // (what is below it goes by otherwise, and much slower)
     o_color = vec4(vec3(0.0), sqrt(gl_FragCoord.z)), o_bright = vec4(0.0);
 #else
     const vec3 to = normalize(eye.xyz - v_world);

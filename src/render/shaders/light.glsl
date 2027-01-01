@@ -42,7 +42,7 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
     mat4 last_views[2];       // the last frame's view and projection
     mat4 carried_views[2];    // the same for what goes along with the player's ship: from where it is now
-    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame, or -1: nothing is mixed over time; how near that is that goes along (0: nothing does)
+    vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame; how near that is that goes along (0: nothing does)
     vec4 sea_lost, sea_sent, sea_dims; // of the sea, per meter: what gets lost, what is sent back, how daylight fades with the depth; w: shares of the light from the ground below
     vec4 sea_how;             // is there one; how high its waves are; the sun's height as seen from in it
     vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins

@@ -20,20 +20,24 @@ public:
     Glow(const Glow&) = delete;
     Glow& operator=(const Glow&) = delete;
     SDL_GPUTexture* bright() const { return bright_; }
-    SDL_GPUTexture* picture() const { return pictures_[0]; } // a quarter of its size a side; of the whole view, whatever part of bright() was drawn
-    void make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part);
+    SDL_GPUTexture* picture() const { return finished_[now_]; } // a quarter of its size a side; of the whole view, whatever part of bright() was drawn
+    // `turned`: for each eye, by columns, from a place of the view (-1..1, up, and 1) to where that direction was in the last one (x, y, times w): most of the last glow stays, there.
+    using Turned = std::array<std::array<float, 12>, 2>;
+    void make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part, const Turned& turned);
     bool made() const { return made_; }
 
 private:
     static constexpr int kLevels = 5; // a fourth, an eighth, ... a 64th
     struct Size { int w, h; };
-    void step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep);
+    void step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep, const Turned* turned = nullptr);
     SDL_GPUDevice* device_;
     Size size_;
     int eyes_;
     bool made_ = false;
     SDL_GPUTexture *bright_ = nullptr, *strength_ = nullptr;
-    std::array<SDL_GPUTexture*, kLevels + 1> pictures_{}; // the finished one, then the levels
+    std::array<SDL_GPUTexture*, kLevels + 1> pictures_{}; // (0: none), then the levels
+    std::array<SDL_GPUTexture*, 2> finished_{}; // this frame's and the last one's
+    std::size_t now_ = 0;
     std::array<Size, kLevels> sizes_{};
     SDL_GPUShader* fragment_ = nullptr;
     SDL_GPUGraphicsPipeline *mixed_ = nullptr, *strong_ = nullptr;

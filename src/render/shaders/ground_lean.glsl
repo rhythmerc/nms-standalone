@@ -1,5 +1,5 @@
 // The ground from one tile's two pictures instead of up to sixteen's: which tile, kind, slope and size, each by its share, by a noise that
-// changes with each frame. The upscaler makes the mix of it. Without that (several samples a pixel: glow_how.z < 0) each is taken where it has the larger share.
+// changes with each frame. The upscaler makes the mix of it, or the eye (several samples a pixel).
 // The higher picture shows where two meet, as over() has it, but by how high each is on the whole: `y`, 0..1, is where in the change this pixel is taken to be.
 // Of its two kinds, which cover much of the ground, it is how high each is right there, where that can decide.
 #include "dither.glsl"
@@ -7,7 +7,7 @@ bool second_shows(float low, float high, float share, float y) { return smoothst
 void main() {
     const vec3 n = normalize(v_normal);
     const float far = distance(v_world, eye.xyz);
-    const vec4 y = glow_how.z < 0.0 ? vec4(0.5) : dots();
+    const vec4 y = dots();
     float size, next, t;
     if (far < 64.0) size = 1.0 / 4.0, next = 1.0 / 24.0, t = far / 32.0 - 0.5;
     else if (far < 224.0) size = 1.0 / 24.0, next = 1.0 / 32.0, t = (far - 64.0) / 160.0;

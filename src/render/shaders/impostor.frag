@@ -6,8 +6,7 @@
 #define FAR_OFF // (Too far for the eyes to see it differently, and so both get the same. By each eye's own place a Quest's compiler made it wrong: what goes through leaves was missing in the right one.)
 #include "light.glsl"
 #include "dither.glsl"
-// Each pixel takes one of the three pictures, by their shares and a noise that changes with each frame: the upscaler makes the mix. Without that
-// (several samples a pixel: glow_how.z < 0) it is the one with the largest share.
+// Each pixel takes one of the three pictures, by their shares and a noise that changes with each frame: the upscaler makes the mix.
 layout(location = 0) in vec3 v_world;
 layout(location = 1) in vec4 v_two;
 layout(location = 2) in vec2 v_third;
@@ -19,10 +18,8 @@ layout(set = 2, binding = 1) uniform sampler2DArray normal_map;  // octahedral, 
 layout(set = 2, binding = 11) uniform sampler2DArray masks;      // how much light goes through, rough, metal
 layout(set = 3, binding = 1) uniform Card { vec4 how; uvec4 lamps_on; }; // how.x: one over how many pictures a side
 void main() {
-    const float third = 1.0 - v_share.x - v_share.y;
     const float noise = dots().x;
     int which = noise < v_share.x ? 0 : noise < v_share.x + v_share.y ? 1 : 2;
-    if (glow_how.z < 0.0) which = v_share.x >= max(v_share.y, third) ? 0 : v_share.y >= third ? 1 : 2;
     const vec2 at = which == 0 ? v_two.xy : which == 1 ? v_two.zw : v_third;
     const vec2 dx = dFdx(v_third) * how.x, dy = dFdy(v_third) * how.x; // (the three are nearly alike in this; which one it is changes from pixel to pixel)
     if (any(lessThan(at, vec2(0.0))) || any(greaterThanEqual(at, vec2(1.0)))) discard;

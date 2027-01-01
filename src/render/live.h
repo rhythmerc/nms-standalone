@@ -160,6 +160,7 @@ private:
     std::array<View, 2> eyes_there_{}; // the engine's own record of them, with the display's list
     std::unique_ptr<Panels> panels_;
     Effects effects(const Sunlight& sun, float time);
+    struct { std::uint32_t on = 0, there = 0; std::size_t fewest = ~std::size_t{}, most = 0; } torch_; // since it was last told
     Effects effects_said_; // the last frame's, for NMS_TIMES
     std::array<std::atomic<Address>, NMS_ASKS> asks_{}; // the effects'; the noises of the clouds and the ground
     SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it

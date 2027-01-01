@@ -10,18 +10,18 @@
 
 namespace nms {
 namespace {
-struct StepBlock { float part[4], within[4], how[4]; };
+struct StepBlock { float part[4], within[4], how[4]; Glow::Turned turned; };
 }
 
 Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int height, int eyes) : device_(gpu.device()), size_{width, height}, eyes_(eyes) {
-    fragment_ = gpu.create_shader({eyes > 1 ? glow_frag_eyes_spv : glow_frag_spv, eyes > 1 ? sizeof glow_frag_eyes_spv : sizeof glow_frag_spv, nullptr, nullptr, nullptr, nullptr}, false, 2, 1, 0);
+    fragment_ = gpu.create_shader({eyes > 1 ? glow_frag_eyes_spv : glow_frag_spv, eyes > 1 ? sizeof glow_frag_eyes_spv : sizeof glow_frag_spv, nullptr, nullptr, nullptr, nullptr}, false, 3, 1, 0);
     SDL_GPUTextureCreateInfo t{eyes > 1 ? SDL_GPU_TEXTURETYPE_2D_ARRAY : SDL_GPU_TEXTURETYPE_2D, kFormat, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, Uint32(width), Uint32(height), Uint32(eyes), 1, SDL_GPU_SAMPLECOUNT_1, 0};
     bright_ = SDL_CreateGPUTexture(device_, &t);
     for (int k = 0; k < kLevels; k++) {
         const Size s = sizes_[std::size_t(k)] = {std::max(width >> (k + 2), 1), std::max(height >> (k + 2), 1)};
         t.width = Uint32(s.w), t.height = Uint32(s.h);
         pictures_[std::size_t(k + 1)] = SDL_CreateGPUTexture(device_, &t);
-        if (!k) pictures_[0] = SDL_CreateGPUTexture(device_, &t);
+        if (!k) for (SDL_GPUTexture*& f : finished_) f = SDL_CreateGPUTexture(device_, &t);
     }
     t.width = t.height = 1, t.format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
     strength_ = SDL_CreateGPUTexture(device_, &t);
@@ -44,35 +44,36 @@ Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int 
         (strong ? strong_ : mixed_) = SDL_CreateGPUGraphicsPipeline(device_, &info);
         if (info.props) SDL_DestroyProperties(info.props);
     }
-    if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin(), pictures_.end(), nullptr)) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
+    if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin() + 1, pictures_.end(), nullptr) || std::count(finished_.begin(), finished_.end(), nullptr)) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
 }
 
 Glow::~Glow() {
     for (SDL_GPUTexture* t : pictures_) SDL_ReleaseGPUTexture(device_, t);
+    for (SDL_GPUTexture* t : finished_) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTexture(device_, bright_), SDL_ReleaseGPUTexture(device_, strength_);
     SDL_ReleaseGPUGraphicsPipeline(device_, mixed_), SDL_ReleaseGPUGraphicsPipeline(device_, strong_);
     SDL_ReleaseGPUShader(device_, fragment_), SDL_ReleaseGPUSampler(device_, sampler_);
 }
 
 // `keep`: of what is there already; 0: nothing.
-void Glow::step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep) {
+void Glow::step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, const SDL_Rect& part, SDL_GPUTexture* to, int kind, float times, float keep, const Turned* turned) {
     SDL_GPUColorTargetInfo ct{};
     ct.texture = to, ct.load_op = keep > 0 ? SDL_GPU_LOADOP_LOAD : SDL_GPU_LOADOP_CLEAR, ct.store_op = SDL_GPU_STOREOP_STORE;
     SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &ct, 1, nullptr, Uint32(eyes_));
     if (!pass) throw std::runtime_error(std::string("glow pass: ") + SDL_GetError());
     const float x = 1 / float(whole.w), y = 1 / float(whole.h);
     const StepBlock b{{float(part.x) * x, float(part.y) * y, float(part.w) * x, float(part.h) * y},
-                      {(float(part.x) + 0.5f) * x, (float(part.y) + 0.5f) * y, (float(part.x + part.w) - 0.5f) * x, (float(part.y + part.h) - 0.5f) * y}, {float(kind), times, x, y}};
-    const SDL_GPUTextureSamplerBinding t[] = {{from, sampler_}, {strength_ == to ? from : strength_, sampler_}};
+                      {(float(part.x) + 0.5f) * x, (float(part.y) + 0.5f) * y, (float(part.x + part.w) - 0.5f) * x, (float(part.y + part.h) - 0.5f) * y}, {float(kind), times, x, y}, turned ? *turned : Turned{}};
+    const SDL_GPUTextureSamplerBinding t[] = {{from, sampler_}, {strength_ == to ? from : strength_, sampler_}, {turned ? finished_[1 - now_] : from, sampler_}};
     SDL_BindGPUGraphicsPipeline(pass, to == strength_ ? strong_ : mixed_);
     SDL_SetGPUBlendConstants(pass, {keep, keep, keep, keep});
-    SDL_BindGPUFragmentSamplers(pass, 0, t, 2);
+    SDL_BindGPUFragmentSamplers(pass, 0, t, 3);
     SDL_PushGPUFragmentUniformData(cmd, 0, &b, sizeof b);
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
     SDL_EndGPURenderPass(pass);
 }
 
-void Glow::make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part) {
+void Glow::make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part, const Turned& turned) {
     const auto level = [&](int k) { return pictures_[std::size_t(k + 1)]; };
     const auto from = [&](int k, SDL_GPUTexture* to, int kind, float times, float keep) {
         const Size s = sizes_[std::size_t(k)];
@@ -86,7 +87,8 @@ void Glow::make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part) {
     from(3, level(2), 1, 1, 1);
     from(2, level(1), 1, 1 / 7.f, 1 / 9.f);
     from(1, level(0), 1, 1, 1 / 11.f);
-    from(0, pictures_[0], 3, made_ ? 0.4f : 1, made_ ? 0.6f : 0);
+    now_ = 1 - now_;
+    step(cmd, level(0), sizes_[0], {0, 0, sizes_[0].w, sizes_[0].h}, finished_[now_], made_ ? 4 : 3, 1, 0, &turned);
     made_ = true;
 }
 

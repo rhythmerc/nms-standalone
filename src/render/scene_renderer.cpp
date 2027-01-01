@@ -1336,6 +1336,14 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         light.glow_how[3] = 12 * 12;
     }
+    Glow::Turned turned{}; // (in a ship by what is in it: that is the nearest, and its lights glow the most)
+    for (std::size_t k = 0; k < std::size_t(eyes_); k++) {
+        const View& e = scene.eye(int(k));
+        const Mat4& was = light.glow_how[3] > 0 ? light.carried_view[k] : light.last_view[k];
+        const auto row = [&](std::size_t r) { return Vec3{e.view[r], e.view[4 + r], e.view[8 + r]}; };
+        const Vec3 of[3] = {row(0) * (1 / e.projection[0]), row(1) * (1 / e.projection[5]), row(0) * (e.projection[8] / e.projection[0]) + row(1) * (e.projection[9] / e.projection[5]) - row(2)};
+        for (std::size_t c = 0; c < 3; c++) for (int r = 0; r < 3; r++) turned[k][3 * c + std::size_t(r)] = was.at(r == 2 ? 3 : r, 0) * of[c].x + was.at(r == 2 ? 3 : r, 1) * of[c].y + was.at(r == 2 ? 3 : r, 2) * of[c].z;
+    }
     if (last_part_.w && !(without & Near) && !cuts_.lean) { // what the last frame's depth says of what is near
         gt3r::render::Occlusion::Eye saw[2]{};
         for (int k = 0; k < eyes_; k++) {
@@ -1360,12 +1368,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
     }
     const std::uint32_t turn = near_frame_++;
-    light.glow_how[2] = cuts_.msaa > 1 ? -1.f : float(turn % 64);
+    light.glow_how[2] = float(turn % 64);
     light.dots_how[0] = dots & DotsBlue ? 1.f : 0.f;
-    if (cuts_.msaa > 1) {
-    } else if (dots & DotsEvenly) std::fill_n(light.dots_now, 4, golden(turn)), light.dots_how[2] = golden(turn);
-    else if (dots & DotsBlue) std::fill_n(light.dots_now, 4, golden(turn % 64, 0.5985)); // (about what moving the slope comes to)
-    else light.dots_how[1] = float(turn % 64) * 5.588238f;
+    if (dots & DotsEvenly) std::fill_n(light.dots_now, 4, golden(turn)), light.dots_how[2] = golden(turn);
+    else if (dots & DotsBlue) { if (cuts_.msaa < 2) std::fill_n(light.dots_now, 4, golden(turn % 64, 0.5985)); } // (about what moving the slope comes to)
+    else if (cuts_.msaa < 2) light.dots_how[1] = float(turn % 64) * 5.588238f; // (without the upscaler the plain slope stands still)
     last_part_ = part;
     for (int k = 0; k < eyes_; k++) last_projection_[k] = Mat4::from(scene.eye(k).projection), last_looks_[k] = Mat4::from(scene.eye(k).view), last_view_[k] = views.view_proj[k];
     SDL_GPUColorTargetInfo ct[3]{};
@@ -1689,7 +1696,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUFragmentSamplers(over_it, 0, t, 11);
     });
     done(cmd, "particles");
-    if (!(without & Glows)) glow_->make(cmd, part), work.passes += Glow::kPasses, work.draws += Glow::kPasses;
+    if (!(without & Glows)) glow_->make(cmd, part, turned), work.passes += Glow::kPasses, work.draws += Glow::kPasses;
     done(cmd, "glow");
 }
 

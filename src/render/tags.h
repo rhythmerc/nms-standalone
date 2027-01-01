@@ -12,6 +12,7 @@ namespace nms {
 // `settings`: more lines for it. Gives the folder's name, or nothing.
 std::string drop_tag(const Memory& memory, const View& view, const std::string& settings);
 std::string tags_folder();
+bool torch_on(const Memory& memory); // so the game says
 
 // To the place in the file `go` there (a tag.txt): puts the player there. It faces what was looked at only once the game has turned the body under the head: called again with what is
 // seen now until that is so. False: done, or no such place here.
