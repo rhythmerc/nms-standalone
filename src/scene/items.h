@@ -45,7 +45,8 @@ struct Material {
     // Then what its mesh's shader does, also where `variant` is a hash: takes the vertices' colors, steps through its picture's parts, slides over it.
     enum Flags : unsigned { kMetal = 2, kThrough = 4, kColors = 1024, kSteps = 32768, kSlides = 65536 };
     unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
-    bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
+    bool ground_tinted() const { return hashed() ? variant == kGroundTinted : variant >> 55 & 1; }
+    bool upright() const { return hashed() ? variant == kGroundTinted || variant == 0x3a6ce5ddee08aa2c : (variant >> 57 & 1) && (variant >> 2 & 1); }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
     // Of the display and the menus: whether its alpha counts, whether that is its picture's, whether `tint`'s fades it, and whether it says how much of what is behind shows instead.
     enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kParts = 32, kInverse = 64 }; // (kParts: `past` counts)

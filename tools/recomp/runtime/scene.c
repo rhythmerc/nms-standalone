@@ -8,6 +8,8 @@
 #include <unistd.h>
 #include "scene.h"
 #include <stdatomic.h>
+#define PASSING __attribute__((swiftcall)) // (as the lifter writes functions that pass registers)
+typedef struct { uint64_t rax, rdx; VF x0, x1; } Vectors;
 
 enum { ENTRY = 256, STATE = 0x250, HASH = 1 << 20, BATCH = 256 << 20 };
 static uint32_t wanted;
@@ -134,6 +136,7 @@ static void write_lamps(void) { // as the engine packed them for this frame (src
         if (at) put("memory\0", at, (void*)at, size); // (mapped from the card: here() cannot read that)
     }
 }
+static _Atomic uint64_t seas[8]; // the materials of this system's planets that hold their water's numbers: copies that no list of the engine's names
 static void write_passes(void) { // the materials that hold the sky's colors and the last pass's color tables: among the engine's resources, by name
     const uint64_t all = rd64(0x1459fce10), table = rd64(all + 0x60);
     for (uint32_t i = 0, n = rd32(all + 0x5c); i < n; i++) {
@@ -148,7 +151,7 @@ static void write_passes(void) { // the materials that hold the sky's colors and
             Made* m = find(rd64(r + 0x268), 0);
             if (m && m->used >= 0) m->used = 1;
         }
-        if (strcmp(name, "MATERIALS/POSTPROCESS.MATERIAL.MBIN") && strcmp(name, "MATERIALS/NEWCLOUD.MATERIAL.MBIN") && (strncmp(name, "PLANET", 6) || strncmp(name + 7, "ATMOS.", 6))) continue;
+        if (strcmp(name, "MATERIALS/POSTPROCESS.MATERIAL.MBIN") && strcmp(name, "MATERIALS/NEWCLOUD.MATERIAL.MBIN") && strcmp(name, "MATERIALS/MESHWATER.MATERIAL.MBIN") && (strncmp(name, "PLANET", 6) || strncmp(name + 7, "ATMOS.", 6))) continue;
         put("pass\0\0\0", r, name, sizeof name);
         write_material(r);
     }
@@ -320,7 +323,8 @@ static void take(CPU* c, uint64_t function, int kind) {
     const int ground = kind == GROUND; // (list, context, order, order, order, stereo, frustum, call)
     pthread_mutex_lock(&lock);
     if (state != 2) { pthread_mutex_unlock(&lock); return; }
-    if (first_time(8)) write_passes(), put("clock\0\0", 0x14724a004, (void*)0x14724a004, 4);
+    if (first_time(8)) for (int k = 0; k < 8; k++) if (seas[k]) put("pass\0\0\0", seas[k], (char[]){'S', 'E', 'A', (char)('0' + k), 0}, 5), write_material(seas[k]);
+    if (first_time(9)) write_passes(), put("clock\0\0", 0x14724a004, (void*)0x14724a004, 4);
     const uint64_t list = c->rcx, call = A(7), order = rd64(list), chunks = rd64(list + 0x48);
     frame_of_call = rd64(call + 0x110);
     Call about = {.order = U(2), .more = U(3), .stereo = U(5) & 0xff, .count = rd32(list + 0x50), .function = function, .call = call};
@@ -453,6 +457,19 @@ WRAP(14196F4B0, PARTICLES) // the planet's own weather ("HEAVYAIR")
 WRAP(1419DF790, LINES) // beams
 WRAP(141994FC0, PATHS) // the galaxy's
 WRAP(1419C05D0, EMITTERS) // TkParticle::cTkEmitterNode::DrawParticles
+
+// The game keeps the water's numbers up to date, for each planet in turn: into its materials, the first of them at +0x68.
+PASSING Vectors __real_N_141704FF0(CPU*, uint64_t rsp, uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9, VF, VF, VF, VF);
+PASSING Vectors __wrap_N_141704FF0(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9, VF a, VF b, VF d, VF e) {
+    const Vectors r = __real_N_141704FF0(c, rsp, rcx, rdx, r8, r9, a, b, d, e);
+    const uint64_t sea = rd64(rcx + 0x68);
+    static _Atomic uint32_t next;
+    int k = 0;
+    while (k < 8 && seas[k] != sea) k++;
+    if (k == 8) seas[next++ % 8] = sea;
+    if (render) render->sea(sea);
+    return r;
+}
 
 // ---- The meshes and textures themselves, read back once the frame is submitted; everything is waited for
 static uint32_t block(VkFormat f, uint32_t* side) { // bytes of one, and how wide

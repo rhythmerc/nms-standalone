@@ -42,6 +42,9 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 cloud_sun;           // towards the light their shadows are from: by day not quite the sun's
     mat4 last_views[2];       // the last frame's view and projection
     vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame, or -1: nothing is mixed over time
+    vec4 sea_lost, sea_sent, sea_dims; // of the sea, per meter: what gets lost, what is sent back, how daylight fades with the depth; w: shares of the light from the ground below
+    vec4 sea_how;             // is there one; how high its waves are; the sun's height as seen from in it
+    vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }
@@ -105,6 +108,21 @@ vec3 seen(vec3 c, vec3 at, float shines, float share) {
     return shown(c, share);
 }
 vec3 seen(vec3 c, vec3 at, float shines) { return seen(c, at, shines, table_share(at)); }
+// Light that comes `way` meters through the sea, the eye's side of it `deep` below the surface, looking down by `down`: what is sent towards the eye on that way.
+vec3 sea_color(float way, float deep, float down) {
+    const vec3 l = max(sun_color.rgb * (3.14159265 * 0.9), 0.5), k = sea_lost.rgb;
+    const float passed = way + deep / sea_how.z, c = clamp(dot(normalize(eye.xyz - planet.xyz), sun.xyz) * down, 0.0, 1.0);
+    const vec3 from_sun = l * (0.0286 * pow(1.64 - 1.6 * c, -1.5)) * (1.0 - exp(-k * passed)) / (k * passed) * way;
+    const vec3 r = k + sea_dims.rgb * max(down, 0.1), all_ = l * (1.0 - exp(-r * way)) / (r * 12.5663706) * (1.0 + vec3(sea_sent.w, sea_dims.w, sea_lost.w) * exp(-2.0 * sea_dims.rgb * deep));
+    return sea_sent.rgb * (from_sun + all_);
+}
+void through_sea(vec3 at, out vec3 left, out vec3 sent_) { // how much of the light from there gets to the eye, and what comes on the way
+    left = vec3(1.0), sent_ = vec3(0.0);
+    const float high = distance(at, planet.xyz) - planet.w, from = sea_how.w; // (meters above it)
+    if (sea_how.x <= 0.0 || (high >= 0.0 && from >= 0.0)) return;
+    const float d = distance(at, eye.xyz), way = d * (high < 0.0 && from < 0.0 ? 1.0 : min(high, from) / (min(high, from) - max(high, from)));
+    left = exp(-sea_lost.rgb * way), sent_ = sea_color(min(way, 100.0), max(-min(high, from), 0.0), abs(high - from) / max(d, 1e-3));
+}
 vec3 hazed(vec3 c, vec3 at) {
     const vec3 to = at - eye.xyz;
     const float d = length(to);
@@ -113,7 +131,9 @@ vec3 hazed(vec3 c, vec3 at) {
     const float near_ground = clamp(clamp(1.0 - abs(high / max(low.z, 1e-3)), 0.0, 1.0) * low.w * a.z, 0.0, 1.0);
     vec3 haze = mix(fog_color.rgb, sky(to / max(d, 1e-3)).rgb, min(a.y, fog.w));
     haze = mix(haze, low_color.rgb, clamp(near_ground - a.w, 0.0, 1.0));
-    return mix(c, haze, max(min(a.x, fog.y), near_ground));
+    c = mix(c, haze, max(min(a.x, fog.y), near_ground));
+    if (sea_how.x > 0.0 && (high < 0.0 || sea_how.w < 0.0)) { vec3 left, sent_; through_sea(at, left, sent_); c = c * left + sent_; }
+    return c;
 }
 float under_clouds(vec3 at) { // how much of the sun comes past them: where the way to it meets the middle of their layer
     if (cloud_how.w == 0.0) return 1.0;

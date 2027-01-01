@@ -41,6 +41,7 @@ public:
 
     void beside(float ms) { beside_ = beside_ + (std::min(ms, 14.f) - beside_) / 8; } // each frame, what the card did for the game itself (no more than half a frame: with a slower game than that a smaller picture is no help)
     void space(const float* values);
+    void sea(Address material);
 
     // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
     // submitted, and waited for, by finish() or otherwise, and done() called: until then nothing the game has is destroyed.
@@ -140,6 +141,7 @@ private:
     Scene next_;
     Sunlight sun_;
     Space space_;
+    std::array<std::pair<Address, int>, 8> seas_{}; // of the planets, and for how many frames more that counts
     Address of_frame_ = 0;
     View eyes_views_[2]{}; // with NMS_VR
     int eyes_known_ = 0;   // bits: which of them this frame's lists had

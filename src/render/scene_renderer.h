@@ -95,7 +95,7 @@ public:
 private:
     static constexpr int kClouds = 1024, kCloudStrips = 32; // their map's side; a frame draws one strip
     static constexpr int kNebulae = 1024, kNebulaStrips = 32; // (they drift slowly)
-    enum class Depth { Both, First, After, Once }; // what a pipeline is for: with its color, before it, once it is there, or with its color and no holes
+    enum class Depth { Both, First, After, Once, Mark }; // what a pipeline is for: with its color, before it, once it is there, with its color and no holes, or only its depth, in both pictures
     enum class Kind : std::uint32_t { One, Many, Skinned };
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned, bool many = false);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
@@ -144,6 +144,8 @@ private:
     SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
     SDL_GPUShader *globe_vert_ = nullptr, *globe_frag_ = nullptr, *globe_air_frag_ = nullptr, *ring_vert_ = nullptr, *ring_frag_ = nullptr;
+    SDL_GPUShader *sea_vert_ = nullptr, *sea_frag_ = nullptr, *sea_mark_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline *sea_ = nullptr, *sea_mark_ = nullptr; // its surface; its depth for the upscaler, before that
     SDL_GPUGraphicsPipeline *globe_ = nullptr, *globe_air_ = nullptr, *rings_ = nullptr;
     SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *space_frag_ = nullptr;
     SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;

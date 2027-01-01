@@ -35,6 +35,15 @@ namespace {
 int run(int argc, char** argv) {
     const Capture capture(argv[1]);
     Scene scene = capture.scene();
+    if (const char* const at = std::getenv("NMS_AT")) { // the eyes moved: meters to the right, up and back, and degrees down, as they look
+        float d[4]{};
+        std::sscanf(at, "%f,%f,%f,%f", &d[0], &d[1], &d[2], &d[3]);
+        const float c = std::cos(d[3] * 0.0174533f), sn = std::sin(d[3] * 0.0174533f);
+        for (nms::View* const v : {&scene.view, &scene.right}) {
+            for (int k = 0; k < 3; k++) v->view[std::size_t(12 + k)] -= d[k];
+            for (std::size_t k = 0; k < 16; k += 4) { const float y = v->view[k + 1], z = v->view[k + 2]; v->view[k + 1] = c * y - sn * z, v->view[k + 2] = sn * y + c * z; }
+        }
+    }
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
     const Sky sky = capture.sky({eye.x, eye.y, eye.z});
     const Sunlight& sun = capture.sunlight();

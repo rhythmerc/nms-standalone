@@ -225,6 +225,13 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     join(next_, std::move(part), about, view);
 }
 
+void Live::sea(Address material) {
+    const std::lock_guard hold(next_lock_);
+    auto* to = &seas_[0];
+    for (auto& s : seas_) if (s.first == material) { to = &s; break; } else if (s.second < to->second) to = &s;
+    *to = {material, 120};
+}
+
 void Live::space(const float* values) {
     const std::lock_guard hold(next_lock_);
     std::memcpy(static_cast<void*>(&space_), values, sizeof space_);
@@ -501,10 +508,12 @@ Live::Frame Live::take() {
     Frame f;
     Scene& scene = f.scene;
     Space space;
+    std::vector<Address> seas;
+    const auto seas_of_now = [&] { std::vector<Address> all; for (auto& [at, left] : seas_) if (left > 0) left--, all.push_back(at); return all; };
     Address of_frame;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), f.sun = sun_, space = space_, of_frame = of_frame_, f.there = eyes_there_;
+        std::swap(scene, next_), f.sun = sun_, space = space_, seas = seas_of_now(), of_frame = of_frame_, f.there = eyes_there_;
         if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
         if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(), scene.rocks.clear(); // (a menu)
         eyes_known_ = 0;
@@ -524,7 +533,7 @@ Live::Frame Live::take() {
     if (last_ != frame_ || (frame_ + 1) % 8 == 0) { // (it changes slowly)
         const EyeViews views = SceneRenderer::views(scene);
         find_passes();
-        f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), f.sky->nebulae = space;
+        f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}, seas), f.sky->nebulae = space;
     }
     if ((frame_ + 1) % 8 == 0) globes_.clear(), rings_.clear();
     for (const Item& i : scene.globes) {
