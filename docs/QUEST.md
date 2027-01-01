@@ -225,6 +225,22 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   - Then less of what it does (2026-12-31). The dearer shader is only in those of 24 x 24 cells that have something that moves, which the card itself finds from the picture of what moves: before, all of the view had it as soon as
     plants swayed, since of those only the card knows where they are. In four scenes 9 to 48% of the view. And where a mover was in the last frame stands in the history, in place of the picture of the last frame's movers (17 MB less, two looks less).
     On the planet in turns within one run: 5.3 ms with the cells, 6.3 with that shader everywhere (6.7 before both changes), and 0.1 more for finding them. In space, in the cockpit: 5.9 and 6.4, mostly at 599 MHz (6.8 before, at 640). The picture is the same with cells and without, and as far from the true one (`NMS_HELD=1`) as before, within 0.01 of 255.
+  - Not worth it: motion worked out once for each pixel drawn, in a pass of its own before. With one look at the movers' picture in place of the search, about the least it could then cost, the upscaler takes 5.17 ms for 5.24 (6.03 for 6.25 with the
+    dearer shader everywhere; three pairs in turn), and the pass would come on top.
+- **What could still be left out** (2026-12-31, on foot by day, 734 things drawn, 0.5 of the headset's size, the clock held; 20.7 ms of the card). Each left out by itself, with the whole frame four times in between (20.6 to 20.7):
+
+  | Left out | Less, ms |
+  |---|---|
+  | the display, 1.05; the game's effects over the picture, 1.05; both and the body, and so their pass | 3.0 |
+  | particles | 1.5 to 1.85 |
+  | how the wind moves plants (`sway=0`): their motion 0.9, the upscaler 0.45; `sway=12` | 1.3 to 1.5; 0.5 |
+  | shadows; of 512 texels; without plants | 1.2; 0.1; 0.2 |
+  | objects; those under 24 pixels (`small=24`, 205 draws); under 40 | 1.1; 0.5; 0.7 |
+  | the sky; its maps | 1.0; 0.7 |
+  | glow; lamps; cards | 0.7; 0.3; 0.1 |
+  | `detail=2`, `detail=4` | 0 |
+
+  Without the ground or plants the scene takes longer (9.1 ms for 7.7). `fovea=1` and `2` cost 6 ms here.
   - The results' writing takes 1.4 to 2.4 ms only if the shader is short; under a long one it goes on beside it. Pictures that do not compress cost more: noise 5.3.
 - **What brought the planet from 38 to 28 ms** (2026-12-31, one place, at half size; the card's time for ours):
 
