@@ -9,7 +9,9 @@ layout(set = 2, binding = 0) uniform sampler2D waves;
 #endif
 void main() {
 #ifdef MARK
-    if (abs(dot(normalize(eye.xyz - v_world), normalize(v_world - planet.xyz))) > 0.35) discard; // (what is below it goes by otherwise, and much slower)
+    // (What is below it goes by otherwise, and much slower. Between the two each pixel takes one of them, another one in each frame.)
+    const float steep = abs(dot(normalize(eye.xyz - v_world), normalize(v_world - planet.xyz)));
+    if (steep > 0.12 + 0.12 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + glow_how.z * 5.588238, vec2(0.06711056, 0.00583715))))) discard;
     o_color = vec4(vec3(0.0), sqrt(gl_FragCoord.z)), o_bright = vec4(0.0);
 #else
     const vec3 to = normalize(eye.xyz - v_world);

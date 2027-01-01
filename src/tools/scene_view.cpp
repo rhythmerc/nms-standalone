@@ -63,6 +63,7 @@ int run(int argc, char** argv) {
     }
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
     Sky sky = capture.sky({eye.x, eye.y, eye.z});
+    if (sky.sea.known) std::printf("%.2f m above the sea\n", std::hypot(double(eye.x) - double(sky.planet[0]), double(eye.y) - double(sky.planet[1]), double(eye.z) - double(sky.planet[2])) - double(sky.radius) - double(sky.water[0]));
     const int width = argc > 4 ? std::atoi(argv[3]) : 1280, height = argc > 4 ? std::atoi(argv[4]) : 720, frames = argc > 5 ? std::atoi(argv[5]) : 32;
     std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
                 sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
