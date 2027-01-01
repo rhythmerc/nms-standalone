@@ -8,6 +8,7 @@ what to cut for the Quest. The same app hosts the game itself: see the end.
 - A scene: `NMS_SCENE=<frame>:out/scene.bin` writes one from the running game. For a headset it must see at least as wide as the eyes do (a Quest 3's: about 54 degrees
   outward, 40 inward, 55 down, 44 up), or their edges stay empty and the time comes out too low. `NMS_SCREEN=1600x1600` gives the runtime a square screen, and the settings' `FoVOnFoot`
   times 0.4667 is the angle up and down in degrees: 236 gives 110.
+- Another view of it: `NMS_AT=right,up,back,down` moves the eyes (meters, and degrees down), `NMS_SUNAT=right,up,ahead` turns the sun and its shadows.
 - Packed: `NMS_USED=out/used.txt out/render/scene_view out/scene.bin out/a.ppm 1680 1760 4 2`, then `python3 tools/quest/pack.py out/scene.bin out/used.txt out/scene.packed` (830 MB become 234).
   It is the game's data: it goes to your own headset, never into the repository or the app.
 - To build the app: JDK 17, Android SDK 35, NDK 27.0.12077973. `tools/quest/quest.sh build`, `install`, `push out/scene.packed [name]`, `run [options]` (`SCENE=<name>` before it picks a scene), `log`, `stop`.

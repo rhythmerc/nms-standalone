@@ -35,6 +35,22 @@ namespace {
 int run(int argc, char** argv) {
     const Capture capture(argv[1]);
     Scene scene = capture.scene();
+    Sunlight sun = capture.sunlight();
+    if (const char* const at = std::getenv("NMS_SUNAT")) { // the sun elsewhere: right, up and ahead, as the eyes look; what casts shadows is turned with it, round the eyes
+        float d[3]{};
+        std::sscanf(at, "%f,%f,%f", &d[0], &d[1], &d[2]);
+        const auto& v = scene.view.view;
+        const Vec3 to = normalize(Vec3{v[0], v[4], v[8]} * d[0] + Vec3{v[1], v[5], v[9]} * d[1] - Vec3{v[2], v[6], v[10]} * d[2]), from{sun.towards[0], sun.towards[1], sun.towards[2]}, e = SceneRenderer::views(scene).eye[0];
+        const Vec3 half = normalize(to + from);
+        const auto back = [&](const Vec3& p) { const Vec3 q = to * (2 * dot(to, p)) - p; const Vec3 h = half * (2 * dot(half, q)) - q; return h; }; // half a turn round `to`, then round the middle: from there to here
+        for (Cascade& c : scene.cascades) {
+            const auto was = c.view.view;
+            const Vec3 axes[3] = {back({1, 0, 0}), back({0, 1, 0}), back({0, 0, 1})}, moved = e - back(e);
+            const auto put = [&](const Vec3& p, int r) { return was[std::size_t(r)] * p.x + was[std::size_t(4 + r)] * p.y + was[std::size_t(8 + r)] * p.z; };
+            for (int r = 0; r < 3; r++) { for (int k = 0; k < 3; k++) c.view.view[std::size_t(4 * k + r)] = put(axes[k], r); c.view.view[std::size_t(12 + r)] = put(moved, r) + was[std::size_t(12 + r)]; }
+        }
+        sun.towards = {to.x, to.y, to.z};
+    }
     if (const char* const at = std::getenv("NMS_AT")) { // the eyes moved: meters to the right, up and back, and degrees down, as they look
         float d[4]{};
         std::sscanf(at, "%f,%f,%f,%f", &d[0], &d[1], &d[2], &d[3]);
@@ -46,7 +62,6 @@ int run(int argc, char** argv) {
     }
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
     const Sky sky = capture.sky({eye.x, eye.y, eye.z});
-    const Sunlight& sun = capture.sunlight();
     const int width = argc > 4 ? std::atoi(argv[3]) : 1280, height = argc > 4 ? std::atoi(argv[4]) : 720, frames = argc > 5 ? std::atoi(argv[5]) : 32;
     std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
                 sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
