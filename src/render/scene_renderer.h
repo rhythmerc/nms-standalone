@@ -58,6 +58,7 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
+    float grass = 0.7f;         // the share of far grass that is left out while the GPU cannot keep up (SceneRenderer::less)
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
@@ -90,6 +91,7 @@ public:
     std::vector<Globe> globes; // planets seen from afar, for the next draw()
     std::vector<Ring> rings;
     float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
+    float sway_now() const { return cuts_.sway * (1 - 0.75f * less); } // (those farther off are softer)
     static constexpr float kLess = 2.5f, kLessDetail = 2, kLessLamps = 3; // (and Cuts::detail and lamp_small so many times as large: at 4 times the detail, thin slats on a wreck fell together)
     gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
     float shaded = 1;               // of the last draw(): how much of the scene's fragments its density map has shaded

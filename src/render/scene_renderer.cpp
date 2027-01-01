@@ -1461,7 +1461,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUVertexBuffers(pass, 0, v, cast || many ? 2 : 3);
         SDL_BindGPUIndexBuffer(pass, &x, i.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
         if (many) {
-            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], 0}, {many->numbers_at / 4, 0, 0, 0}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
+            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], grass ? cuts_.grass * less : 0}, {many->numbers_at / 4, 0, 0, std::bit_cast<std::uint32_t>(std::max(sway_now(), 7.5f))}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
             if (s.known) SDL_DrawGPUIndexedPrimitives(pass, s.count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += int(s.count / 3 * many->seen);
@@ -1734,7 +1734,7 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
     const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)
     for (const Item& i : scene.meshes) if (i.count && fine_.contains(&i) && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
     moving = int(all.size());
-    const float sway = cuts_.sway * (1 - 0.75f * less); // (where even the smallest size is too much: those farther off are softer)
+    const float sway = sway_now();
     const bool sways = sway > 0 && !(without & Plants) && !scene.many.empty();
     if (all.empty() && !sways) return;
     work.passes += 2;

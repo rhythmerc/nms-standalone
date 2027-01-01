@@ -28,7 +28,7 @@ layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; }
 #define view_proj view_projs[EYE]
 #define eye eyes[EYE]
 #ifdef MANY
-layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 moved; uvec4 first; vec4 scales; }; // (scales: of the noise, for grass: first.x: where in `seen` this draw's begin)
+layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 moved; uvec4 first; vec4 scales; }; // (scales: of the noise, for grass: first.x: where in `seen` this draw's begin; moved.w: which share of it is left out far off, first.w: beyond how many meters that begins, bits)
 // plants and rocks: one of many, which of them by the list the engine's compute job wrote
 struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high; float levels[4]; uint more[12]; }; // x.w, y.w: how it leans on the ground's slope
 layout(std430, set = 0, binding = 1) readonly buffer Which { One which[]; };
@@ -63,6 +63,14 @@ void main() {
     if (scales.x > 0.0) v_color.a = smoothstep(0.0, 0.24, second_kind(which[k].at.xyz, scales) - 0.38);
 #endif
     vec3 here = a_place.xyz;
+#ifdef MANY
+    if (moved.w > 0.0) { // by a number of each one's own, from how it is turned; those next to go are smaller
+        const float from = uintBitsToFloat(first.w), gone = moved.w * smoothstep(from, from * 3.0, distance(which[k].at.xyz + moved.xyz, eyes[0].xyz));
+        const float stays = clamp((fract(dot(normalize(x), vec3(127.1, 311.7, 74.7)) * 43.7585) - gone * 1.15) / 0.15 + 1.0, 0.0, 1.0);
+        if (stays <= 0.0) { gl_Position = vec4(0.0, 0.0, -1.0, 1.0); return; }
+        here *= stays;
+    }
+#endif
 #ifdef SKINNED
     const uint bones = floatBitsToUint(a_x.w);
     mat3x4 bone = mat3x4(0.0);

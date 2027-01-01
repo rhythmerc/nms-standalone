@@ -339,6 +339,7 @@ const Live::Tune::Line* Live::tune() {
                 else if (w.starts_with("cuts=")) l.cuts = value;
                 else if (w.starts_with("wait=")) l.wait = std::atoi(value.c_str());
                 else if (w == "lens=0") l.lens = false;
+                else if (w.starts_with("less=")) l.less = std::stof(w.substr(5)); // SceneRenderer::less
                 else if (w.starts_with("shown=")) l.shown = std::stof(w.substr(6));
                 else if (w == "panels=0") l.panels = false;
                 else if (w == "effects=0") l.effects = false;
@@ -695,7 +696,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
             if (!(c = SDL_AcquireGPUCommandBuffer(gpu()->device()))) throw std::runtime_error(SDL_GetError());
             timer_.time(c, Uint64(++part) << 24 | (frame_ & 0xffffff));
         };
-        renderer_->less = tuned ? 0 : strain_;
+        renderer_->less = tuned ? tuned->less : strain_;
         renderer_->dots = tuned && tuned->dots >= 0 ? std::uint32_t(tuned->dots) : (dev_.evenly ? SceneRenderer::DotsEvenly : 0u) | (dev_.blue ? SceneRenderer::DotsBlue : 0u);
         renderer_->without = tuned ? tuned->without : dev_.without;
         const bool lens = headset && cuts.lens && (tuned ? tuned->lens : dev_.lens);
