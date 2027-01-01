@@ -42,6 +42,8 @@ void main() {
     const vec3 to = eye.xyz - at, f = facing.xyz * (dot(facing.xyz, to) < 0.0 ? -1.0 : 1.0), c = cross(ax, ay);
     const float steep = (length(ax) + length(ay)) / max(length(to) * right[1].w, 1e-6);
     const vec3 n = normalize(mix(normalize(c * sign(dot(c, to)) + f * 1e-9), f, clamp(steep * 0.06, 0.25, 1.0)));
+    a *= smoothstep(0.35, 0.6, abs(dot(c, f)) / max(length(c), 1e-12)); // (not on what stands up in it, as grass: the game leaves that out)
+    if (a < 0.004) discard;
     layers = kinds.x, own_lamps = kinds.y;
     // (What it lies on keeps how it mirrors, in the game; here that is not known any more, and it is left out.)
     vec3 l = all_round(n, 0.0) * 0.85;
