@@ -16,11 +16,12 @@ pull)
     [ -f "out/tags/$t/tag.txt" ] && { echo "$t: there already"; continue; }
     adb pull "$DIR/$t" out/tags/ > /dev/null < /dev/null
     [ ! -f "out/tags/$t/seen.ppm" ] || python3 - "out/tags/$t/seen" <<'P' && rm -f "out/tags/$t/seen.ppm"
-import struct, sys, zlib
+import re, struct, sys, zlib
 d = open(sys.argv[1] + '.ppm', 'rb').read()
-kind, size, most, rest = d.split(b'\n', 3)
-w, h = map(int, size.split())
-if kind != b'P6' or len(rest) < 3 * w * h: sys.exit(sys.argv[1] + '.ppm is not whole')
+head = re.match(rb'P6\s+(\d+)\s+(\d+)\s+255\s', d)
+w, h = (int(head[1]), int(head[2])) if head else (1, 1)
+rest = d[head.end():] if head else b''
+if len(rest) < 3 * w * h: sys.exit(sys.argv[1] + '.ppm is not whole')
 rows = b''.join(b'\0' + rest[3 * w * y:3 * w * (y + 1)] for y in range(h))
 part = lambda n, b: struct.pack('>I', len(b)) + n + b + struct.pack('>I', zlib.crc32(n + b))
 open(sys.argv[1] + '.png', 'wb').write(b'\x89PNG\r\n\x1a\n' + part(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + part(b'IDAT', zlib.compress(rows, 6)) + part(b'IEND', b''))

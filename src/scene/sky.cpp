@@ -57,7 +57,7 @@ float scattered(const Shade& shade, V from, V d, V sun, float density) {
         const V p = from + d * (step * float(i));
         const float r = std::sqrt(dot(p, p)), here = std::exp((1 - r) / shade.height);
         passed += here;
-        sum += here * std::exp(-density * 4 * std::numbers::pi_v<float> * (shade.at(r, dot(p, sun) / r) + passed * weight));
+        sum += here * std::exp(-density * 4 * std::numbers::pi_v<float> * (shade.at(r, dot(p, sun) / r) + (i ? passed * weight : passed))); // (the first place hardly counts: the game does not scale its air by the step)
     }
     return std::isfinite(sum) ? sum * weight : 0;
 }
