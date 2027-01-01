@@ -56,6 +56,8 @@ public:
         Sunlight sun;
         std::array<View, 2> there{};
         std::optional<Sky> sky; // when it is time for it
+        std::vector<Globe> globes;
+        std::vector<Ring> rings;
         Effects laid;
         gt3r::render::Vec3 shift{}; // how far the world's origin moved since the last one
         bool world = false;
@@ -154,6 +156,8 @@ private:
     int panels_w_ = 0, panels_h_ = 0, panels_said_ = -1;
     SDL_GPUTextureFormat panels_format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name
+    std::unordered_map<Address, Globe> globes_; // by material, for some frames
+    std::unordered_map<Address, Ring> rings_;
     int looked_ = 0;                        // frames until they may be looked for again
     std::unique_ptr<Learned> learned_;
     std::unordered_set<std::uint64_t> colors_; // the pictures that may have holes, of this frame's materials

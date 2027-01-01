@@ -11,7 +11,7 @@ void main() {
     const float r = length(v_from), ring = max(1.0 / (r * 6.0 + 1.0) - 0.25, 0.0) * 1.4285;
     const float around = mix(smoothstep(0.05, 0.04, r), 1.0, clamp(ring * ring * 0.874, 0.0, 1.0)) * v_color.a * 0.034;
     const float most = max(1.0, max(v_color.r, max(v_color.g, v_color.b)));
-    const float a = clamp(mix(around, 1.0, smoothstep(v_how.x, v_how.x - 0.01, r)) * most * space[0].w * v_how.y, 0.0, 1.0);
+    const float a = clamp(mix(around, 1.0, smoothstep(v_how.x, v_how.x - 0.01, r)) * most * space.x * v_how.y, 0.0, 1.0);
     if (a < 0.002) discard;
     float through;
     const vec3 behind = heaven(normalize(v_to), through), c = v_color.rgb / most * (a * through);

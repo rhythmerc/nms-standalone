@@ -77,6 +77,7 @@ static void made_up(NmsHeadset* h) {
         unsigned at, hold; char side[8], name[12]; float v;
         if (sscanf(s, "%u:%7[a-z].%11[a-z]=%f,%u", &at, side, name, &v, &hold) != 5) break;
         if (frame < begins + at || frame >= begins + at + hold) continue;
+        if (side[0] == 'p') continue; // (vr_pad)
         if (side[0] == 'h') { if (name[0] == 'u') up = v * (float)M_PI / 180; else aside = v * (float)M_PI / 180; continue; }
         NmsHand* d = &h->hand[side[0] == 'r'];
         for (size_t k = 0; k < sizeof all / sizeof *all; k++) if (!strcmp(all[k].name, name)) {
@@ -97,6 +98,27 @@ static void made_up(NmsHeadset* h) {
             for (int y = 0; y < 12; y += 4) { const float x = m[y], up = m[y + 1]; m[y] = x * cosf(turns[k][2]) + up * sinf(turns[k][2]), m[y + 1] = up * cosf(turns[k][2]) - x * sinf(turns[k][2]); }
         }
     }
+}
+// A gamepad for tests, by NMS_HANDS as well: <frame>:pad.<what>=<how much>,<frames>. None unless something there is one's.
+int vr_pad(uint64_t state) { // XInputGetState's, of the first
+    static const struct { const char* name; int at; } all[] = {{"up", 0}, {"down", 1}, {"left", 2}, {"right", 3}, {"start", 4}, {"back", 5}, {"ls", 6}, {"rs", 7}, {"lb", 8}, {"rb", 9}, {"a", 12}, {"b", 13}, {"x", 14}, {"y", 15}, {"lt", 16}, {"rt", 17}, {"lx", 18}, {"ly", 19}, {"rx", 20}, {"ry", 21}};
+    const uint32_t frame = vulkan_frame();
+    uint32_t begins;
+    const char* s = script(frame, &begins);
+    if (!s || !strstr(s, ":pad.")) return 1167; // (not connected)
+    struct { uint32_t packet; uint16_t buttons; uint8_t trigger[2]; int16_t stick[4]; } p = {frame, 0, {0}, {0}};
+    for (; s && *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : NULL) {
+        unsigned at, hold; char side[8], name[12]; float v;
+        if (sscanf(s, "%u:%7[a-z].%11[a-z]=%f,%u", &at, side, name, &v, &hold) != 5) break;
+        if (strcmp(side, "pad") || frame < begins + at || frame >= begins + at + hold) continue;
+        for (size_t k = 0; k < sizeof all / sizeof *all; k++) if (!strcmp(all[k].name, name)) {
+            if (all[k].at < 16) p.buttons |= (uint16_t)((v > 0) << all[k].at);
+            else if (all[k].at < 18) p.trigger[all[k].at - 16] = (uint8_t)(v * 255);
+            else p.stick[all[k].at - 18] = (int16_t)(v * 32767);
+        }
+    }
+    memcpy((void*)(uintptr_t)state, &p, sizeof p);
+    return 0;
 }
 static void quest(NmsHeadset* h) { // (until a real one says otherwise: about what a Quest 3 has)
     h->width = 1680, h->height = 1760, h->hz = getenv("NMS_HZ") ? (float)atof(getenv("NMS_HZ")) : 72;

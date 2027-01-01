@@ -43,6 +43,30 @@ struct Sky {
     std::array<float, 4> table_how{}, table_strength{};                            // of the three tables after the first
     std::array<std::uint64_t, 4> tables{};                                         // images, 3D: always, far, storm, effect
 };
+// A planet seen from afar (shaders/globe.frag). Its place is the list's, which is new each frame; the rest changes slowly.
+struct Globe {
+    using Four = std::array<float, 4>;
+    std::array<float, 3> at{};
+    float radius = 0;
+    bool gas = false;
+    Four average{}, palette{};              // of the one tile it is covered with
+    Four sea{};                             // its color; w: up to which height of `pictures[2]` it reaches, less than 0: there is none
+    Four upper{}, upper_how{}, color{}, solar{}, horizon{}, gradient{}; // its air, as Sky has it
+    Four air{};                             // from space: thickness near by and far off, density, gain
+    Four fog{};                             // z: how much of space's color is before it
+    float strength = 0;                     // of the sun on its air
+    Four cloud{}, cloud_power{}, cloud_color{}; // where its three layers are, and how many clouds; how sharp; the color of their dark side
+    Four flow{};                            // of a gas giant's bands
+    std::array<std::uint64_t, 5> pictures{}; // ground, its shape, heights; clouds, their shape
+    std::array<std::uint64_t, 3> bands{};    // a gas giant's: their pattern, how they flow, their colors
+};
+struct Ring {
+    std::array<float, 3> at{}, up{};
+    float radius = 0; // the planet's
+    std::array<float, 4> how{}, color[2]{}, size{}; // size: from, to, half as thick
+};
+Globe globe_of(const Memory& memory, Address atmosphere);
+Ring ring_of(const Memory& memory, Address material);
 struct Sunlight { std::array<float, 3> towards{}, color{}; float strength = 0; };  // the light that casts the shadows: a moon's at night
 
 Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass);

@@ -71,6 +71,7 @@ struct Item {
     Address material = 0;
     enum Way : std::uint8_t { Solid, Added, Through, Light } way = Solid; // how it is put over what is behind it
     std::array<float, 4> times{1, 1, 1, 1}; // its color, by the values the engine gives the piece (light, not as shown)
+    bool gas = false;             // of Scene::globes: it has no ground
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };
@@ -106,6 +107,8 @@ struct List {
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
     bool rocks() const { return kind == Ground && context == "LIT_DEFER_ASTEROID"; }
     bool panel() const { return kind == Meshes && context == "LIT_FRWD_NS_NP"; } // the display and the menus
+    bool globe() const { return kind == Meshes && context.starts_with("PLANET"); } // planets as they are seen from afar
+    bool ring() const { return kind == Meshes && context.starts_with("RINGS"); }
     bool galaxy() const { return (kind == Stars && context == "PSTREAM_STARS") || kind == Paths; }
     bool body() const { return kind == Meshes && context == "DEPTHONLY_FRWRD" && pass != 2; } // what can hide those (2: the world's depth)
     bool casts() const { return context == "SHADOW_FADE" || context == "SHADOW_INSTANCE_FADE"; }
@@ -192,10 +195,12 @@ struct Scene {
     std::vector<Item> rocks;                 // asteroids: pieces as the ground's
     Ground rock;                             // their color (its first tile)
     std::vector<Item> around;                // the ground on all sides, also where the view does not reach
+    std::vector<Item> globes, rings;         // planets seen from afar, and what is round some of them: where they are, and their materials (sky.h)
     std::vector<Item> panels, body;          // the display and the menus, one over the other as they come; and the player's own body, which can hide them
     std::vector<Many> many, cards;           // cards: those so far off that a flat picture stands for each (Material::card)
     std::vector<Lamp> lamps;
     Stars stars;
+    std::vector<Stars> neighbors;            // the nearest systems' suns, each alone in a buffer; brighter, and in its color
     Galaxy galaxy;
     std::vector<Path> paths;
     std::vector<Emitter> emitters;

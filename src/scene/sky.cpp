@@ -154,6 +154,46 @@ Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass) {
     return s;
 }
 
+Globe globe_of(const Memory& memory, Address atmosphere) {
+    Globe g;
+    Globe::Four water{}, scattering{}, space{}, far{}, distances{}, tone[2]{}, how{}, much{};
+    const std::pair<std::string_view, Globe::Four*> all[] = {
+        {"gWaterFogVec4", &water}, {"gWaterAlbedoVec4", &g.sea}, {"gSkyUpperColourVec4", &g.upper}, {"gSkyUpperParamsVec4", &g.upper_how}, {"gSkyColourVec4", &g.color}, {"gSkySolarColourVec4", &g.solar},
+        {"gHorizonColourVec4", &g.horizon}, {"gSkyGradientSpeedVec4", &g.gradient}, {"gSpaceScatteringParamsVec4", &scattering}, {"gSpaceSkyColourVec4", &space}, {"gSpaceHorizonColourVec4", &far},
+        {"gSpaceFogParamsVec4", &g.fog}, {"gTerrainDistancesVec4", &distances}, {"gPlanetCloudParamsVec4", &g.cloud}, {"gPlanetCloudParams2Vec4", &g.cloud_power},
+        {"gPlanetCloudParams3Vec4", &how}, {"gPlanetCloudParams4Vec4", &much}, {"gPlanetCloudColourVec4", &tone[0]}, {"gPlanetCloudAmbientVec4", &tone[1]}, {"gPlanetGasGiantFlowParamsVec4", &g.flow}};
+    each_value(memory, atmosphere, [&](std::uint64_t, std::string_view name, const std::array<float, 4>& v) { for (const auto& [n, to] : all) if (n == name) *to = v; });
+    const Ground ground = ground_of(memory, atmosphere);
+    g.average = ground.average[1], g.palette = ground.palette[1];
+    g.radius = water[3], g.sea[3] = water[0] > 0 && distances[1] > 0 ? water[0] / distances[1] : -1;
+    g.air = {scattering[1], far[3], scattering[3], scattering[2]}, g.strength = space[3];
+    for (std::size_t k = 0; k < 3; k++) {
+        float c[2];
+        for (int t = 0; t < 2; t++) c[t] = std::lerp(1.f, tone[t][k] / std::max({tone[t][0], tone[t][1], tone[t][2], 1e-4f}), much[0]);
+        g.cloud_color[k] = std::lerp(1.f, std::lerp(c[0], c[1], much[1]), much[2]) * how[0];
+    }
+    std::array<std::uint64_t, 3> bands{};
+    each_picture(memory, atmosphere, [&](std::string_view name, std::uint64_t image) {
+        constexpr std::string_view names[] = {"gDiffuseMap", "gNormalMap", "gWaterMap", "gCloudMap", "gCloudNormalMap"}, gas[] = {"gGasGiantLookupMap", "gGasGiantFlowMap", "gGasGiantGradientMap"};
+        for (std::size_t k = 0; k < 5; k++) if (name == names[k]) g.pictures[k] = image;
+        for (std::size_t k = 0; k < 3; k++) if (name == gas[k]) bands[k] = image;
+    });
+    g.bands = bands;
+    return g;
+}
+
+Ring ring_of(const Memory& memory, Address material) {
+    Ring r;
+    each_value(memory, material, [&](std::uint64_t, std::string_view name, const std::array<float, 4>& v) {
+        if (name == "gRingParamsVec4") r.how = v;
+        if (name == "gRingParams2Vec4") r.size = v;
+        if (name == "gRingColour1Vec4") r.color[0] = v;
+        if (name == "gRingColour2Vec4") r.color[1] = v;
+        if (name == "gWaterFogVec4") r.radius = v[3];
+    });
+    return r;
+}
+
 bool is_of_sky(std::string_view name) {
     return name == "MATERIALS/POSTPROCESS.MATERIAL.MBIN" || name == kCloudMaterial || name == kNoise || name == kPerlin || (name.starts_with("PLANET") && name.find("ATMOS.") == 7) || std::find(std::begin(kCloudPictures), std::end(kCloudPictures), name) != std::end(kCloudPictures);
 }
@@ -237,6 +277,7 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
         const float narrow = std::pow(std::max(dot(d, sky.sun), 0.f), std::max(sky.space[1][3], 1e-3f));
         seen[std::size_t(y * N + x)] = air.color * thick + mix(xyz(sky.space[0]), xyz(sky.space[1]), [&](std::size_t) { return narrow; }) * (0.9f * (1 - clamp01(cover)));
     }
+    if (const float out = above_air(sky, eye); out > 0) for (auto& c : p.half) c[3] = half(whole(c[3]) * (1 - out)); // (from space it is drawn with the planet: shaders/globe.frag)
     // All round: the sky above, and below the ground, lit by the same sky and sun.
     std::vector<std::array<float, 4>> hills(around.half.size());
     for (std::size_t i = 0; i < hills.size(); i++) for (std::size_t k = 0; k < 4; k++) hills[i][k] = whole(around.half[i][k]);

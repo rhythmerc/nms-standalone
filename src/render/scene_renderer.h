@@ -83,6 +83,8 @@ public:
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048, Cards = 4096 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
     std::uint32_t without = 0;
+    std::vector<Globe> globes; // planets seen from afar, for the next draw()
+    std::vector<Ring> rings;
     float less = 0; // 0..1: while the GPU cannot keep up at the smallest size: things up to kLess times as large as Cuts::small are left out
     static constexpr float kLess = 2.5f;
     gt3r::render::EyeReach seen[2]; // what the eyes see (Cuts::fovea)
@@ -141,6 +143,8 @@ private:
     SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
     SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
+    SDL_GPUShader *globe_vert_ = nullptr, *globe_frag_ = nullptr, *globe_air_frag_ = nullptr, *ring_vert_ = nullptr, *ring_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline *globe_ = nullptr, *globe_air_ = nullptr, *rings_ = nullptr;
     SDL_GPUShader *sky_vert_ = nullptr, *sky_frag_ = nullptr, *shadow_frag_ = nullptr, *shadow_solid_frag_ = nullptr, *clouds_vert_ = nullptr, *clouds_frag_ = nullptr, *space_frag_ = nullptr;
     SDL_GPUShader *around_vert_ = nullptr, *around_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* around_ = nullptr;

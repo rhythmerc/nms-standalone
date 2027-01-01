@@ -523,6 +523,18 @@ Live::Frame Live::take() {
         find_passes();
         f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}), f.sky->nebulae = space;
     }
+    if ((frame_ + 1) % 8 == 0) globes_.clear(), rings_.clear();
+    for (const Item& i : scene.globes) {
+        auto g = globes_.find(i.material);
+        if (g == globes_.end()) g = globes_.emplace(i.material, globe_of(own, i.material)).first;
+        f.globes.push_back(g->second), f.globes.back().at = {i.world[12], i.world[13], i.world[14]}, f.globes.back().gas = i.gas;
+    }
+    for (const Item& i : scene.rings) {
+        auto r = rings_.find(i.material);
+        if (r == rings_.end()) r = rings_.emplace(i.material, ring_of(own, i.material)).first;
+        const float size = std::hypot(i.world[4], i.world[5], i.world[6]);
+        f.rings.push_back(r->second), f.rings.back().at = {i.world[12], i.world[13], i.world[14]}, f.rings.back().up = {i.world[4] / size, i.world[5] / size, i.world[6] / size};
+    }
     f.shift = origin_shift(scene);
     if (vr()) f.laid = effects(f.sun, scene.time);
     if (static const bool check = std::getenv("NMS_MOVERS") != nullptr; check) check_movers(scene, frame_, f.shift);
@@ -610,6 +622,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         if (const auto& s = frame.shift; s.x != 0 || s.y != 0 || s.z != 0) temporal_->shifted(s), renderer_->shifted(s);
         const EyeViews views = SceneRenderer::views(scene);
         if (frame.sky) renderer_->light(*frame.sky, frame.sun, scene);
+        renderer_->globes = std::move(frame.globes), renderer_->rings = std::move(frame.rings);
         renderer_->part_done = nullptr;
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
             const auto part = [this](SDL_GPUCommandBuffer*& c, const char* name) {

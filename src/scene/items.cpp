@@ -54,7 +54,7 @@ std::array<float, 2> Material::slid(float time) const {
 }
 
 bool wanted(const List& l) {
-    if (l.casts() || l.around() || l.panel() || l.body()) return true;
+    if (l.casts() || l.around() || l.panel() || l.body() || l.globe() || l.ring()) return true;
     if (l.context == "LIT_FORWARD" && l.pass == 5) return false; // (again what 6 drew into the light, for how it moves and faces)
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
@@ -356,10 +356,11 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     }
     if (kind == List::Stars) {
         if (b.indices) s.galaxy = galaxy_node(memory, group, b); // (else those of a system)
-        if (!b.indices && memory.get<std::uint32_t>(group + 0x94) == ~0u) return; // (in space single points come after the stars)
-        s.stars = {b.vertices, memory.get<std::uint16_t>(group + 0x5c), memory.get<std::uint32_t>(group + 0x94), {}};
-        memory.read(entry, s.stars.turned.data(), sizeof s.stars.turned);
-        for (std::size_t k = 0; k < 16; k++) if (k % 4 == 3 || k > 11) s.stars.turned[k] = k == 15;
+        const std::uint32_t side = memory.get<std::uint32_t>(group + 0x94);
+        Stars stars{b.vertices, memory.get<std::uint16_t>(group + 0x5c), side == ~0u ? 0 : side, {}};
+        memory.read(entry, stars.turned.data(), sizeof stars.turned);
+        for (std::size_t k = 0; k < 16; k++) if (k % 4 == 3 || k > 11) stars.turned[k] = k == 15;
+        if (b.indices || side != ~0u) s.stars = stars; else if (stars.places && stars.count) s.neighbors.push_back(stars);
         return;
     }
     if (kind == List::Particles) {
@@ -422,13 +423,19 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         for (Path& p : part.paths) f.paths.push_back(std::move(p));
         return;
     }
-    if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; return; }
+    if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; f.neighbors.insert(f.neighbors.end(), part.neighbors.begin(), part.neighbors.end()); return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
     f.lines.insert(f.lines.end(), part.lines.begin(), part.lines.end());
     if (list.kind == List::Particles || list.kind == List::Emitters || list.kind == List::Lines) return;
     if (list.panel() || list.body()) {
         auto& to = list.panel() ? f.panels : f.body;
         to.insert(to.end(), part.meshes.begin(), part.meshes.end());
+        return;
+    }
+    if (list.globe() || list.ring()) { // (for each eye, and into more than one picture)
+        auto& to = list.globe() ? f.globes : f.rings;
+        for (Item& i : part.meshes) i.gas = list.context.find("GASGIANT") != std::string::npos || list.context.find("_GG") != std::string::npos;
+        for (const Item& i : part.meshes) if (std::none_of(to.begin(), to.end(), [&](const Item& o) { return o.material == i.material; })) to.push_back(i);
         return;
     }
     if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD" || list.context == "LIT_FRWD_REFR") {

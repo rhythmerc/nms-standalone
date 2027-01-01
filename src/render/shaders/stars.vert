@@ -8,6 +8,7 @@ layout(set = 1, binding = 0) uniform Frame { mat4 view_projs[2]; vec4 eyes[2]; }
 layout(set = 1, binding = 1) uniform Turn { mat4 turned; vec4 size; }; // size: of a square one wide, by the picture's height; how much smaller across; the least part of a pixel; the time
 layout(location = 0) in vec3 at;    // seen from the middle
 layout(location = 1) in vec4 color; // a: from 0 to 1, its own
+layout(location = 2) in vec4 how;   // x: its size
 layout(location = 0) out vec2 v_from;
 layout(location = 1) out vec3 v_to;
 layout(location = 2) flat out vec4 v_color; // a: how much of it is around the middle
@@ -21,5 +22,5 @@ void main() {
     v_color = vec4(color.rgb * max(1.0, halo * 4.0), halo);
     v_how = vec2(mix(0.02851, 0.03101, a6), sin(color.a * (size.w * 2.0 + 33.0)) * 0.25 + 0.75);
     const vec4 p = view_proj * vec4(eye.xyz + normalize(v_to), 1.0);
-    gl_Position = vec4(p.xy + corner * size.x * vec2(size.y, 1.0), 0.0, p.w);
+    gl_Position = vec4(p.xy + corner * size.x * how.x / length(at) * vec2(size.y, 1.0), 0.0, p.w);
 }

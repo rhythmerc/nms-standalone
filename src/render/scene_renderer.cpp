@@ -63,6 +63,19 @@
 #include "render/shaders/compiled/mesh_frag_cover_eyes_lean.h"
 #include "render/shaders/compiled/mesh_frag_dark_cover_eyes_lean.h"
 #include "render/shaders/compiled/shadow_solid_frag.h"
+#include "render/shaders/compiled/globe_frag.h"
+#include "render/shaders/compiled/globe_frag_air.h"
+#include "render/shaders/compiled/globe_frag_air_eyes.h"
+#include "render/shaders/compiled/globe_frag_air_eyes_lean.h"
+#include "render/shaders/compiled/globe_frag_eyes.h"
+#include "render/shaders/compiled/globe_frag_eyes_lean.h"
+#include "render/shaders/compiled/globe_vert.h"
+#include "render/shaders/compiled/globe_vert_eyes.h"
+#include "render/shaders/compiled/ring_frag.h"
+#include "render/shaders/compiled/ring_frag_eyes.h"
+#include "render/shaders/compiled/ring_frag_eyes_lean.h"
+#include "render/shaders/compiled/ring_vert.h"
+#include "render/shaders/compiled/ring_vert_eyes.h"
 #include "render/shaders/compiled/sky_frag.h"
 #include "render/shaders/compiled/sky_frag_eyes.h"
 #include "render/shaders/compiled/sky_frag_eyes_lean.h"
@@ -76,6 +89,7 @@
 #include "render/shaders/generated/movers_frag.h"
 #include "render/temporal.h"
 
+#include <numbers>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -99,7 +113,12 @@ constexpr float kA = 0.934172f, kB = 0.356822f, kC = 0.577350f; // the middles o
 constexpr float kSides[20][3] = {{0, kA, -kB}, {0, kA, kB}, {-kB, 0, kA}, {kB, 0, kA}, {kB, 0, -kA}, {-kB, 0, -kA}, {0, -kA, kB}, {0, -kA, -kB}, {-kA, kB, 0}, {-kA, -kB, 0},
     {kA, kB, 0}, {kA, -kB, 0}, {-kC, kC, kC}, {kC, kC, kC}, {-kC, kC, -kC}, {kC, kC, -kC}, {-kC, -kC, -kC}, {kC, -kC, -kC}, {-kC, -kC, kC}, {kC, -kC, kC}};
 constexpr float kCloudReach = 1.745f; // the clouds' map ends this far from straight up: a little below level
-struct SpaceBlock { float to_sun[4]; std::array<std::array<float, 4>, 2> space; std::array<std::array<float, 4>, 3> cloud_axis, far; };
+struct SunBlock { float to[4], shine[4], aside[4], toward[4], away[4]; };
+struct SpaceBlock { SunBlock suns[3]; float how[4]; std::array<std::array<float, 4>, 3> cloud_axis, far; };
+struct BallBlock { float at[4], how[4]; };
+struct GlobeBlock { float at[4], to_sun[4], air[4]; Globe::Four upper, upper_how, color, solar, horizon, gradient, average, palette, sea, cloud, cloud_power, cloud_color; float space[3][4], sun_shine[4]; Globe::Four flow; float how[4]; };
+struct RingPlaceBlock { float at[4], up[4], size[4]; };
+struct RingBlock { float at[4], axis[4], to_sun[4]; std::array<float, 4> size, how, color[2]; float space[4]; };
 struct NebulaBlock { Space::Four cloud_color, color[4], grain, how, now; };
 struct StarsBlock { std::array<float, 16> turned; float size[4]; };
 struct ParticleVertex { std::array<float, 3> at; float size; std::array<float, 4> color; float how[4], step[4]; std::array<float, 3> across; float tall; std::array<float, 3> up; float fixed; };
@@ -139,6 +158,34 @@ void rgb(const std::array<float, 4>& hsv, float (&to)[4]) {
 }
 void set(float (&to)[4], const Vec3& v, float w) { to[0] = v.x, to[1] = v.y, to[2] = v.z, to[3] = w; }
 
+// A system has up to three suns. The engine gives one color, and the others' are that one's in other hues, as is what each makes of space's color.
+int suns_of(const Sky& sky, std::array<SunBlock, 3>& suns) {
+    const Space& s = sky.nebulae;
+    const auto of = [](const Space::Four& c, std::array<int, 3> k = {0, 1, 2}) { return Vec3{c[std::size_t(k[0])], c[std::size_t(k[1])], c[std::size_t(k[2])]}; };
+    const auto size = [](const Space::Four& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
+    if (size(s.suns[0]) < 0.5f) { // (not told)
+        set(suns[0].to, {sky.sun[0], sky.sun[1], sky.sun[2]}, 0), set(suns[0].aside, of(sky.space[0]) * 0.9f, 0), set(suns[0].toward, of(sky.space[1]) * 0.9f, 0), set(suns[0].away, of(sky.space[0]) * 0.9f, 0);
+        return 1;
+    }
+    const int count = std::clamp(int(s.sky[0][3] + 0.5f), 1, 3);
+    const float share = 0.9f / float(count);
+    const Vec3 a[3] = {of(s.sky[0]), of(s.sky[1], {2, 0, 1}), of(s.sky[1], {2, 1, 0})}, b[3] = {of(s.sky[1]), of(s.sky[0], {2, 1, 0}), of(s.sky[2], {0, 2, 1})}, c[3] = {of(s.sky[2]), of(s.sky[2], {1, 0, 2}), of(s.sky[0], {2, 1, 0})};
+    for (int k = 0; k < count; k++) {
+        const float narrow[3] = {s.sky[2][3], s.suns[1][3], s.suns[2][3]}, strong[3] = {0.9f, 0.7f, 0.3f};
+        Vec3 color = of(s.sun_color) * 0.8f;
+        if (count > 1) {
+            const Vec3 one = of(s.sun_color), cubed{one.x * one.x * one.x, one.y * one.y * one.y, one.z * one.z * one.z};
+            const float most = std::max({cubed.x, cubed.y, cubed.z}), least = std::min({cubed.x, cubed.y, cubed.z}), wide_ = std::max(most - least, 1e-7f);
+            float hue = (most == cubed.x ? (cubed.y - cubed.z) / wide_ : most == cubed.y ? 2 + (cubed.z - cubed.x) / wide_ : 4 + (cubed.x - cubed.y) / wide_) / 6 + 1 + float(k) / float(count);
+            const auto part = [&](float off) { const float t = hue + off; return least + (most - least) * std::clamp(std::abs((t - std::floor(t)) * 6 - 3) - 1, 0.f, 1.f); };
+            color = Vec3{part(1), part(2.f / 3), part(1.f / 3)} * strong[k];
+        }
+        set(suns[std::size_t(k)].to, gt3r::render::normalize(of(s.suns[k])), std::clamp(narrow[k], 0.f, 0.99995f)), set(suns[std::size_t(k)].shine, color, 0);
+        set(suns[std::size_t(k)].aside, a[k] * share, 0), set(suns[std::size_t(k)].toward, b[k] * share, 0), set(suns[std::size_t(k)].away, c[k] * share, 0);
+    }
+    return count;
+}
+
 } // namespace
 
 SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat color, int width, int height, int eyes, const Cuts& cuts) : gpu_(gpu), device_(gpu.device()), format_(color), eyes_(eyes), cuts_(cuts) {
@@ -159,10 +206,17 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     mover_many_vert_ = shader(gpu, mover_vert_many_spv, mover_vert_many_eyes_spv, eyes, true, 2);
     mover_vert_ = shader(gpu, mover_vert_spv, mover_vert_eyes_spv, eyes, true), mover_skinned_vert_ = shader(gpu, mover_vert_skinned_spv, mover_vert_skinned_eyes_spv, eyes, true, 1), mover_frag_ = shader(gpu, gt3r::render::shaders::movers_frag_spv, false, 0, 1, 1);
     sky_vert_ = shader(gpu, sky_vert_spv, sky_vert_eyes_spv, eyes, true), sky_frag_ = cuts.lean ? shader(gpu, sky_frag_eyes_lean_spv, false) : shader(gpu, sky_frag_spv, sky_frag_eyes_spv, eyes, false), sky_ = make(sky_vert_, sky_frag_, {});
+    globe_vert_ = shader(gpu, globe_vert_spv, globe_vert_eyes_spv, eyes, true), ring_vert_ = shader(gpu, ring_vert_spv, ring_vert_eyes_spv, eyes, true);
+    globe_frag_ = cuts.lean ? shader(gpu, globe_frag_eyes_lean_spv, false, 0, 13) : shader(gpu, globe_frag_spv, globe_frag_eyes_spv, eyes, false, 0, 13);
+    globe_air_frag_ = cuts.lean ? shader(gpu, globe_frag_air_eyes_lean_spv, false) : shader(gpu, globe_frag_air_spv, globe_frag_air_eyes_spv, eyes, false);
+    ring_frag_ = cuts.lean ? shader(gpu, ring_frag_eyes_lean_spv, false) : shader(gpu, ring_frag_spv, ring_frag_eyes_spv, eyes, false);
+    globe_ = make(globe_vert_, globe_frag_, {});
+    globe_air_ = make(globe_vert_, globe_air_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through);
+    rings_ = make(ring_vert_, ring_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through);
     {
         const SDL_GPUVertexBufferDescription b{0, 48, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
-        const SDL_GPUVertexAttribute a[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32}};
-        stars_vert_ = shader(gpu, stars_vert_spv, stars_vert_eyes_spv, eyes, true), stars_frag_ = cuts.lean ? shader(gpu, stars_frag_eyes_lean_spv, false) : shader(gpu, stars_frag_spv, stars_frag_eyes_spv, eyes, false), stars_ = make(stars_vert_, stars_frag_, {&b, 1, a, 2}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Added);
+        const SDL_GPUVertexAttribute a[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16}, {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32}, {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0}};
+        stars_vert_ = shader(gpu, stars_vert_spv, stars_vert_eyes_spv, eyes, true), stars_frag_ = cuts.lean ? shader(gpu, stars_frag_eyes_lean_spv, false) : shader(gpu, stars_frag_spv, stars_frag_eyes_spv, eyes, false), stars_ = make(stars_vert_, stars_frag_, {&b, 1, a, 3}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Added);
     }
     {
         const SDL_GPUVertexBufferDescription b{0, sizeof(ParticleVertex), SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
@@ -286,13 +340,13 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
 
 SceneRenderer::~SceneRenderer() {
     for (const auto* all : {&meshes_, &movers_}) for (const auto& [key, p] : *all) SDL_ReleaseGPUGraphicsPipeline(device_, p);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_}) SDL_ReleaseGPUShader(device_, s);
-    for (SDL_GPUShader* s : {card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* s : {globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : samples_) if (t) SDL_ReleaseGPUTexture(device_, t);
     if (unsampled_) SDL_ReleaseGPUGraphicsPipeline(device_, unsampled_), SDL_ReleaseGPUShader(device_, unsampled_frag_);
     for (SDL_GPUTexture* t : {cloud_map_, nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, around_map_, around_depth_, baked_}) SDL_ReleaseGPUTexture(device_, t);
@@ -1214,6 +1268,41 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     if (!early) ground();
     rocks();
     if (!(without & (Plants | Cards))) cards();
+    // Planets seen from afar: behind all that is near, before space; then their air, over it.
+    std::vector<std::pair<BallBlock, GlobeBlock>> far_off;
+    std::array<SunBlock, 3> suns{};
+    const int sun_count = suns_of(sky_is_, suns);
+    if (!(without & Heaven)) {
+        const Vec3 from = (views.eye[0] + views.eye[eyes_ - 1]) * 0.5f;
+        const float out = above_air(sky_is_, eye_), pixel = 1.5f / (std::abs(scene.view.projection[5]) * float(part.h));
+        std::vector<const Globe*> order;
+        for (const Globe& g : globes) if (g.radius > 0) order.push_back(&g);
+        const auto away = [&](const Globe* g) { return gt3r::render::length(Vec3{g->at[0], g->at[1], g->at[2]} - from) - g->radius; };
+        std::sort(order.begin(), order.end(), [&](const Globe* a, const Globe* b) { return away(a) > away(b); });
+        for (const Globe* const g : order) {
+            const float high = away(g), own = std::clamp((high - 2000) / 1500, 0.f, 1.f), far = std::clamp((high - 5e4f) / 1e5f, 0.f, 1.f), farther = std::clamp((high - 3e5f) / 6e5f, 0.f, 1.f);
+            const bool nearest = std::hypot(g->at[0] - sky_is_.planet[0], g->at[1] - sky_is_.planet[1], g->at[2] - sky_is_.planet[2]) < g->radius * 0.1f;
+            auto& [ball, b] = far_off.emplace_back();
+            set(ball.at, {g->at[0], g->at[1], g->at[2]}, g->radius), set(ball.how, {1, 0, pixel}, 0), set(b.at, {g->at[0], g->at[1], g->at[2]}, g->radius);
+            set(b.to_sun, {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}, g->strength);
+            set(b.air, {std::lerp(std::lerp(1.08f, 1.03f, own), 1.01f, far), std::max(std::lerp(g->air[0], g->air[1], farther), 1e-3f) / 12.5f, g->air[2]}, g->air[3]);
+            b.upper = g->upper, b.upper_how = g->upper_how, b.color = g->color, b.solar = g->solar, b.horizon = g->horizon, b.gradient = g->gradient, b.average = g->average, b.palette = g->palette;
+            b.sea = g->sea, b.cloud = g->cloud, b.cloud_power = g->cloud_power, b.cloud_color = g->cloud_color, b.cloud_color[3] = std::numbers::pi_v<float> / std::max(sun_is_.strength, 1e-3f), b.flow = g->flow;
+            std::copy_n(suns[0].aside, 4, b.space[0]), std::copy_n(suns[0].toward, 4, b.space[1]), std::copy_n(suns[0].away, 4, b.space[2]), std::copy_n(suns[0].shine, 4, b.sun_shine), b.sun_shine[3] = suns[0].to[3];
+            b.space[1][3] = sky_is_.space[1][3];
+            set(b.how, {g->gas ? 1.f : 0.f, out, nearest ? 1.f : 0.f}, nearest ? g->fog[2] * std::clamp((high - 1e4f) / 1e4f, 0.f, 1.f) : g->fog[2]);
+            Resources::Texture t[5];
+            for (std::size_t k = 0; k < 3; k++) t[k] = resources.texture(g->gas ? g->bands[k] : g->pictures[k]);
+            for (std::size_t k = 3; k < 5; k++) t[k] = resources.texture(g->pictures[k]);
+            if (!t[0].texture || !t[1].texture || !t[2].texture || !t[3].texture || !t[4].texture) { left_out++; continue; }
+            SDL_BindGPUGraphicsPipeline(pass, globe_);
+            bind(t[0], t[1], {}, {}, 9);
+            const SDL_GPUTextureSamplerBinding more[] = {{t[2].texture, sampler_}, {film_, clamped_}, {t[3].texture, sampler_}, {t[4].texture, sampler_}};
+            SDL_BindGPUFragmentSamplers(pass, 9, more, 4);
+            SDL_PushGPUVertexUniformData(cmd, 1, &ball, sizeof ball), SDL_PushGPUFragmentUniformData(cmd, 1, &b, sizeof b);
+            SDL_DrawGPUPrimitives(pass, 96, 1, 0, 0), work.draws++, work.triangles += 32, drawn++;
+        }
+    }
     if (sky_is_.known && !(without & Heaven)) { // last: only where nothing stands before it
         CornersBlock corners{};
         const auto row = [](const View& v, std::size_t r) { return Vec3{v.view[r], v.view[4 + r], v.view[8 + r]}; };
@@ -1227,21 +1316,21 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         bind({}, {});
         const SDL_GPUTextureSamplerBinding maps[] = {{cloud_map_, clamped_}, {nebula_map_, clamped_}};
         SDL_BindGPUFragmentSamplers(pass, 0, maps, 2);
-        SpaceBlock space{{}, sky_is_.space, sky_is_.clouds.axis, {}};
+        SpaceBlock space{{}, {}, sky_is_.clouds.axis, {}};
+        std::copy(suns.begin(), suns.end(), space.suns);
         for (std::size_t k = 0; k < 3; k++) {
             const auto& f = sky_is_.nebulae.frame[k];
             const Vec3 a = gt3r::render::normalize({f[0], f[1], f[2]});
             space.far[k] = {a.x, a.y, a.z, nebula_frame_ ? 1.f : 0.f};
         }
         space.cloud_axis[0][3] = clouded_ ? kCloudReach : 0;
-        set(space.to_sun, {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}, 0);
         const float larger = std::clamp(1080.f / float(part.h), 0.5f, 2.f); // (stars, where a pixel is wider)
-        space.space[0][3] = 0.5f / (larger * larger);
+        set(space.how, {0.5f / (larger * larger), std::max(sky_is_.space[1][3], 1e-3f), float(sun_count)}, 0);
         SDL_PushGPUFragmentUniformData(cmd, 1, &space, sizeof space);
         SDL_PushGPUVertexUniformData(cmd, 1, &corners, sizeof corners);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0), work.draws++;
         if (SDL_GPUBuffer* const places = starry_ && scene.stars.places && scene.stars.side && scene.stars.side * 20 <= scene.stars.count ? resources.buffer(scene.stars.places) : nullptr) {
-            StarsBlock b{scene.stars.turned, {0.0608f * larger, float(part.h) / float(part.w), std::max(1.f, float(part.h) / 1080), light.eye[0][3]}};
+            StarsBlock b{scene.stars.turned, {larger, float(part.h) / float(part.w), std::max(1.f, float(part.h) / 1080), light.eye[0][3]}};
             SDL_BindGPUGraphicsPipeline(pass, stars_);
             SDL_PushGPUVertexUniformData(cmd, 1, &b, sizeof b);
             float widest = 0; // (a side is seen about 0.65 to each way)
@@ -1256,6 +1345,33 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
                 SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
                 SDL_DrawGPUPrimitives(pass, 6, scene.stars.side, 0, 0), work.draws++, work.triangles += 2 * scene.stars.side;
             }
+            for (const Stars& n : scene.neighbors) if (const SDL_GPUBufferBinding from{resources.buffer(n.places), 0}; from.buffer) {
+                b.turned = n.turned;
+                SDL_PushGPUVertexUniformData(cmd, 1, &b, sizeof b);
+                SDL_BindGPUVertexBuffers(pass, 0, &from, 1);
+                SDL_DrawGPUPrimitives(pass, 6, n.count, 0, 0), work.draws++;
+            }
+        }
+        for (auto& [ball, b] : far_off) if (b.how[1] > 0) {
+            SDL_BindGPUGraphicsPipeline(pass, globe_air_);
+            bind({}, {});
+            ball.how[0] = b.air[0], ball.how[1] = 1;
+            SDL_PushGPUVertexUniformData(cmd, 1, &ball, sizeof ball), SDL_PushGPUFragmentUniformData(cmd, 1, &b, sizeof b);
+            SDL_DrawGPUPrimitives(pass, 96, 1, 0, 0), work.draws++, work.triangles += 32;
+        }
+        for (const Ring& r : rings) {
+            RingPlaceBlock place{};
+            RingBlock b{{}, {}, {}, r.size, r.how, {r.color[0], r.color[1]}, {}};
+            set(place.at, {r.at[0], r.at[1], r.at[2]}, 0), set(place.up, {r.up[0], r.up[1], r.up[2]}, 0), set(place.size, {r.size[0], r.size[1], 0}, 0);
+            set(b.at, {r.at[0], r.at[1], r.at[2]}, r.radius), set(b.axis, {r.up[0], r.up[1], r.up[2]}, 0), set(b.to_sun, {sky_is_.sun[0], sky_is_.sun[1], sky_is_.sun[2]}, 0);
+            const Vec3 to = gt3r::render::normalize(Vec3{r.at[0], r.at[1], r.at[2]} - eye), towards{suns[0].to[0], suns[0].to[1], suns[0].to[2]};
+            const float c = gt3r::render::dot(to, towards), share = std::pow(std::abs(c), std::max(sky_is_.space[1][3], 1e-3f));
+            for (int k = 0; k < 3; k++) b.space[k] = std::lerp(suns[0].aside[k], c > 0 ? suns[0].toward[k] : suns[0].away[k], share);
+            b.space[3] = 0.6f; // (as of a planet that far: Globe::fog)
+            SDL_BindGPUGraphicsPipeline(pass, rings_);
+            bind({}, {});
+            SDL_PushGPUVertexUniformData(cmd, 1, &place, sizeof place), SDL_PushGPUFragmentUniformData(cmd, 1, &b, sizeof b);
+            SDL_DrawGPUPrimitives(pass, 576, 1, 0, 0), work.draws++, work.triangles += 192;
         }
     }
     bound = nullptr;
