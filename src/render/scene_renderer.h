@@ -184,7 +184,7 @@ private:
     Plan shadow_plans_[3];
     SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr;
     SDL_GPUGraphicsPipeline *particles_ = nullptr, *added_ = nullptr;
-    SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr;
+    SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr, *ghost_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* lines_ = nullptr;
     SDL_GPUBuffer* particle_buffer_ = nullptr;
     SDL_GPUTransferBuffer* particles_up_ = nullptr;

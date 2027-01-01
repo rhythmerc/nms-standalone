@@ -53,6 +53,9 @@
 #include "render/shaders/compiled/particles_frag_eyes_lean.h"
 #include "render/shaders/compiled/particles_vert.h"
 #include "render/shaders/compiled/particles_vert_eyes.h"
+#include "render/shaders/compiled/ghost_frag.h"
+#include "render/shaders/compiled/ghost_frag_eyes.h"
+#include "render/shaders/compiled/ghost_frag_eyes_lean.h"
 #include "render/shaders/compiled/line_frag.h"
 #include "render/shaders/compiled/line_frag_eyes.h"
 #include "render/shaders/compiled/line_frag_eyes_lean.h"
@@ -225,6 +228,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         particles_vert_ = shader(gpu, particles_vert_spv, particles_vert_eyes_spv, eyes, true, 0, 0, 3), particles_frag_ = cuts.lean ? shader(gpu, particles_frag_eyes_lean_spv, false) : shader(gpu, particles_frag_spv, particles_frag_eyes_spv, eyes, false);
         particles_ = make(particles_vert_, particles_frag_, {&b, 1, a, 6}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, true), added_ = make(particles_vert_, particles_frag_, {&b, 1, a, 6}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Added, true);
         line_vert_ = shader(gpu, line_vert_spv, line_vert_eyes_spv, eyes, true), line_frag_ = cuts.lean ? shader(gpu, line_frag_eyes_lean_spv, false, 0, 13) : shader(gpu, line_frag_spv, line_frag_eyes_spv, eyes, false, 0, 13);
+        ghost_frag_ = cuts.lean ? shader(gpu, ghost_frag_eyes_lean_spv, false, 0, 12) : shader(gpu, ghost_frag_spv, ghost_frag_eyes_spv, eyes, false, 0, 12);
         lines_ = make(line_vert_, line_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Added, true);
     }
     clouds_vert_ = shader(gpu, clouds_vert_spv, true, 0, 0, 0), clouds_frag_ = shader(gpu, clouds_frag_spv, false, 0, 6, 1), space_frag_ = shader(gpu, space_frag_spv, false, 0, 1, 1);
@@ -345,7 +349,7 @@ SceneRenderer::~SceneRenderer() {
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
-    for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_, ghost_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUShader* s : {globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : samples_) if (t) SDL_ReleaseGPUTexture(device_, t);
     if (unsampled_) SDL_ReleaseGPUGraphicsPipeline(device_, unsampled_), SDL_ReleaseGPUShader(device_, unsampled_frag_);
@@ -362,6 +366,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     if (way != Item::Solid) for (auto& c : color) {
         c.blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, 0, true, false, 0, 0}; // (alpha: the depth of what is solid stays)
     }
+    if (way == Item::Ghost) color[0].blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_CONSTANT_COLOR, color[0].blend_state.alpha_blend_op = SDL_GPU_BLENDOP_SUBTRACT; // (the depth behind it below 0, and a little less: laid over it, as light.glsl's laid_depth has it. It is drawn once a pixel.)
     if (way == Item::Added && depthless) { // (its alpha: light.glsl, laid_depth)
         color[0].blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_MIN, 0, true, false, 0, 0};
         color[1].blend_state = {SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, SDL_GPU_BLENDFACTOR_ZERO, SDL_GPU_BLENDFACTOR_ONE, SDL_GPU_BLENDOP_ADD, 0, true, false, 0, 0};
@@ -375,7 +380,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.enable_depth_clip = true;
     info.depth_stencil_state.compare_op = shadow ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
-    info.depth_stencil_state.enable_depth_test = !depthless, info.depth_stencil_state.enable_depth_write = way == Item::Solid;
+    info.depth_stencil_state.enable_depth_test = !depthless, info.depth_stencil_state.enable_depth_write = way == Item::Solid || way == Item::Ghost;
     info.target_info.color_target_descriptions = color, info.target_info.num_color_targets = shadow ? 0 : to != SDL_GPU_TEXTUREFORMAT_INVALID ? 1 : depthless || cuts_.lean ? 2 : 3; // (without a depth picture: the particles' pass)
     if (when == Depth::First) for (auto& c : color) c.blend_state = {}, c.blend_state.enable_color_write_mask = true;
     if (when == Depth::After) info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_EQUAL, info.depth_stencil_state.enable_depth_write = false;
@@ -393,7 +398,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
 SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind, int shadow, Item::Way way, Depth when, bool dark) {
     dark = dark && mesh_dark_frag_ && !shadow;
     const bool cast = shadow && kind == Kind::One; // (of its buffers only that of the places counts)
-    SDL_GPUGraphicsPipeline*& p = meshes_[{cast ? 0 : mesh.stride, cast ? 0 : mesh.frame_at, cast ? 0 : mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + 32u * std::uint32_t(when) + 256u * dark}];
+    SDL_GPUGraphicsPipeline*& p = meshes_[{cast ? 0 : mesh.stride, cast ? 0 : mesh.frame_at, cast ? 0 : mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + (way == Item::Ghost ? 512u : 0u) + 32u * std::uint32_t(when) + 256u * dark}];
     if (p) return p;
     // Buffers: its places, the rest of each corner (not to cast), and where the copies are (plants have that from elsewhere).
     const Uint32 last = cast ? 1 : 2;
@@ -409,7 +414,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kin
         buffers.push_back(copies), a.push_back({6, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0});
         for (Uint32 k = 1; k < 4; k++) a.push_back({6 + k, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16 * k});
     }
-    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
+    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : way == Item::Ghost ? ghost_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
 }
 
 EyeViews SceneRenderer::views(const Scene& scene) {
@@ -1063,7 +1068,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         std::ranges::stable_sort(solid, {}, &std::pair<float, const Item*>::first); // (parts at the same distance keep their order, whatever else is seen)
         for (const auto& [away, i] : solid) of[0].push_back(wanted(*i));
-        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i)) open.emplace_back(-far(i), &i); }
+        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i)) open.emplace_back(i.way == Item::Ghost ? -1e9f : -far(i), &i);
+        }
         std::ranges::stable_sort(open, {}, &std::pair<float, const Item*>::first);
         for (const auto& [away, i] : open) of[2].push_back(wanted(*i));
         first = plan(of[0], By::Look, scene, resources), others = plan(of[1], By::Look, scene, resources), over_them = plan(of[2], By::Order, scene, resources);
@@ -1175,6 +1181,10 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         } else {
             const auto normal = resources.texture(m.normal), masks = resources.texture(m.masks);
             bind(base, normal, masks, {}, 12);
+            if (i.way == Item::Ghost) {
+                const std::array<std::array<float, 4>, 5> ghost{{{m.tint[0], m.tint[1], m.tint[2], base.texture ? 1.f : 0.f}, m.ghost, m.ghost_color, m.ghost_own, {float(width_), float(height_), 1 / float(width_), 1 / float(height_)}}};
+                SDL_PushGPUFragmentUniformData(cmd, 1, &ghost, sizeof ghost);
+            } else {
             SurfaceBlock surface{};
             surface.kinds[3] = lit_by, surface.kinds[0] = m.layers, surface.kinds[1] = masks.texture ? unsigned(m.through()) : 0, surface.kinds[2] = (masks.texture && m.flags & Material::kMetal ? 1u : 0u) | (many && m.upright() ? 2u : 0u);
             surface.ground[0][3] = m.how[3], surface.ground[1][3] = m.more[3];
@@ -1186,6 +1196,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             surface.past = m.past, surface.fade[0] = float(i.fade) * 3 / 255 - 2;
             if (grass) for (int k = 0; k < 2; k++) rgb(sky_is_.ground.palette[std::size_t(1 + 2 * k)], surface.ground[k]);
             SDL_PushGPUFragmentUniformData(cmd, 1, &surface, sizeof surface);
+            }
         }
         const bool cast = when == Depth::First && copies && !i.bone_rows; // (mesh_pipeline)
         const SDL_GPUBufferBinding there{rows_there_.buffer, 0}, v[] = {{places, 0}, cast ? there : SDL_GPUBufferBinding{vertices, 0}, there}, x{indices, 0};
@@ -1379,7 +1390,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
     }
     bound = nullptr;
-    for (const Copies& c : over_them) mesh(*c.item, nullptr, Depth::Both, &c);
+    if (std::ranges::any_of(over_them, [](const Copies& c) { return c.item->way == Item::Ghost; })) { // (only what is in front of them shows)
+        SDL_SetGPUBlendConstants(pass, {0, 0, 0, -1e-4f});
+        for (const Depth when : {Depth::First, Depth::After}) for (const Copies& c : over_them) if (c.item->way == Item::Ghost) mesh(*c.item, nullptr, when, &c);
+    }
+    for (const Copies& c : over_them) if (c.item->way != Item::Ghost) mesh(*c.item, nullptr, Depth::Both, &c);
     SDL_EndGPURenderPass(pass);
     if (cuts_.msaa > 1) {
         dt.texture = depth_, dt.load_op = SDL_GPU_LOADOP_DONT_CARE, dt.store_op = SDL_GPU_STOREOP_STORE;

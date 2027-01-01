@@ -36,6 +36,7 @@ struct Material {
     float around() const { return variant >> 25 & 1 && !hashed() ? how[1] / 3.14159265f : 0; } // of a particle: how much what is all round lights it
     bool whole = false;  // it has no holes: its picture's alpha is something else (where fur grows, paint), not where there is none
     std::array<float, 4> past{}; // what is farther along this direction than its w is not there (hands end at the wrist, what is called or teleported comes bit by bit); all 0: nothing is
+    std::array<float, 4> ghost{}, ghost_own{}, ghost_color{}; // how it looks as what is not there yet (shaders/ghost.frag); the last's w 0: it is not that
     bool shines = false; // of the class of lamps and signs that is laid over what is behind it; the others that shine are added to it
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
@@ -71,7 +72,7 @@ struct Item {
     std::uint32_t count = 0;      // indices; for the ground vertices, three a triangle
     bool wide = false;            // 32-bit indices
     Address material = 0;
-    enum Way : std::uint8_t { Solid, Added, Through, Light } way = Solid; // how it is put over what is behind it
+    enum Way : std::uint8_t { Solid, Added, Through, Light, Ghost } way = Solid; // how it is put over what is behind it
     std::array<float, 4> times{1, 1, 1, 1}; // its color, by the values the engine gives the piece (light, not as shown)
     bool gas = false;             // of Scene::globes: it has no ground
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known

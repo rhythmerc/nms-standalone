@@ -63,7 +63,7 @@ bool wanted(const List& l) {
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
     return l.kind == List::Ground ? l.context == "LIT_DEFER_STC_T_SPLIT" || l.context == "LIT_DEF_F_STC_T_SPLIT" || l.context == "LIT_DEFER_TESS" || l.context == "LIT_DEFER" || l.rocks()
-                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD" || l.context == "LIT_FRWD_REFR"; // (the last two: glass, the last in VR and where the engine has no MBOIT)
+                    : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "LIT_FORWARD_WITH_MASK" || l.context == "MBOIT_LIT_FWD" || l.context == "LIT_FRWD_REFR"; // (the last two: glass, the last in VR and where the engine has no MBOIT)
 }
 
 bool nothing_of(const Item& i, const Scene& scene) {
@@ -447,6 +447,10 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         for (const Item& i : part.meshes) if (std::none_of(to.begin(), to.end(), [&](const Item& o) { return o.material == i.material; })) to.push_back(i);
         return;
     }
+    if (list.context == "LIT_FORWARD_WITH_MASK") {
+        for (Item& i : part.meshes) if (f.materials.at(i.material).ghost_color[3] > 0) i.way = Item::Ghost, f.over.push_back(i);
+        return;
+    }
     if (list.context == "LIT_FORWARD" || list.context == "MBOIT_LIT_FWD" || list.context == "LIT_FRWD_REFR") {
         for (Item& i : part.meshes) {
             i.way = list.context != "LIT_FORWARD" ? Item::Through : f.materials.at(i.material).shines ? Item::Light : Item::Added;
@@ -533,6 +537,9 @@ Material material_of(const Memory& memory, Address at) {
             const auto which = memory.get<std::uint64_t>(c);
             if (name == "gMaterialParamsVec4") f.values.push_back({c + 0x10, &Material::how});
             if (name == "gMaterialParams2Vec4") f.values.push_back({c + 0x10, &Material::more});
+            if (name == "gMaterialSFXVec4") f.values.push_back({c + 0x10, &Material::ghost});
+            if (name == "gMaterialSFX2Vec4") f.values.push_back({c + 0x10, &Material::ghost_own});
+            if (name == "gMaterialSFXColVec4") f.values.push_back({c + 0x10, &Material::ghost_color});
             if (name == "gDissolveDataVec4") f.values.push_back({c + 0x10, &Material::past});
             if (name == "gUVScrollStepVec4") f.values.push_back({c + 0x10, &Material::scroll});
             if (which == kTint) f.values.push_back({c + 0x10, &Material::tint});
