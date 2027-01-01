@@ -1734,7 +1734,8 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
     const auto left_out_too = [&](const Item& i) { return without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - views.eye[0]) < 6; }; // (as draw() has it)
     for (const Item& i : scene.meshes) if (i.count && fine_.contains(&i) && moved(i, scene) && !left_out_too(i) && resources.buffer(i.mesh.vertices) && resources.buffer(i.mesh.places) && resources.buffer(i.mesh.indices)) all.push_back(&i);
     moving = int(all.size());
-    const bool sways = cuts_.sway > 0 && !(without & Plants) && !scene.many.empty();
+    const float sway = cuts_.sway * (1 - 0.75f * less); // (where even the smallest size is too much: those farther off are softer)
+    const bool sways = sway > 0 && !(without & Plants) && !scene.many.empty();
     if (all.empty() && !sways) return;
     work.passes += 2;
     temporal.by_cells = cuts_.moving_parts;
@@ -1762,11 +1763,12 @@ void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resour
             SDL_GPUBuffer* const more[] = {resources.buffer(m.which), resources.buffer(m.numbers)};
             const auto f = fine_.find(&m.item);
             const Resources::Simpler s = f != fine_.end() && f->second ? resources.simpler(m.item, f->second) : Resources::Simpler{};
-            if (s.known && !s.count) continue;
+            // (`nearest` is how large it looks: none is nearer than half of `widest` over that, as they differ up to twofold in size)
+            if ((s.known && !s.count) || (m.seen && m.nearest > 0 && m.widest > m.nearest * 2 * sway)) continue;
             SDL_GPUBuffer *const places = resources.buffer(m.item.mesh.places), *const indices = s.known ? s.indices : resources.buffer(m.item.mesh.indices), *const arguments = resources.buffer(m.arguments);
             if (!m.item.count || !more[0] || !more[1] || !places || !indices || !arguments) continue;
             if (SDL_GPUGraphicsPipeline* const p = mover_pipeline(m.item.mesh, false, true); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
-            const MoverBlock block{m.item.world, {m.moved[0], m.moved[1], m.moved[2], cuts_.sway}, {m.numbers_at / 4, 0, 0, 0}};
+            const MoverBlock block{m.item.world, {m.moved[0], m.moved[1], m.moved[2], sway}, {m.numbers_at / 4, 0, 0, 0}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
             const SDL_GPUBufferBinding v{places, 0}, x{indices, 0};
