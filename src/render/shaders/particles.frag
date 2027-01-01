@@ -9,7 +9,9 @@ layout(location = 3) in vec3 v_lamps;
 layout(location = 4) flat in vec4 v_color;
 layout(location = 5) flat in vec4 v_how;
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
-#ifdef EYES
+#ifdef HALF // half as many pixels a side, in a picture of their own (smoke.frag lays it over the scene)
+#define AT_PIXEL ivec3(ivec2(gl_FragCoord.xy) * 2, gl_ViewIndex)
+#elif defined(EYES)
 #define AT_PIXEL ivec3(gl_FragCoord.xy, gl_ViewIndex)
 #else
 #define AT_PIXEL ivec2(gl_FragCoord.xy)

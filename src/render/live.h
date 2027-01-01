@@ -125,6 +125,10 @@ private:
         double ms = 0;
         int n = 0;
         std::vector<std::pair<std::string, std::pair<double, int>>> by_part;
+        // "mixed=<rounds>" alone on the first line: the lines in turns of eight frames each, so that what goes on in the scene is the same for all.
+        int rounds = 0;
+        std::array<int, 64> whose{}; // by a frame's number: which line counts it, or -1
+        std::vector<std::vector<float>> each;
     } tune_;
     const Tune::Line* tune(); // at a frame's begin
     std::string up_; // whose shaders the upscaler has: Tune::Line::up

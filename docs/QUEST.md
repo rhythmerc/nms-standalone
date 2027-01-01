@@ -21,6 +21,8 @@ layers, and at smaller sizes, about 10 seconds each (4.5 minutes); `--still` kee
 
 How to read it:
 
+- A tune file that begins with `mixed=<rounds>` takes its lines in turns of eight frames each, so that what goes on in the scene is the same for all: the same settings one after another differed by up to 5 ms. (Not for lines of different sizes.)
+- What each pass takes, by the GPU itself: `adb shell ovrgpuprofiler -e` before the game starts, then `ovrgpuprofiler -v -t0.15`, and `-d` at the end.
 - Compare at the same clock: `tools/quest/pin.sh on` holds it and says whether it holds, `check` looks again, `off` lets go. On the charger a pinned level alone does not (the charging boost: 599 to 640 MHz at level 5), and times come out up to 7% better there than on the battery. A line has the GPU's clock and the frame's cycles (time x clock); the sweep ends with the whole frame again, to show whether the headset grew warm.
 - `by its parts` puts each part in a command buffer of its own. They cannot overlap then, so their sum is more than the whole frame's time.
 - Without one layer, what is behind it is drawn instead: the savings of single layers do not add up to the scene's. `only ...` and `an empty scene` give the other side.
@@ -120,6 +122,8 @@ with half the fragments for one of their eyes: their time is triangles. What the
 
 The first round, the usual spot at 0.5 (all in `quest`):
 
+- 2.0 ms at the wreck (33.6 to 31.6): **large things near by before the ground** (`walls=0.3`): the depth of what has no holes and is that large for its distance is drawn first of all. Indoors the ground and much else is behind it. The picture is the same to the bit.
+- 1.7 ms there: **smoke at half the size** (`smoke=0.1`): large particles that only cover what is behind them are drawn into a picture of their own, half as large a side, and laid over the scene by its depth (`smoke.frag`). Sparks, weather and what shines by itself stay as they are. Our own times had particles at 3 ms; the headset's profiler says 5.5.
 - 1.6 to 2 ms: **the nearest first** (`nearest-first`): the ground before all else, then the objects whose textures have no holes, each once; only what has holes has its depth drawn first. More than 9 in 10 of the objects'
   textures have none (`scene/holes.h`). Either half alone gains nothing, or loses.
 - 0.4 to 0.5 ms: the ground with an index buffer (the engine's `render/weld.h`); the game's has none.

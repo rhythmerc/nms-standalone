@@ -331,6 +331,7 @@ const Live::Tune::Line* Live::tune() {
         t = {}, t.changed = when;
         std::ifstream in(file);
         for (std::string line; std::getline(in, line);) {
+            if (line.starts_with("mixed=")) { t.rounds = std::atoi(line.c_str() + 6), t.whose.fill(-1); continue; }
             Tune::Line l{line};
             std::istringstream words(line);
             for (std::string w; words >> w;) {
@@ -353,6 +354,22 @@ const Live::Tune::Line* Live::tune() {
         }
     }
     if (t.at >= t.lines.size()) return nullptr;
+    if (t.rounds) {
+        constexpr int kTurn = 8, kSettles = 2; // frames
+        const int which = t.frames / kTurn % int(t.lines.size()), last = t.rounds * kTurn * int(t.lines.size());
+        t.each.resize(t.lines.size());
+        t.whose[frame_ % 64] = t.frames >= last || t.frames % kTurn < kSettles ? -1 : which;
+        if (t.frames++ < last + 16) return &t.lines[std::size_t(which)]; // (the times come some frames later)
+        for (std::size_t k = 0; k < t.lines.size(); k++) {
+            auto& v = t.each[k];
+            std::ranges::sort(v);
+            double sum = 0;
+            for (const float x : v) sum += double(x);
+            std::fprintf(stderr, "tune: mixed, card %6.2f ms, the middle one %6.2f, of %zu: %s\n", v.empty() ? 0.0 : sum / double(v.size()), v.empty() ? 0.0 : double(v[v.size() / 2]), v.size(), t.lines[k].text.c_str());
+        }
+        std::fprintf(stderr, "tune: done\n"), t.at = t.lines.size(), t.rounds = 0;
+        return nullptr;
+    }
     const Uint64 now = SDL_GetTicksNS();
     const int begin = 40 + t.lines[t.at].wait;
     if (t.frames++ == begin) t.counts = frame_, t.from = now;
@@ -644,6 +661,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     const bool in_parts = tuned && tuned->parts;
     timer_.time(cmd, Uint64(in_parts ? 0 : std::lround(share * 1000)) << 32 | (frame_ & 0xffffff)); // (from here to its end)
     try {
+        if (renderer_ && cuts != cuts_ && SceneRenderer::alike(cuts, cuts_)) renderer_->use(cuts_ = cuts);
         if (renderer_ && cuts != cuts_ && frame.sky) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset();
         if (!renderer_ || most_w != w_ || most_h != h_ || format != format_) {
             w_ = most_w, h_ = most_h, format_ = format;
@@ -821,6 +839,7 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             card_ += std::uint64_t(t.ms * 1e6), card_count_++;
             if (!(std::uint32_t(t.tag >> 24) & 255)) dev_.card += (float(t.ms) - dev_.card) / 16;
             const std::uint32_t part = std::uint32_t(t.tag >> 24) & 255;
+            if (tune_.rounds && !part) if (const int w = tune_.whose[(t.tag & 0xffffff) % 64]; w >= 0) tune_.each[std::size_t(w)].push_back(float(t.ms));
             if (tune_.counts && std::uint32_t(t.tag & 0xffffff) >= (tune_.counts & 0xffffff)) {
                 tune_.ms += t.ms, tune_.n += !part;
                 if (part < tune_.by_part.size()) tune_.by_part[part].second.first += t.ms, tune_.by_part[part].second.second++;

@@ -58,6 +58,7 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
+    float smoke = 0;            // with lean: particles that only cover what is behind them (smoke, dust) at half the size a side, from this share of half the picture's height on for half of one; 0: none
     float walls = 0;            // with nearest_first: the depth of what has no holes and looks this large (its radius over how far off it is) before the ground; 0: of nothing
     float grass = 0.7f;         // the share of far grass that is left out while the GPU cannot keep up (SceneRenderer::less)
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
@@ -72,6 +73,12 @@ public:
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
+    // Whether one can go over to other cuts as it is, and that.
+    static bool alike(Cuts a, const Cuts& b) {
+        a.walls = b.walls, a.smoke = b.smoke, a.grass = b.grass, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        return a == b;
+    }
+    void use(const Cuts& cuts) { cuts_ = cuts; }
     static gt3r::render::EyeViews views(const Scene& scene); // without jitter
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
     // `part`: of `color`. `views`: what is drawn from, with jitter.
@@ -214,15 +221,17 @@ private:
     int cloud_last_ = 0, cloud_from_ = 0; // which of cloud_maps_ is whole, the other is drawn from it; which of cloud_shown_ is turning into the other meanwhile
     std::vector<std::array<float, 4>> rows_; // the scene's bones, then where the copies are
     Plan shadow_plans_[3];
-    SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr, *decal_vert_ = nullptr, *decal_frag_ = nullptr;
+    SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr, *particles_half_frag_ = nullptr, *smoke_frag_ = nullptr, *decal_vert_ = nullptr, *decal_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* decals_ = nullptr;
-    SDL_GPUGraphicsPipeline *particles_ = nullptr, *added_ = nullptr;
+    SDL_GPUGraphicsPipeline *particles_ = nullptr, *added_ = nullptr, *half_ = nullptr, *smoke_ = nullptr; // half_: for half_picture_; smoke_: that over the scene
     SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr, *ghost_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* lines_ = nullptr;
     SDL_GPUBuffer* particle_buffer_ = nullptr;
     SDL_GPUTransferBuffer* particles_up_ = nullptr;
     std::uint32_t particles_room_ = 0; // bytes
-    struct Run { std::uint64_t picture; bool added; std::uint32_t first, count; };
+    struct Run { std::uint64_t picture; bool added, half; std::uint32_t first, count; };
+    SDL_GPUTexture* half_picture_ = nullptr;
+    std::array<float, 4> half_box_{}; // where in the picture there is any: -1..1, up
     std::vector<Run> runs_; // of particles with one picture, the farthest first
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
