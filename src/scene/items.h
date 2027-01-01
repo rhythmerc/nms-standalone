@@ -37,19 +37,20 @@ struct Material {
     bool whole = false;  // it has no holes: its picture's alpha is something else (where fur grows, paint), not where there is none
     std::array<float, 4> past{}; // what is farther along this direction than its w is not there (hands end at the wrist, what is called or teleported comes bit by bit); all 0: nothing is
     std::array<float, 4> ghost{}, ghost_own{}, ghost_color{}; // how it looks as what is not there yet (shaders/ghost.frag); the last's w 0: it is not that
+    bool decal = false;  // a picture thrown from a box on what stands in it (shaders/decal.frag)
     bool shines = false; // of the class of lamps and signs that is laid over what is behind it; the others that shine are added to it
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
     std::array<float, 4> how{1, 0.5f, 0, 0}, more{};               // rough, how much it mirrors, metal, how much light goes through; how much it glows
     // What its masks' second channel is, metal or how much light goes through (plants, crystals), and whether its normals are drawn towards its upright (grass).
     // Then what its mesh's shader does, also where `variant` is a hash: takes the vertices' colors, steps through its picture's parts, slides over it.
-    enum Flags : unsigned { kMetal = 2, kThrough = 4, kColors = 1024, kSteps = 32768, kSlides = 65536 };
+    enum Flags : unsigned { kMetal = 2, kThrough = 4, kColors = 1024, kSteps = 32768, kSlides = 65536, kOwnSurface = 1 << 26 }; // (the last: of a decal: how rough and metal it is comes with it)
     unsigned flags = kMetal;                                       // the engine's numbers for these; without any of them it has the masks' as metal
     bool ground_tinted() const { return hashed() ? variant == kGroundTinted : variant >> 55 & 1; }
     bool upright() const { return hashed() ? variant == kGroundTinted || variant == 0x3a6ce5ddee08aa2c : (variant >> 57 & 1) && (variant >> 2 & 1); }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
     // Of the display and the menus: whether its alpha counts, whether that is its picture's, whether `tint`'s fades it, and whether it says how much of what is behind shows instead.
-    enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kParts = 32, kInverse = 64 }; // (kParts: `past` counts)
+    enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kClear = 16, kParts = 32, kInverse = 64 }; // (kParts: `past` counts)
     unsigned panel = 0;
     unsigned layers = 3;                                           // the lamps that light it (Lamp::layers)
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
@@ -73,7 +74,7 @@ struct Item {
     std::uint32_t count = 0;      // indices; for the ground vertices, three a triangle
     bool wide = false;            // 32-bit indices
     Address material = 0;
-    enum Way : std::uint8_t { Solid, Added, Through, Light, Ghost } way = Solid; // how it is put over what is behind it
+    enum Way : std::uint8_t { Solid, Added, Through, Light, Ghost, Decal } way = Solid; // how it is put over what is behind it
     std::array<float, 4> times{1, 1, 1, 1}; // its color, by the values the engine gives the piece (light, not as shown)
     bool gas = false;             // of Scene::globes: it has no ground
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known

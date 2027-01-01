@@ -62,7 +62,14 @@ bool Headset::next(NmsHeadset* to) {
     static const bool from_start = [this] { return dev_ = std::getenv("NMS_DEV") != nullptr; }();
     (void)from_start;
     const bool both = s.controls(0).stick && s.controls(1).stick;
-    if (both && !dev_held_) dev_ = !dev_;
+    // Both sticks: let go again, the panel; held, a tag.
+    const Uint64 now = SDL_GetTicksNS();
+    if (both && !dev_held_) dev_since_ = now;
+    if (both && dev_since_ && now - dev_since_ > 700'000'000) {
+        dev_since_ = 0, live().tag();
+        for (Shake& v : shakes_) v = {0.7f, 0, 0.15f};
+    }
+    if (!both && dev_held_ && dev_since_) dev_ = !dev_;
     dev_held_ = both;
     dev_pointer_ = {};
     if (dev_) dev_pointer_.on = s.pointer(dev_pointer_.u, dev_pointer_.v, dev_pointer_.down);

@@ -15,6 +15,7 @@
 #include <vulkan/vulkan_core.h>
 #include "textures.h"
 extern void* vulkan_host(const char* name);
+void player_go(const float at[3], const float facing[3]); // scene.c
 #define HOST(name) ({ static PFN_##name f; if (!f) f = (PFN_##name)vulkan_host(#name); f; })
 
 static VkDevice device;
@@ -357,7 +358,7 @@ void textures_before(VkQueue queue) {
 static VkQueue the_queue;
 static void before(void) { if (loading && the_queue) textures_before(the_queue); }
 void textures_start(VkDevice d, VkPhysicalDevice of, const NmsRender* r) {
-    static const NmsGame game = {looked_at, before};
+    static const NmsGame game = {looked_at, before, player_go};
     device = d, card = of, render = r;
     if (!render || !getenv("NMS_VR") || getenv("NMS_GAME_DRAWS") || getenv("NMS_ALL_TEXTURES") || getenv("NMS_SCENE") || getenv("NMS_PASSES")) return;
     views = mmap(NULL, VIEWS * sizeof(View), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);

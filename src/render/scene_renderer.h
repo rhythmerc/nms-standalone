@@ -132,7 +132,7 @@ private:
     void picture(); // of the sky, for the light it has now
     void draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time);
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
-    void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
+    void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const Plan& over, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
     SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both, bool dark = false); // shadow: 1 with holes, 2 without
     void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one: as far off, and as right here
     SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false, Depth when = Depth::Both); // once: a picture that is not an eye's, drawn once for both
@@ -200,7 +200,8 @@ private:
     int cloud_last_ = 0, cloud_from_ = 0; // which of cloud_maps_ is whole, the other is drawn from it; which of cloud_shown_ is turning into the other meanwhile
     std::vector<std::array<float, 4>> rows_; // the scene's bones, then where the copies are
     Plan shadow_plans_[3];
-    SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr;
+    SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr, *decal_vert_ = nullptr, *decal_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* decals_ = nullptr;
     SDL_GPUGraphicsPipeline *particles_ = nullptr, *added_ = nullptr;
     SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr, *ghost_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* lines_ = nullptr;

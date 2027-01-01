@@ -458,6 +458,9 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         }
         return;
     }
+    for (Item& i : part.meshes) if (f.materials.at(i.material).decal) { if (i.way = Item::Decal; !list.casts() && !list.around()) f.over.push_back(i); }
+    std::erase_if(part.meshes, [](const Item& i) { return i.way == Item::Decal; });
+    std::erase_if(part.many, [&](const Many& m) { return f.materials.at(m.item.material).decal; }); // (many of one decal, as in some buildings: not drawn yet)
     std::vector<Item>*meshes = &f.meshes, *grounds = &f.grounds;
     std::vector<Many>* many = &f.many;
     if (list.casts()) {
@@ -522,7 +525,8 @@ Material material_of(const Memory& memory, Address at) {
     memory.read(at + 0x1f8, &now.tables[0], 16), memory.read(at + 0x230, &now.tables[2], 16), memory.read(at + 0x268, &now.tables[4], 16);
     m.name = now.name.data();
     m.variant = memory.get<std::uint64_t>(at + 0x1d0);
-    m.shines = memory.get<std::uint8_t>(at + 0x1cf) == 0x13;
+    const auto kind = memory.get<std::uint8_t>(at + 0x1cf);
+    m.shines = kind == 0x13, m.decal = kind == 0x0c || kind == 0x0d;
     static thread_local std::unordered_map<Address, Shape> known;
     if (known.size() > 8192) known.clear();
     Shape& f = known[at];

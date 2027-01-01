@@ -15,7 +15,7 @@ set_target_properties(imgui PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_I
 
 set(DRAWS src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/capture.cpp src/scene/holes.cpp src/scene/shapes.cpp src/render/glow.cpp src/render/scene_renderer.cpp)
 if(NOT ANDROID)
-add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/dev_panel.cpp src/render/live.cpp src/render/galaxy.cpp src/render/panels.cpp src/render/sound.cpp src/render/learned.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/holes.cpp src/scene/shapes.cpp)
+add_library(nms_render SHARED src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/dev_panel.cpp src/render/live.cpp src/render/tags.cpp src/render/galaxy.cpp src/render/panels.cpp src/render/sound.cpp src/render/learned.cpp src/render/glow.cpp src/render/scene_renderer.cpp src/scene/items.cpp src/scene/lamps.cpp src/scene/sky.cpp src/scene/film.cpp src/scene/holes.cpp src/scene/shapes.cpp)
 target_include_directories(nms_render PRIVATE src)
 target_include_directories(nms_render SYSTEM PRIVATE third_party/vulkan)
 target_link_libraries(nms_render PRIVATE revisited::engine imgui)
@@ -33,7 +33,7 @@ endif()
 # The same in a headset, timed (src/tools/headset_view.cpp): the Quest app's libmain.so (android/), or a program for one on a PC.
 if(ANDROID)
   # With what the recompiled game needs of ours when the app hosts it (src/tools/game_host.cpp).
-  add_library(main SHARED src/tools/headset_view.cpp src/tools/game_host.cpp src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/dev_panel.cpp src/render/live.cpp src/render/galaxy.cpp src/render/panels.cpp src/render/sound.cpp src/render/learned.cpp ${DRAWS})
+  add_library(main SHARED src/tools/headset_view.cpp src/tools/game_host.cpp src/render/device.cpp src/render/render.cpp src/render/headset.cpp src/render/dev_panel.cpp src/render/live.cpp src/render/tags.cpp src/render/galaxy.cpp src/render/panels.cpp src/render/sound.cpp src/render/learned.cpp ${DRAWS})
   target_include_directories(main SYSTEM PRIVATE third_party/vulkan)
   target_link_libraries(main PRIVATE imgui)
   set(HEADSET_VIEW main)

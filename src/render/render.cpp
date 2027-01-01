@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
+#include <vector>
 #include <thread>
 #include <functional>
 #include <condition_variable>
@@ -90,10 +91,14 @@ void write(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, SDL_GPUTextureFormat
         const bool flip = format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM || format == SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM_SRGB;
         if (FILE* const f = p ? std::fopen(file, "wb") : nullptr) {
             std::fprintf(f, "P6 %u %u 255\n", w * layers, h);
-            for (Uint32 y = 0; y < h; y++) for (Uint32 k = 0; k < layers; k++) for (Uint32 x = 0; x < w; x++) {
-                const Uint8* const c = p + ((k * h + y) * w + x) * 4;
-                const Uint8 rgb[3] = {c[flip ? 2 : 0], c[1], c[flip ? 0 : 2]};
-                std::fwrite(rgb, 1, 3, f);
+            std::vector<Uint8> row(std::size_t(w) * layers * 3);
+            for (Uint32 y = 0; y < h; y++) {
+                Uint8* to = row.data();
+                for (Uint32 k = 0; k < layers; k++) for (Uint32 x = 0; x < w; x++) {
+                    const Uint8* const c = p + ((k * h + y) * w + x) * 4;
+                    *to++ = c[flip ? 2 : 0], *to++ = c[1], *to++ = c[flip ? 0 : 2];
+                }
+                std::fwrite(row.data(), 1, row.size(), f);
             }
             std::fclose(f);
             std::fprintf(stderr, "render: %s\n", file);
@@ -119,7 +124,7 @@ void submit(VkCommandBuffer b) {
     with_queue([&] { vkQueueSubmit(queue, 1, &i, VK_NULL_HANDLE); });
 }
 void show_theirs(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* target, Uint32 w, Uint32 h) { // both eyes, into two layers; submits `cmd`
-    static const bool there = std::getenv("NMS_GAME_DRAWS"); // (else it did not draw them: tools/recomp/runtime/vulkan.c)
+    const bool there = live().theirs(); // (else it did not draw them: tools/recomp/runtime/vulkan.c)
     if (!there) {
         for (Uint32 k = 0; k < 2; k++) {
             SDL_GPUColorTargetInfo c{};
@@ -208,9 +213,11 @@ public:
         held_up_ += SDL_GetTicksNS() - from, times_++;
     }
     void show(const NmsTarget* t, const char* file) {
-        static const bool at_once = std::getenv("NMS_GAME_DRAWS") || std::getenv("NMS_ONE_FRAME");
+        static const bool one = std::getenv("NMS_ONE_FRAME");
+        const bool at_once = one || live().theirs();
         const Uint64 from = SDL_GetTicksNS();
         finished();
+        if (!file) file = live().tag_picture();
         const Uint64 waited = SDL_GetTicksNS();
         Live::Frame frame = live().take();
         Headset* const headset = Headset::get();
@@ -281,6 +288,6 @@ const NmsRender* nms_render(void) {
         [](int kind, const char* context, uint64_t call) { return int(nms::live().wants(kind, context, call)); },
         [](int kind, const char* context, uint64_t call, const NmsEntry* e, uint32_t n) { nms::live().list(kind, context, call, {e, n}); }, [](const float* v) { nms::live().space(v); }, [](uint64_t m) { nms::live().sea(m); }, nms::shown, [] { nms::Drawing::get().settle(); },
         [](NmsHeadset* to) { nms::Headset* const h = nms::Headset::get(); return int(h && h->next(to)); },
-        [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted, nms::sound_open, nms::sound_put, nms::sound_waiting, [](float ms) { nms::live().beside(ms); }};
+        [](int hand, float how_much, float hz, float seconds) { if (nms::Headset* const h = nms::Headset::get()) h->shake(hand, how_much, hz, seconds); }, nms::submitted, nms::sound_open, nms::sound_put, nms::sound_waiting, [] { return int(nms::live().theirs()); }, [](const char* what, float how) { nms::live().dev(what, how); }, [](float ms) { nms::live().beside(ms); }};
     return &all;
 }

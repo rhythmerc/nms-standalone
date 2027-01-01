@@ -174,6 +174,7 @@ static Geometry geometry_of(const CPU* c, uint64_t e, uint64_t geometry, uint64_
     return g;
 }
 static Geometry stars_of(uint64_t node) { return (Geometry){.vertices = buffer_of(rd32(node + 0x50)), .second = buffer_of(rd32(node + 0x54)), .indices = buffer_of(rd32(node + 0x58)), .stride = rd32(0x145193e94), .found = 1}; } // (an entry's node keeps their buffer, and at +0x5c how many; the galaxy's two more)
+int game_draws(void); // vulkan.c: now
 static int dropping(void) { static int on = -1; if (on < 0) on = getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS"); return on && render; } // the game's own drawing of the world: unseen(), below
 
 // The game loads a texture's larger sizes once pixels were drawn with it, which it counts on the card. So for what we draw in its place we ask: the textures of a list's materials
@@ -409,7 +410,7 @@ static int preview(uint64_t call) {
     return call && p[11] == -1 && p[8] == 0 && p[0] > 0.01f; // (what is reflected: next to 0)
 }
 static int unseen(CPU* c) {
-    if (!dropping()) return 0;
+    if (!dropping() || game_draws()) return 0;
     if (getenv("NMS_ALONE")) { // which cameras look straight ahead, into what, how often
         static struct { float x, y; uint32_t w, h, times, first, last; char list[33]; } told[64]; static int n; static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
         const float* p = (const float*)(uintptr_t)(A(7) + 0x250 + 0x8e0);
@@ -469,6 +470,19 @@ PASSING Vectors __wrap_N_141704FF0(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t 
     if (k == 8) seas[next++ % 8] = sea;
     if (render) render->sea(sea);
     return r;
+}
+
+// To put the player somewhere (src/render/tags.cpp): as they are about to be moved, by the game's own way of doing that, cGcPlayer::SetToPosition(where: two vectors whose sum it is, facing, speed).
+static struct { _Alignas(16) float at[8], facing[4], speed[4]; _Atomic int wanted; } going;
+void player_go(const float at[3], const float facing[3]) { memcpy(going.at, at, 12), memcpy(going.facing, facing, 12), going.wanted = 1; }
+PASSING Vectors __real_N_14147A610(CPU*, uint64_t rsp, uint64_t rcx, uint64_t r9, VF, VF, VF);
+PASSING Vectors __wrap_N_14147A610(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t r9, VF a, VF b, VF d) { // cGcPlayer::Update
+    if (atomic_exchange(&going.wanted, 0)) {
+        CPU t = *c;
+        t.rsp = (rsp - 0x400) & ~15ull;
+        call_guest(&t, 0x14149b4c0, rcx, PTR(going.at), PTR(going.facing), PTR(going.speed));
+    }
+    return __real_N_14147A610(c, rsp, rcx, r9, a, b, d);
 }
 
 // ---- The meshes and textures themselves, read back once the frame is submitted; everything is waited for

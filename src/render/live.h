@@ -9,6 +9,7 @@
 #include "render/panels.h"
 #include "render/render.h"
 #include "render/scene_renderer.h"
+#include "render/tags.h"
 
 #include <algorithm>
 #include <atomic>
@@ -68,6 +69,10 @@ public:
     SDL_GPUTexture* picture(std::uint64_t image) { return texture(image).texture; }
     void finish(SDL_GPUCommandBuffer* cmd); // submits; the card may still be at it when this returns: the next take() waits for it, and gone() for what it uses
     void done();
+    bool theirs() const { return theirs_; } // the game draws the world, and its picture is shown
+    void dev(const char* what, float how); // a setting of the panel's by name, from any thread: apply() has them
+    void tag() { tag_wanted_ = true; }     // drops one (tags.h) at the next frame
+    const char* tag_picture();             // where that frame's picture goes, or null
     void controls(); // the developer's panel's widgets (dev_panel.h)
 
 private:
@@ -99,6 +104,13 @@ private:
         std::array<float, 180> frames{};
         std::size_t at = 0;
     } dev_;
+    static const bool switches_; // NMS_SWITCH: the game's own pictures have their memory, so that it can draw at any time
+    std::atomic<bool> theirs_{std::getenv("NMS_GAME_DRAWS") != nullptr}, tag_wanted_{false};
+    std::string tag_, tag_seen_; // the last one's folder, and its picture's
+    bool tagged_ = false;        // the picture is still to be made
+    std::vector<std::pair<std::string, float>> asked_; // dev()'s, with next_lock_
+    Going going_;
+    void apply(const View& view); // at a frame of the world's
     // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
     // up=<name>: the upscaler's pass by <name>.still.spv and <name>.moves.spv in the folder `up` beside that file (tools/render/upscaler_steps.py)
     // dots=<SceneRenderer::Dots> without=shadows,glow lens=0 parts (each part of the frame by itself), wait=600 (so many frames before). After the last all is as it was.

@@ -77,7 +77,7 @@ static void made_up(NmsHeadset* h) {
         unsigned at, hold; char side[8], name[12]; float v;
         if (sscanf(s, "%u:%7[a-z].%11[a-z]=%f,%u", &at, side, name, &v, &hold) != 5) break;
         if (frame < begins + at || frame >= begins + at + hold) continue;
-        if (side[0] == 'p') continue; // (vr_pad)
+        if (side[0] == 'p' || side[0] == 'd') continue; // (vr_pad, dev_script)
         if (side[0] == 'h') { if (name[0] == 'u') up = v * (float)M_PI / 180; else aside = v * (float)M_PI / 180; continue; }
         NmsHand* d = &h->hand[side[0] == 'r'];
         for (size_t k = 0; k < sizeof all / sizeof *all; k++) if (!strcmp(all[k].name, name)) {
@@ -97,6 +97,20 @@ static void made_up(NmsHeadset* h) {
             m[0] = cl, m[1] = sl * su, m[2] = sl * cu, m[4] = 0, m[5] = cu, m[6] = -su, m[8] = -sl, m[9] = cl * su, m[10] = cl * cu, m[3] = cosf(a) * p[0] + sinf(a) * p[2], m[7] = p[1], m[11] = -sinf(a) * p[0] + cosf(a) * p[2];
             for (int y = 0; y < 12; y += 4) { const float x = m[y], up = m[y + 1]; m[y] = x * cosf(turns[k][2]) + up * sinf(turns[k][2]), m[y + 1] = up * cosf(turns[k][2]) - x * sinf(turns[k][2]); }
         }
+    }
+}
+// dev.<setting>=<value>: the developer's panel's (src/render/live.cpp: apply), once.
+static void dev_script(void) {
+    static uint32_t of, done;
+    uint32_t begins, n = 0;
+    const uint32_t frame = vulkan_frame();
+    const NmsRender* const r = vulkan_render();
+    const char* s = script(frame, &begins);
+    if (!r || !s) return;
+    if (begins != of) of = begins, done = 0;
+    for (; *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : "") {
+        unsigned at; char name[12]; float v;
+        if (sscanf(s, "%u:dev.%11[a-z]=%f", &at, name, &v) == 3 && n++ >= done && frame >= begins + at) done++, r->dev(name, v);
     }
 }
 // A gamepad for tests, by NMS_HANDS as well: <frame>:pad.<what>=<how much>,<frames>. None unless something there is one's.
@@ -153,6 +167,7 @@ static void next_frame(void) { // waits for it
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, NULL);
     }
     else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); if (getenv("NMS_HANDS")[0] == '@') { const float x = h.head[3], y = h.head[7], z = h.head[11]; memcpy(h.head, m.head, sizeof h.head), h.head[3] = x, h.head[7] = y > 1 ? y : 1.7f, h.head[11] = z; } } // (a headset, and scripted hands)
+    dev_script();
     pthread_mutex_lock(&posing);
     now = h;
     moment(M_POSES);

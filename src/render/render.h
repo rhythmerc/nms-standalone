@@ -38,6 +38,7 @@ typedef struct NmsEntry {
 typedef struct NmsGame {
     void (*use)(uint64_t image); // one of the game's is to be looked at: without this there may be nothing in it, and no memory
     void (*before)(void);        // before each submission to the shared queue, with its lock held
+    void (*go)(const float at[3], const float facing[3]); // puts the player there, in the game's world, as it moves them next
 } NmsGame;
 
 typedef struct NmsRender {
@@ -69,6 +70,8 @@ typedef struct NmsRender {
     int (*sound_open)(int hz, int channels);
     void (*sound_put)(const float* samples, uint32_t frames);
     uint32_t (*sound_waiting)(void);
+    int (*theirs)(void);      // each frame: whether the game is to draw the world itself, and that is what is shown
+    void (*dev)(const char* what, float how); // a setting of the developer's panel (live.cpp), from a script
     void (*beside)(float ms); // each frame: how long the card worked for the game itself, in one a few frames ago
 } NmsRender;
 

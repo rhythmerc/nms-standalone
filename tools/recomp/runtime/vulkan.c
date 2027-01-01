@@ -250,7 +250,7 @@ static int nobody_sees(const VkImageCreateInfo* i) {
     static int on = -1;
     if (on < 0) on = render && getenv("NMS_VR") && !getenv("NMS_GAME_DRAWS");
     if (!on || !(i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
-    if (i->usage & VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) return !getenv("NMS_RATES"); // (how coarse it shades what it sees: part of the same passes)
+    if (i->usage & VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) return getenv("NMS_RATES") ? 0 : getenv("NMS_SWITCH") ? SOMETIMES : NEVER; // (how coarse it shades what it sees: part of the same passes)
     const VkExtent3D e = i->extent;
     uint32_t w, h;
     vr_game_eye(&w, &h);
@@ -259,7 +259,7 @@ static int nobody_sees(const VkImageCreateInfo* i) {
         if (getenv("NMS_MEMORY")) fprintf(stderr, "vulkan: a picture of 1920x1080: format %d, usage %#x, %u layers\n", i->format, i->usage, i->arrayLayers);
         return 0;
     }
-    return (e.width == 6144 && e.height == 2048) || (e.width == 320 && e.height == 90 && e.depth == 128);
+    return ((e.width == 6144 && e.height == 2048) || (e.width == 320 && e.height == 90 && e.depth == 128)) ? getenv("NMS_SWITCH") ? SOMETIMES : NEVER : 0; // (NMS_SWITCH: the game may be asked to draw after all, render->theirs)
 }
 static struct { VkDeviceMemory memory; uint32_t kinds; } shared[8]; // one for each set of the kinds of memory they may be in
 enum { SHARED = 64 << 20 };
@@ -332,7 +332,9 @@ static void alone_from(const VkRenderPassBeginInfo* i, int is) {
     if (is == WORLD || (alone_now() && !is && e.width == 256 && e.height == 256)) alone = 0;
     else if (!is && e.width == 32 && e.height == 32 && i->clearValueCount) alone = vulkan_frame() + 1;
 }
-static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || (vulkan_in_world() && !alone_now()))); }
+static _Atomic int theirs_now; // render->theirs(), as of this frame
+int game_draws(void) { return theirs_now; }
+static int hidden_now(uint64_t framebuffer) { if (theirs_now) return 0; const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || (vulkan_in_world() && !alone_now()))); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
@@ -673,6 +675,7 @@ static void v_present(CPU* c) {
     if (render) render->settle();
     const VkPresentInfoKHR* p = P(VkPresentInfoKHR, 1);
     const uint32_t frame = ++frames;
+    if (render) theirs_now = render->theirs();
     jumps(frame);
     window_frame(frame);
     scene_textures(c);

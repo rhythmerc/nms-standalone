@@ -554,6 +554,35 @@ Live::Frame Live::take() {
     return f;
 }
 
+const bool Live::switches_ = std::getenv("NMS_SWITCH") != nullptr;
+void Live::dev(const char* what, float how) { const std::lock_guard hold(next_lock_); asked_.emplace_back(what, how); }
+const char* Live::tag_picture() { return std::exchange(tagged_, false) ? tag_seen_.c_str() : nullptr; }
+void Live::apply(const View& view) {
+    std::vector<std::pair<std::string, float>> asked;
+    { const std::lock_guard hold(next_lock_); asked.swap(asked_); }
+    for (const auto& [what, how] : asked) {
+        if (what == "game") theirs_ = switches_ && how > 0;
+        else if (what == "tag") tag_wanted_ = true;
+        else if (what == "go") going_.begin(own, int(how));
+        else if (what == "msaa") dev_.samples = int(how);
+        else if (what == "size") dev_.fixed = how > 0, dev_.size = how;
+        else if (what == "shown") dev_.shown = how >= 120 ? Dev::All120 : how >= 100 ? Dev::All100 : Dev::Follows;
+        else if (what == "display") dev_.panels = how > 0;
+        else if (what == "dots") dev_.evenly = int(how) & 1, dev_.blue = int(how) & 2;
+        else std::fprintf(stderr, "render: no setting %s\n", what.c_str());
+        std::fprintf(stderr, "render: frame %u: %s %g\n", frame_, what.c_str(), double(how));
+    }
+    going_.step(own, view);
+    if (!tag_wanted_.exchange(false)) return;
+    const std::size_t have = std::min(dev_.at, dev_.frames.size());
+    double sum = 0;
+    for (std::size_t k = 0; k < have; k++) sum += double(dev_.frames[k]);
+    char text[500];
+    std::snprintf(text, sizeof text, "frame %u, %.1f ms each over the last %zu, GPU %.1f + %.1f ms\ndrawn %dx%d, shown %dx%d, strain %.2f; %s; %s, dither %d%d, plants' motion %d, thin %d, without %x\n", frame_, have ? sum / double(have) : 0.0, have, double(dev_.card), double(beside_),
+                  dev_.drawn_w, dev_.drawn_h, dev_.shown_w, dev_.shown_h, double(strain_), theirs_ ? "the game's picture" : "ours", dev_.samples > 1 ? dev_.samples > 2 ? "MSAA 4x" : "MSAA 2x" : "TAAU", dev_.evenly, dev_.blue, dev_.sway, dev_.thin, dev_.without);
+    if (const std::string to = drop_tag(own, view, text); !to.empty()) tag_ = to, tag_seen_ = to + "/seen.ppm", tagged_ = true;
+}
+
 bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     const auto [target, format, own_w, own_h, most_w, most_h, headset] = goal;
     Scene& scene = frame.scene;
@@ -580,6 +609,11 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         return true;
     }
     if (headset) headset->place(scene.view, scene.right);
+    apply(scene.view);
+    if (theirs_ && vr()) {
+        if (headset) headset->sizes(most_w, most_h, most_w, most_h);
+        return false;
+    }
     drawing_.lock();
     const Timed timed{drawing_time_};
     galaxy_.reset(); // (its pictures are large)
@@ -717,6 +751,13 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
 }
 
 void Live::controls() {
+    if (ImGui::Button("Drop a tag")) tag();
+    ImGui::SameLine(), ImGui::Text("%s", tag_.empty() ? "(or hold both sticks down)" : ("last: " + tag_.substr(tag_.rfind('/') + 1)).c_str());
+    ImGui::SameLine(820);
+    ImGui::BeginDisabled(!switches_);
+    bool theirs = theirs_;
+    if (ImGui::Checkbox("the game's own renderer", &theirs)) theirs_ = theirs;
+    ImGui::EndDisabled();
     ImGui::SeparatorText("Antialiasing");
     ImGui::RadioButton("TAAU", &dev_.samples, 1), ImGui::SameLine();
     ImGui::RadioButton("MSAA 2x", &dev_.samples, 2), ImGui::SameLine();
