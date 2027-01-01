@@ -66,6 +66,14 @@ bool wanted(const List& l) {
                     : l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE" || l.context == "LIT_FORWARD" || l.context == "MBOIT_LIT_FWD" || l.context == "LIT_FRWD_REFR"; // (the last two: glass, the last in VR and where the engine has no MBOIT)
 }
 
+bool nothing_of(const Item& i, const Scene& scene) {
+    if (i.fade == 170 || i.fade == 0) return true;
+    const auto& p = scene.materials.at(i.material).past;
+    const float long_ = std::hypot(p[0], p[1], p[2]);
+    if (long_ == 0) return p[3] < 0; // (so the game hides what is the player's own on their back)
+    return i.radius > 0 && p[0] * i.world[12] + p[1] * i.world[13] + p[2] * i.world[14] - p[3] - long_ * i.radius > 0.05f;
+}
+
 bool moved(const Item& i, const Scene& scene) {
     if (i.world != i.was) return true;
     const auto now = scene.bones.begin() + i.bones;
@@ -409,6 +417,7 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     }
     if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(memory, i.material);
     if (kind == List::Meshes) i.times = times_of(memory, entry, s.materials.at(i.material));
+    if (kind == List::Meshes) i.fade = memory.get<std::uint8_t>(entry + 0xde);
     if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
     (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
 }
@@ -524,6 +533,7 @@ Material material_of(const Memory& memory, Address at) {
             const auto which = memory.get<std::uint64_t>(c);
             if (name == "gMaterialParamsVec4") f.values.push_back({c + 0x10, &Material::how});
             if (name == "gMaterialParams2Vec4") f.values.push_back({c + 0x10, &Material::more});
+            if (name == "gDissolveDataVec4") f.values.push_back({c + 0x10, &Material::past});
             if (name == "gUVScrollStepVec4") f.values.push_back({c + 0x10, &Material::scroll});
             if (which == kTint) f.values.push_back({c + 0x10, &Material::tint});
             if (which == kTiles) f.values.push_back({c + 0x10, &Material::tiles});
@@ -546,7 +556,8 @@ Material material_of(const Memory& memory, Address at) {
     if (f.card) memory.read(f.card, m.card.data(), 12);
     if (f.sides) m.card[3] = memory.get<float>(f.sides) * (f.from_below ? -1.f : 1.f);
     if (f.layers) m.layers = memory.get<std::uint32_t>(f.layers);
-    if (f.flags) m.flags = memory.get<std::uint32_t>(f.flags), m.panel = memory.get<std::uint32_t>(f.flags + 4);
+    if (f.flags) m.flags = memory.get<std::uint32_t>(f.flags), m.panel = memory.get<std::uint32_t>(f.flags + 4), m.whole = (m.panel & (Material::kSeen | Material::kSeenByPicture)) != (Material::kSeen | Material::kSeenByPicture);
+    if (!(m.panel & Material::kParts) || !(m.panel & Material::kSeen) || (m.past[3] >= 0 && !m.past[0] && !m.past[1] && !m.past[2])) m.past = {};
     if (!(m.flags & (Material::kSteps | Material::kSlides)) && (m.hashed() || !(m.variant >> 12 & 1))) m.scroll = {};
     for (const auto& [from, to] : f.pictures) m.*to = picture_at(memory, from);
     return m;

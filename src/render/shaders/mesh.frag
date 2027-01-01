@@ -11,16 +11,25 @@ layout(location = 4) in vec3 v_up;
 layout(set = 2, binding = 0) uniform sampler2DArray color_map;
 layout(set = 2, binding = 1) uniform sampler2DArray normal_map;
 layout(set = 2, binding = 11) uniform sampler2DArray masks; // rough, metal (or how much light goes through), glow
-layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[2]; vec4 how; vec4 more; uvec4 kinds; }; // ground's w: how much light goes through, how much of its own normals grass has nearby; kinds: the lamps' that light it, Material::through(), flags: 1 has metal, 2 its normals are drawn towards its stem's
+layout(set = 3, binding = 1) uniform Surface { vec4 tint; vec4 has; vec4 ground[2]; vec4 how; vec4 more; uvec4 kinds; vec4 past; vec4 fade; }; // ground's w: how much light goes through, how much of its own normals grass has nearby; kinds: the lamps' that light it, Material::through(), flags: 1 has metal, 2 its normals are drawn towards its stem's
                                                                                                         // how: rough, mirrors, metal, glows; more.x: has masks; y: 1 is not lit, 2 is not lit and only added, 3 lets through; zw: how its picture moves in a second
                                                                                                         // // has: a color map (2: one the game draws), a normal map, holes; 1: vertex colors, 2: the ground's
 #ifdef COVER
 #include "cover.glsl"
 #endif
+float past_ = 0.0;
 void main() {
     const vec3 uv = vec3(v_uv.xy + fract(more.zw * eye.w), 0.0);
     vec4 t = has.x > 0.0 ? texture(color_map, uv) : vec4(1.0);
     if (has.x > 1.5) t = vec4(linear(t.rgb), 1.0); // (Resources::Texture::drawn)
+#ifndef WHOLE
+    if (fade.x < 1.0) { // coming, going, or changing for a finer one, which has the other dots
+        const float dot_ = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (fade.x < 0.0 ? 1.0 - dot_ > fade.x + 2.0 : dot_ >= fade.x) discard;
+    }
+    past_ = past != vec4(0.0) ? max(dot(past.xyz, v_world) - past.w, 0.0) * 20.0 : 0.0;
+    if (past_ > 1.0) discard;
+#endif
 #ifndef WHOLE // (its depth was drawn before, with its holes: so none is hidden, and nothing hidden is lit)
 #ifdef COVER
     const int in_ = has.z > 0.5 ? covered(t.a) : 15;
@@ -54,6 +63,7 @@ void main() {
     else if (has.w > 0.5) t.rgb *= v_color.rgb;
     const vec3 m = more.x > 0.0 ? texture(masks, uv).xyz : vec3(1.0);
     vec4 g = vec4(how.x * m.x, (kinds.z & 1u) != 0u ? m.y : how.z, how.y, how.w * m.z);
+    t.rgb = mix(t.rgb, vec3(1.0), past_), g.w = mix(g.w, 4.0, past_); // (its edge glows)
     if (kinds.y > 0u) {
         const float t_ = clamp(m.y * ground[0].w, 0.0, 1.0), to_eye = dot(n, normalize(eye.xyz - v_world));
         through = kinds.y == 1u ? t_ : kinds.y == 2u ? clamp((1.0 - t_ * pow(max(to_eye, 0.0), 0.75)) * 2.0, 0.0, 1.0) : clamp(1.0 - t_ * (to_eye + 0.6), 0.0, 1.0);

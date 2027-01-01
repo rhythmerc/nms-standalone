@@ -34,6 +34,8 @@ struct Material {
     bool hashed() const;
     bool unlit() const { return variant >> 6 & 1 && !hashed(); }
     float around() const { return variant >> 25 & 1 && !hashed() ? how[1] / 3.14159265f : 0; } // of a particle: how much what is all round lights it
+    bool whole = false;  // it has no holes: its picture's alpha is something else (where fur grows, paint), not where there is none
+    std::array<float, 4> past{}; // what is farther along this direction than its w is not there (hands end at the wrist, what is called or teleported comes bit by bit); all 0: nothing is
     bool shines = false; // of the class of lamps and signs that is laid over what is behind it; the others that shine are added to it
     std::uint64_t color = 0, normal = 0, masks = 0, substance = 0, substance_normal = 0; // the images (Vulkan's numbers for them); 0: none
     std::array<float, 4> tint{1, 1, 1, 1};
@@ -45,7 +47,7 @@ struct Material {
     bool upright() const { return variant == kGroundTinted || variant == 0x200000801100005; }
     int through() const { return !(flags & kThrough) ? 0 : variant == 0x2b08d0d296832d08 ? 2 : variant == 0x72915a3182592afa || variant == 0x3c88062e45710164 || variant == 0x2afd54f85960b07f ? 3 : 1; } // 2, 3: less where it faces the eye
     // Of the display and the menus: whether its alpha counts, whether that is its picture's, whether `tint`'s fades it, and whether it says how much of what is behind shows instead.
-    enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kInverse = 64 };
+    enum Panel : unsigned { kSeen = 1, kSeenByPicture = 4, kFades = 8, kParts = 32, kInverse = 64 }; // (kParts: `past` counts)
     unsigned panel = 0;
     unsigned layers = 3;                                           // the lamps that light it (Lamp::layers)
     float own = 1;                                                 // of a particle's color; the rest is what is behind it, bent
@@ -73,6 +75,7 @@ struct Item {
     std::array<float, 4> times{1, 1, 1, 1}; // its color, by the values the engine gives the piece (light, not as shown)
     bool gas = false;             // of Scene::globes: it has no ground
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
+    std::uint8_t fade = 255;      // how much of it is there while it comes or goes, or changes for a finer one: 170 none, 255 all; from 0 on the other's share, all at 85
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };
 
@@ -209,6 +212,7 @@ struct Scene {
     std::unordered_map<Address, Material> materials;
 };
 
+bool nothing_of(const Item& item, const Scene& scene); // all of it is past Material::past, or faded out (with its radius known)
 bool moved(const Item& item, const Scene& scene); // by itself, since the last frame
 bool wanted(const List& list); // of the lists in a frame, those that show the scene once, solid; and the shadows'
 Item mesh_item(const Memory& memory, Address entry, const Mesh& mesh);

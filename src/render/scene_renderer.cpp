@@ -127,7 +127,7 @@ struct BeamBlock { std::array<float, 4> color; float bolt[4], shake[4], depth[4]
 struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], depth[4]; std::array<std::array<float, 4>, 3> ambient; };
 struct CornersBlock { float middle[2][4], right[2][4], top[2][4]; };
 struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
-struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; };
+struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; std::array<float, 4> past; float fade[4]; };
 struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; LampDepths deep; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
 struct TilesBlock { float average[23][4], palette[23][4], whole[4]; std::uint32_t layers[4]; float heights[46][4]; };
@@ -578,13 +578,14 @@ SceneRenderer::Plan SceneRenderer::plan(const std::vector<Wanted>& items, By by,
     for (const Wanted& w : items) {
         const Item& i = *w.item;
         if (!i.count) continue;
-        Key key{i.mesh.places, i.mesh.indices, std::uint64_t(i.count) | std::uint64_t(w.across) << 32, std::uint64_t(w.lit_by) << 8 | unsigned(i.way) << 1 | (i.bone_rows ? 1u : 0u), i.material, i.mesh.vertices, 0};
+        Key key{i.mesh.places, i.mesh.indices, std::uint64_t(i.count) | std::uint64_t(w.across) << 32, std::uint64_t(i.fade) << 48 | std::uint64_t(w.lit_by) << 8 | unsigned(i.way) << 1 | (i.bone_rows ? 1u : 0u), i.material, i.mesh.vertices, 0};
         for (const float t : i.times) key[6] = key[6] << 16 | std::uint64_t(std::clamp(t, 0.f, 15.f) * 4096);
         bool solid = false;
         if (by == By::Shape) {
             const auto [c, is_new] = colors.try_emplace(i.material);
-            const std::uint64_t color = scene.materials.at(i.material).color;
-            if (is_new) c->second = resources.texture(color);
+            const Material& m = scene.materials.at(i.material);
+            const std::uint64_t color = m.color;
+            if (is_new && !m.whole) c->second = resources.texture(color);
             solid = !c->second.texture || c->second.solid;
             key[3] &= 1, key[4] = solid ? 0 : color, key[5] = i.bone_rows ? i.mesh.vertices : 0, key[6] = 0;
         }
@@ -719,7 +720,8 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
             SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, many ? resources.buffer(many->numbers) : nullptr};
             SDL_GPUBuffer* const arguments = many ? resources.buffer(many->arguments) : nullptr;
             if ((!vertices && kind != Kind::One) || !places || !indices || !i.count || (many && (!more[0] || !more[1] || !arguments))) return;
-            const auto picture = copies && copies->solid ? Resources::Texture{} : resources.texture(scene.materials.at(i.material).color);
+            const Material& m = scene.materials.at(i.material);
+            const auto picture = m.whole || (copies && copies->solid) ? Resources::Texture{} : resources.texture(m.color);
             SDL_GPUTexture* const color = picture.texture;
             const bool holes = color && !picture.solid;
             if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, kind, holes ? 1 : 2); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
@@ -1038,7 +1040,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     for (const Item& i : scene.meshes) {
         if (without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) < 6) continue;
         if (const float w = width(i); w > 0 && w < smallest) work.small++;
-        else if (!in_view(i)) work.outside++;
+        else if (!in_view(i) || nothing_of(i, scene)) work.outside++;
         else large.push_back(&i);
     }
     // What is drawn, in what order, and which copies at once.
@@ -1054,8 +1056,9 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         std::vector<std::pair<float, const Item*>> solid, open;
         std::vector<Wanted> of[3];
         for (const Item* i : large) {
-            const auto color = early && i->way == Item::Solid ? resources.texture(scene.materials.at(i->material).color) : Resources::Texture{};
-            if (early && i->way == Item::Solid && (color.solid || !color.texture)) solid.emplace_back(far(*i) - i->radius, i);
+            const Material& m = scene.materials.at(i->material);
+            const auto color = early && i->way == Item::Solid && !m.whole ? resources.texture(m.color) : Resources::Texture{};
+            if (early && i->way == Item::Solid && i->fade == 255 && m.past == std::array<float, 4>{} && (color.solid || !color.texture)) solid.emplace_back(far(*i) - i->radius, i);
             else of[1].push_back(wanted(*i));
         }
         std::ranges::stable_sort(solid, {}, &std::pair<float, const Item*>::first); // (parts at the same distance keep their order, whatever else is seen)
@@ -1164,7 +1167,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         const Material& m = scene.materials.at(i.material);
         const auto base = resources.texture(m.color);
         const std::uint32_t lit_by = many ? lamps_near({many->middle[0], many->middle[1], many->middle[2]}, many->reach, m.layers) : copies->lit_by;
-        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid ? 1 : 2, i.way, when, cuts_.dark && !lit_by); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
+        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid && !m.whole ? 1 : 2, i.way, when, cuts_.dark && !lit_by); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
         const bool grass = many && m.variant == Material::kGroundTinted && sky_is_.ground.known;
         if (when == Depth::First) {
             const SDL_GPUTextureSamplerBinding t{base.texture ? base.texture : none_, sampler_};
@@ -1177,9 +1180,10 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             surface.ground[0][3] = m.how[3], surface.ground[1][3] = m.more[3];
             for (std::size_t k = 0; k < 4; k++) surface.tint[k] = m.tint[k] * (k == 3 || i.times[k] == 1 ? i.times[k] : std::pow(std::max(i.times[k], 0.f), 1 / 2.2f));
             surface.how = {m.how[0], m.how[1], m.how[2], m.more[0]}, surface.more[0] = masks.texture ? 1.f : 0.f;
-            surface.has[0] = !base.texture ? 0.f : base.drawn ? 2.f : 1.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way != Item::Solid ? 0.f : base.drawn ? 0.25f : 1.f;
+            surface.has[0] = !base.texture ? 0.f : base.drawn ? 2.f : 1.f, surface.has[1] = normal.texture ? 1.f : 0.f, surface.has[2] = i.way != Item::Solid ? 0.f : base.drawn || m.whole ? 0.25f : 1.f;
             surface.more[1] = i.way == Item::Light ? 1.f : i.way == Item::Added ? 2.f : i.way == Item::Through ? 3.f : m.unlit() ? 1.f : 0.f, surface.more[2] = m.slid(light.eye[0][3])[0], surface.more[3] = m.slid(light.eye[0][3])[1];
             surface.has[3] = grass ? 2.f : i.mesh.color_at != ~0u && m.vertex_colors() ? 1.f : 0.f;
+            surface.past = m.past, surface.fade[0] = float(i.fade) * 3 / 255 - 2;
             if (grass) for (int k = 0; k < 2; k++) rgb(sky_is_.ground.palette[std::size_t(1 + 2 * k)], surface.ground[k]);
             SDL_PushGPUFragmentUniformData(cmd, 1, &surface, sizeof surface);
         }

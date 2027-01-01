@@ -155,6 +155,8 @@ void Live::learn(Scene& scene) {
     };
     for (Item& i : scene.meshes) i.radius = learned_->radius(i, find);
     for (Item& i : scene.over) i.radius = learned_->radius(i, find);
+    for (Item& i : scene.body) i.radius = learned_->radius(i, find);
+    std::erase_if(scene.body, [&](const Item& i) { return nothing_of(i, scene); });
     for (Item& i : scene.grounds) i.radius = learned_->ground_radius(i, find);
     for (Item& i : scene.rocks) i.radius = learned_->ground_radius(i, find) * std::hypot(i.world[0], i.world[1], i.world[2]);
     static const float larger = std::getenv("NMS_ROCKS") ? std::strtof(std::getenv("NMS_ROCKS"), nullptr) : 1; // to see them from far off, for tests: so many times their size

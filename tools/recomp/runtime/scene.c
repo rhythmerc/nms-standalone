@@ -265,11 +265,13 @@ static void hand_over(CPU* c, int kind) { // to our renderer, on the thread that
     if (count > room) { room = count + count / 2, entries = realloc(entries, room * sizeof *entries); if (!entries) stop(c, "no memory for a list", count); }
     static int check = -1;
     if (check < 0) check = getenv("NMS_ALIKE") != NULL;
+    const uint8_t only = kind == MESHES && call ? rd8(call + 0x23a) : 0; // (not 0: of the list only the entries with this number)
     uint32_t n = 0;
     for (uint32_t i = 0; i < count; i++) {
         const uint32_t k = order ? rd32(order + 4 * i) : i;
         const uint64_t chunk = rd64(chunks + 8 * (uint64_t)(k >> 7)), e = chunk + 0x400 + ENTRY * (uint64_t)(k & 127), more = rd64(chunk + 8 * (uint64_t)(k & 127)), geometry = no_mesh(kind) ? 0 : rd64(e + 0xc0);
         if (!no_mesh(kind) && !geometry) continue;
+        if (only && only != rd8(chunk + 0x8400 + (k & 127))) continue;
         uint32_t first = 0;
         const int again = kind == MANY_OF_ONE && (!has_many(e) || alike(e, more, n, &first));
         if (again && !(check && has_many(e))) continue;
