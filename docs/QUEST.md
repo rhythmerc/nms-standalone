@@ -21,7 +21,7 @@ layers, and at smaller sizes, about 10 seconds each (4.5 minutes); `--still` kee
 
 How to read it:
 
-- Compare at the same clock. A line has the GPU's clock and the frame's cycles (time x clock); the sweep ends with the whole frame again, to show whether the headset grew warm.
+- Compare at the same clock: `tools/quest/pin.sh on` holds it and says whether it holds, `check` looks again, `off` lets go. On the charger a pinned level alone does not (the charging boost: 599 to 640 MHz at level 5), and times come out up to 7% better there than on the battery. A line has the GPU's clock and the frame's cycles (time x clock); the sweep ends with the whole frame again, to show whether the headset grew warm.
 - `by its parts` puts each part in a command buffer of its own. They cannot overlap then, so their sum is more than the whole frame's time.
 - Without one layer, what is behind it is drawn instead: the savings of single layers do not add up to the scene's. `only ...` and `an empty scene` give the other side.
 - On a PC with a simulated headset the times say nothing: at its 20 frames a second a desktop card lowers its clock (540 to 1980 MHz seen within one run).

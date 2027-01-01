@@ -58,6 +58,7 @@ struct Cuts {
     float thin = 0.8f;          // TemporalOptions::thin: grass, masts, a station's struts
     bool nearest_first = false; // with depth_first: the ground before all else and then the objects without holes, each once and the nearest first; only what has holes has its depth first
     bool combine = true;        // copies of a mesh in one draw
+    float walls = 0;            // with nearest_first: the depth of what has no holes and looks this large (its radius over how far off it is) before the ground; 0: of nothing
     float grass = 0.7f;         // the share of far grass that is left out while the GPU cannot keep up (SceneRenderer::less)
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
@@ -79,7 +80,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0, no_shadow = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0, no_shadow = 0, walls = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048, Cards = 4096 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)

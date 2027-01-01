@@ -1278,7 +1278,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     rows_ = scene.bones, rows_.resize((rows_.size() + 3) / 4 * 4);
     commands_.clear();
     plan_shadows(scene, resources);
-    Plan first, others, over_them;
+    Plan walls, first, others, over_them;
     {
         std::vector<std::pair<float, const Item*>> solid, open;
         std::vector<Wanted> of[3];
@@ -1290,6 +1290,11 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         std::ranges::stable_sort(solid, {}, &std::pair<float, const Item*>::first); // (parts at the same distance keep their order, whatever else is seen)
         for (const auto& [away, i] : solid) of[0].push_back(wanted(*i));
+        if (cuts_.walls > 0) { // (indoors the ground and much else is behind them: lit for nothing)
+            std::vector<Wanted> near;
+            for (const auto& [away, i] : solid) if (i->radius > 0 && i->radius > cuts_.walls * std::max(away, 0.f)) near.push_back(wanted(*i));
+            walls = plan(near, By::Look, scene, resources), work.walls = int(near.size());
+        }
         if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i)) open.emplace_back(i.way == Item::Ghost ? -1e9f : -far(i), &i);
         }
         std::ranges::stable_sort(open, {}, &std::pair<float, const Item*>::first);
@@ -1530,6 +1535,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             SDL_DrawGPUPrimitivesIndirect(pass, arguments, i.arguments_at, 1), work.indirect++, drawn++; // (for a draw with indices: its first four numbers do as well)
         }
     };
+    if (!(without & Meshes)) for (const Copies& c : walls) mesh(*c.item, nullptr, Depth::First, &c);
     if (early) ground();
     if (!(without & Meshes)) for (const Copies& c : first) mesh(*c.item, nullptr, Depth::Once, &c);
     for (const Depth when : {Depth::First, Depth::After}) {

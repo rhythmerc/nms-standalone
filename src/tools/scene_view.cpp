@@ -217,7 +217,7 @@ int run(int argc, char** argv) {
         std::printf("crawls: %.3f levels of 255, %.2f%% by more than 6\n", all / double(sums.size()), 100 * double(much) / double(sums.size()));
     }
     SDL_WaitForGPUIdle(device);
-    std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);
+    std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small, %d walls; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, renderer.work.walls, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);
     const auto* const px = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
     std::FILE* const out = std::fopen(argv[2], "wb");
     if (!out) throw std::runtime_error("cannot write the picture");
