@@ -6,6 +6,9 @@
 //   NMS_ALL_PIPELINES=1: each at once, as the game asks
 #define _GNU_SOURCE
 #include "windows.h"
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -197,6 +200,7 @@ static VkPipelineCache cache_of(VkDevice d) {
     return (VkPipelineCache)cache;
 }
 static void* cache_kept(void* x) { // (on a thread of its own: it can be tens of megabytes)
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 10); // behind everything a frame waits for
     static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
     size_t size = 0;
     void* all = NULL;
@@ -307,6 +311,7 @@ int pipelines_draw(uint64_t commands) { // before a draw that is seen: 0 if ther
     bound[i].next = 0;
     return 1;
 }
+uint64_t pipelines_made(void) { return count.made; }
 void pipelines_said(void) {
     static uint32_t kept;
     pthread_t t;

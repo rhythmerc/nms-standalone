@@ -10,6 +10,7 @@
 #include <linux/futex.h>
 #include <sched.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
@@ -166,6 +167,28 @@ static void k_ReleaseMutex(CPU* c) { WITH(o); const int mine = o->owner == threa
 static void k_CloseHandle(CPU* c) { if (file_close(A(0))) GIVE(1); WITH(o); drop(o); pthread_mutex_unlock(&objects); GIVE(1); }
 
 // ---- Threads
+// Windows' steps of priority as the system's "nice", from that of the game's own first thread, which asks first. The game makes the ground with threads of a low priority: on the headset's
+// three cores they would otherwise take a third of the time from the threads a frame waits for. Going above the start is refused on a PC, which does no harm.
+static __thread Object* own_thread;
+static void set_priority(int system, int priority) {
+    static int start = 99;
+    if (start == 99) start = getpriority(PRIO_PROCESS, 0);
+    const int nice = priority < 0 ? 19 : priority == 15 ? start - 8 : start - 2 * priority; // (19, not SCHED_IDLE: whoever holds a lock must get on)
+    const int failed = setpriority(PRIO_PROCESS, (id_t)system, nice);
+    fprintf(stderr, "threads: %d asked for priority %d: nice %d%s\n", system, priority, nice, failed ? ", refused" : "");
+}
+static void k_SetThreadPriority(CPU* c) {
+    if (I(1) != 15 && I(1) != -15 && (I(1) < -2 || I(1) > 2)) { fail(ERROR_PARAMETER); GIVE(0); }
+    Object* o = I(0) == -2 ? own_thread : of(A(0));
+    if (!o) GIVE(1); // the first thread: as it is
+    pthread_mutex_lock(&objects);
+    const int system = o->system;
+    o->priority = I(1);
+    pthread_mutex_unlock(&objects);
+    if (system) set_priority(system, I(1));
+    GIVE(1);
+}
+static void k_GetThreadPriority(CPU* c) { Object* o = I(0) == -2 ? own_thread : of(A(0)); GIVE(o ? o->priority : 0); }
 static void* thread_main(void* with) {
     Object* o = with;
     enum { SIZE = 8 << 20 };
@@ -174,6 +197,8 @@ static void* thread_main(void* with) {
     c.mxcsr = 0x1f80, c.rsp = PTR(stack + SIZE - 256) - 8;
     pthread_mutex_lock(&objects);
     o->owner = thread_number;
+    o->system = (int)syscall(SYS_gettid);
+    own_thread = o;
     pthread_cond_broadcast(&started);
     while (o->suspended) pthread_cond_wait(&started, &objects);
     pthread_mutex_unlock(&objects);
@@ -416,7 +441,7 @@ const Entry kernel_imports[] = {
     K(SleepConditionVariableSRW), K(WaitForSingleObject), {"WaitForSingleObjectEx", k_WaitForSingleObject}, K(WaitForMultipleObjects), {"WaitForMultipleObjectsEx", k_WaitForMultipleObjects},
     {"CreateEventA", k_CreateEvent}, {"CreateEventW", k_CreateEvent}, {"CreateSemaphoreA", k_CreateSemaphore}, {"CreateSemaphoreW", k_CreateSemaphore}, {"CreateMutexA", k_CreateMutex},
     K(SetEvent), K(ResetEvent), K(ReleaseSemaphore), K(ReleaseMutex), K(CloseHandle), K(CreateThread), K(ResumeThread), K(GetCurrentThreadId), K(GetCurrentProcessId), K(GetCurrentThread),
-    K(GetCurrentProcess), K(Sleep), {"SleepEx", k_Sleep}, K(SwitchToThread), K(GetProcessAffinityMask), K(SetThreadAffinityMask), {"SetThreadPriority", k_yes}, {"SetPriorityClass", k_yes},
+    K(GetCurrentProcess), K(Sleep), {"SleepEx", k_Sleep}, K(SwitchToThread), K(GetProcessAffinityMask), K(SetThreadAffinityMask), K(SetThreadPriority), K(GetThreadPriority), {"SetPriorityClass", k_yes},
     {"SetThreadDescription", k_nothing}, {"SetThreadExecutionState", k_yes}, K(TlsAlloc), K(TlsFree), K(TlsGetValue), K(TlsSetValue), {"FlsAlloc", k_TlsAlloc}, {"FlsFree", k_TlsFree},
     {"FlsGetValue", k_TlsGetValue}, {"FlsSetValue", k_TlsSetValue}, K(GetSystemTimeAsFileTime), {"GetSystemTimePreciseAsFileTime", k_GetSystemTimeAsFileTime}, K(QueryPerformanceCounter),
     K(QueryPerformanceFrequency), K(GetTickCount64), {"timeGetTime", k_GetTickCount64}, K(VirtualAlloc), K(VirtualFree), K(GetProcessHeap), K(HeapFree), K(LocalAlloc), K(LocalFree), {"GlobalAlloc", k_LocalAlloc},

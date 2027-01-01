@@ -353,6 +353,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     if (!depth_ || !surface_ || !none_ || !sky_map_ || !mirrored_ || !no_table_ || !film_ || !sky_up_ || !clamped_ || !compared_ || !nearest_ || !shadows_) throw std::runtime_error(std::string("scene textures: ") + SDL_GetError());
     glow_ = std::make_unique<Glow>(gpu, clouds_vert_, width, height, eyes);
     near_ = std::make_unique<gt3r::render::Occlusion>(gpu, (width + 1) / 2, (height + 1) / 2, eyes), width_ = width, height_ = height;
+    make_needed();
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -414,6 +415,8 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kin
     const bool cast = shadow && kind == Kind::One; // (of its buffers only that of the places counts)
     SDL_GPUGraphicsPipeline*& p = meshes_[{cast ? 0 : mesh.stride, cast ? 0 : mesh.frame_at, cast ? 0 : mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + (way == Item::Ghost ? 512u : 0u) + 32u * std::uint32_t(when) + 256u * dark}];
     if (p) return p;
+    const std::uint64_t since = SDL_GetTicksNS();
+    const std::uint32_t how = std::uint32_t(kind) | std::uint32_t(shadow) << 4 | std::uint32_t(way) << 8 | std::uint32_t(when) << 12 | std::uint32_t(dark) << 16;
     // Buffers: its places, the rest of each corner (not to cast), and where the copies are (plants have that from elsewhere).
     const Uint32 last = cast ? 1 : 2;
     const SDL_GPUVertexBufferDescription rest{1, mesh.stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, copies{last, 64, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
@@ -428,7 +431,52 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kin
         buffers.push_back(copies), a.push_back({6, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0});
         for (Uint32 k = 1; k < 4; k++) a.push_back({6 + k, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16 * k});
     }
-    return p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : way == Item::Ghost ? ghost_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
+    p = make(kind == Kind::Many ? many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : way == Item::Ghost ? ghost_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
+    needed(mesh, how, since);
+    return p;
+}
+
+namespace {
+std::string needed_file() { const char* const home = std::getenv("NMS_HOME"); return home ? std::string(home) + "/drawn.txt" : std::string(); }
+}
+
+std::uint32_t SceneRenderer::how_cut() const { return (std::uint32_t(eyes_ > 1) | std::uint32_t(cuts_.lean) << 1 | std::uint32_t(cuts_.depth_first) << 2 | std::uint32_t(cuts_.msaa > 1) << 3 | std::uint32_t(cuts_.dark) << 4) << 20; }
+
+void SceneRenderer::needed(const Mesh& m, std::uint32_t how, std::uint64_t since) {
+    if (ahead_) return;
+    std::fprintf(stderr, "render: a pipeline made late, in %.0f ms: %u %u %u %u %u %x\n", double(SDL_GetTicksNS() - since) / 1e6, m.stride, m.frame_at, m.color_at, m.joints_at, m.weights_at, how | how_cut());
+    const std::string file = needed_file();
+    if (std::FILE* const f = file.empty() ? nullptr : std::fopen(file.c_str(), "a")) std::fprintf(f, "%u %u %u %u %u %x\n", m.stride, m.frame_at, m.color_at, m.joints_at, m.weights_at, how | how_cut()), std::fclose(f);
+}
+
+void SceneRenderer::make_needed() {
+    std::vector<Needed> all;
+    Needed n;
+    const std::string file = needed_file();
+    if (std::FILE* const f = file.empty() ? nullptr : std::fopen(file.c_str(), "r")) {
+        while (all.size() < 1000 && std::fscanf(f, "%u %u %u %u %u %x", &n.stride, &n.frame_at, &n.color_at, &n.joints_at, &n.weights_at, &n.how) == 6) all.push_back(n);
+        std::fclose(f);
+    }
+    // For a start without that file, with the headset's cuts: the layouts the game's meshes have, each with what was seen to be asked of its like.
+    if (how_cut() == 0x1700000) {
+        constexpr std::uint32_t no = ~0u, plain[][5] = {{4, 0, no, no, no}, {8, 4, 0, no, no}, {20, 16, 0, 4, 8}}, skinned[][5] = {{20, 16, 0, 4, 8}, {16, 12, no, 0, 4}};
+        constexpr std::uint32_t asked[] = {0x10, 0x11, 0x20, 0x21, 0x100, 0x300, 0x10300, 0x1010, 0x1011, 0x1020, 0x1021, 0x2000, 0x2001, 0x3000, 0x10100, 0x12000, 0x12001, 0x13000, 0x80000000, 0x80000002};
+        constexpr std::uint32_t asked_skinned[] = {0x12, 0x22, 0x302, 0x10302, 0x80000000, 0x1012, 0x1022, 0x1422, 0x2000, 0x2002, 0x2402, 0x3002, 0x12002, 0x13002, 0x80000001};
+        for (const auto& l : plain) for (const std::uint32_t how : asked) all.push_back({l[0], l[1], l[2], l[3], l[4], how | how_cut()});
+        for (const auto& l : skinned) for (const std::uint32_t how : asked_skinned) all.push_back({l[0], l[1], l[2], l[3], l[4], how | how_cut()});
+    }
+    const std::uint64_t since = SDL_GetTicksNS();
+    ahead_ = true;
+    for (const Needed& k : all) {
+        Mesh m;
+        m.stride = k.stride, m.frame_at = k.frame_at, m.color_at = k.color_at, m.joints_at = k.joints_at, m.weights_at = k.weights_at;
+        const std::uint32_t kind = k.how & 15, shadow = k.how >> 4 & 15, way = k.how >> 8 & 15, when = k.how >> 12 & 15;
+        if ((k.how & 0x1f00000) != how_cut() || m.stride > 256 || kind > 2 || shadow > 2 || way > std::uint32_t(Item::Ghost) || when > std::uint32_t(Depth::Mark)) continue; // (for other cuts, or not ours)
+        if (k.how >> 31) mover_pipeline(m, k.how & 1, k.how & 2);
+        else mesh_pipeline(m, Kind(kind), int(shadow), Item::Way(way), Depth(when), k.how >> 16 & 1);
+    }
+    ahead_ = false;
+    std::fprintf(stderr, "render: %zu pipelines made ahead, in %.0f ms\n", meshes_.size() + movers_.size(), double(SDL_GetTicksNS() - since) / 1e6);
 }
 
 EyeViews SceneRenderer::views(const Scene& scene) {
@@ -1474,10 +1522,13 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
 SDL_GPUGraphicsPipeline* SceneRenderer::mover_pipeline(const Mesh& mesh, bool skinned, bool many) {
     SDL_GPUGraphicsPipeline*& p = movers_[{mesh.stride, skinned ? mesh.joints_at : 0, skinned ? mesh.weights_at : 0, skinned, many}];
     if (p) return p;
+    const std::uint64_t since = SDL_GetTicksNS();
     const SDL_GPUVertexBufferDescription buffers[] = {{0, 16, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, {1, mesh.stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}};
     const SDL_GPUVertexAttribute attributes[] = {{0, 0, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, 0}, {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4, mesh.joints_at}, {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_HALF4, mesh.weights_at}};
     using gt3r::render::Temporal;
-    return p = make(many ? mover_many_vert_ : skinned ? mover_skinned_vert_ : mover_vert_, mover_frag_, {buffers, 2, attributes, skinned ? 3u : 1u}, Temporal::kMoved, Temporal::kMovedDepth);
+    p = make(many ? mover_many_vert_ : skinned ? mover_skinned_vert_ : mover_vert_, mover_frag_, {buffers, 2, attributes, skinned ? 3u : 1u}, Temporal::kMoved, Temporal::kMovedDepth);
+    needed(mesh, 1u << 31 | std::uint32_t(skinned) | std::uint32_t(many) << 1, since);
+    return p;
 }
 
 void SceneRenderer::shifted(const Vec3& by) {

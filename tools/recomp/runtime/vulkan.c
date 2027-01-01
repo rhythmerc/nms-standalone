@@ -41,6 +41,7 @@ static void open_render(void) {
 #endif
     void* l = dlopen(strchr(file, '/') ? file : usual, RTLD_NOW | RTLD_LOCAL);
     const NmsRender* (*of)(void) = l ? (const NmsRender* (*)(void))dlsym(l, "nms_render") : NULL;
+    if (of && of()->size != sizeof(NmsRender)) { fprintf(stderr, "vulkan: this renderer (%llu) is not of the runtime's build (%zu): build and install both\n", (unsigned long long)of()->size, sizeof(NmsRender)); abort(); }
     if (of) render = of(), scene_render(render); else fprintf(stderr, "vulkan: no renderer: %s\n", dlerror());
 }
 
@@ -322,7 +323,16 @@ static void v_framebuffer(CPU* c) {
 uint32_t vulkan_frame(void);
 static _Atomic uint32_t world_begun; // the last frame whose world's first pass has begun, plus 1
 int vulkan_in_world(void) { return world_begun == vulkan_frame() + 1; }
-static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || vulkan_in_world())); }
+// A thing alone among the world's passes (the preview of what the visor found, redrawn in each frame after): the passes for it are carried out, and only those. They follow each other,
+// from a cleared picture of 32x32 to one of 256x256, in which the game keeps what it drew.
+static _Thread_local uint32_t alone; // the frame they are in, plus 1
+static int alone_now(void) { return alone == vulkan_frame() + 1; }
+static void alone_from(const VkRenderPassBeginInfo* i, int is) {
+    const VkExtent2D e = i->renderArea.extent;
+    if (is == WORLD || (alone_now() && !is && e.width == 256 && e.height == 256)) alone = 0;
+    else if (!is && e.width == 32 && e.height == 32 && i->clearValueCount) alone = vulkan_frame() + 1;
+}
+static int hidden_now(uint64_t framebuffer) { const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || (vulkan_in_world() && !alone_now()))); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
@@ -337,6 +347,7 @@ static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
     pass_size = i.renderArea.extent;
     if (is_unseen((uint64_t)i.framebuffer) == WORLD) world_begun = vulkan_frame() + 1;
+    alone_from(&i, is_unseen((uint64_t)i.framebuffer));
     const int hidden = hidden_now((uint64_t)i.framebuffer);
     set_unseen(A(0), hidden);
     if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
@@ -637,11 +648,32 @@ void moment(int which) {
     }
     pthread_mutex_unlock(&parting);
 }
+// NMS_JUMPS=<ms>: each frame that took longer than that, and what it did: the processor's time of all threads and of the one that shows it, pages it had to wait for (from storage or the
+// packed part of memory) and new ones, what was read for textures; every 100 frames the same of the ones between, on the average.
+#include <sys/resource.h>
+typedef struct { double at, all, mine; uint64_t major, minor, read, asked, made; } Spent;
+uint64_t textures_read(void), pipelines_made(void);
+static void jumps(uint32_t frame) {
+    static float most = -1;
+    if (most < 0) { const char* s = getenv("NMS_JUMPS"); most = s ? (float)atof(s) : 0; }
+    if (most <= 0) return;
+    static Spent was, sum; static uint32_t calm;
+    struct rusage u; getrusage(RUSAGE_SELF, &u);
+    struct timespec t, m; clock_gettime(CLOCK_MONOTONIC, &t), clock_gettime(CLOCK_THREAD_CPUTIME_ID, &m);
+    const Spent now = {(double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6, (double)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1e3 + (double)(u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e3, (double)m.tv_sec * 1e3 + (double)m.tv_nsec / 1e6,
+        (uint64_t)u.ru_majflt, (uint64_t)u.ru_minflt, textures_read(), (uint64_t)u.ru_inblock, pipelines_made()};
+    const Spent d = {now.at - was.at, now.all - was.all, now.mine - was.mine, now.major - was.major, now.minor - was.minor, now.read - was.read, now.asked - was.asked, now.made - was.made};
+    if (was.at > 0 && d.at > most) fprintf(stderr, "jump: frame %u, %.1f ms: processor %.1f, this thread %.1f; pages waited for %lu, new %lu; textures %lu KB, blocks read %lu, pipelines %lu\n", frame, d.at, d.all, d.mine, (unsigned long)d.major, (unsigned long)d.minor, (unsigned long)(d.read >> 10), (unsigned long)d.asked, (unsigned long)d.made);
+    else if (was.at > 0) calm++, sum.at += d.at, sum.all += d.all, sum.mine += d.mine, sum.major += d.major, sum.minor += d.minor, sum.read += d.read, sum.asked += d.asked;
+    if (!(frame % 100) && calm) fprintf(stderr, "jump: to frame %u, %u others: %.1f ms: processor %.1f, this thread %.1f; pages waited for %.1f, new %.1f; textures %.1f KB\n", frame, calm, sum.at / calm, sum.all / calm, sum.mine / calm, (double)sum.major / calm, (double)sum.minor / calm, (double)sum.read / 1024 / calm), calm = 0, sum = (Spent){0};
+    was = now;
+}
 static void v_present(CPU* c) {
     moment(0);
     if (render) render->settle();
     const VkPresentInfoKHR* p = P(VkPresentInfoKHR, 1);
     const uint32_t frame = ++frames;
+    jumps(frame);
     window_frame(frame);
     scene_textures(c);
     if (frame_recording()) frame_shown(frame);

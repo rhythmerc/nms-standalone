@@ -547,6 +547,7 @@ static void t_view_gone(CPU* c) {
     v->of = NULL, v->real = VK_NULL_HANDLE, v->info.flags = free_views, free_views = (uint32_t)(v - views) + 1;
     pthread_mutex_unlock(&lock);
 }
+uint64_t textures_read(void) { return sums.written; }
 void textures_kept(uint32_t frame) {
     if (!on || frame % 500) return;
     pthread_mutex_lock(&lock);

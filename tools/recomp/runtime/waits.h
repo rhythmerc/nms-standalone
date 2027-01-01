@@ -62,7 +62,7 @@ typedef struct {
     int64_t count, most;
     uint32_t owner, code;
     uint64_t entry, with;
-    int suspended;
+    int suspended, system, priority; // the system's number of the thread; the priority it was given
     Link *first, **last;
 } Object;
 struct Waiter { uint32_t done, thread, n, got; int all; Object** objects; Link* links; Waiter* next; }; // links: null once out of line

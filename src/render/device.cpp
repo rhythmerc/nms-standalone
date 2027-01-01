@@ -373,6 +373,7 @@ void open() {
     if (SDL_InitSubSystem(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         gt3r::render::GpuOptions options;
         options.msaa = 1, options.vsync = false, options.multiview = true;
+        if (const char* const home = std::getenv("NMS_HOME")) options.pipeline_cache = std::string(home) + "/drawn.cache"; // (what the driver has made of our shaders; the game's own: pipelines.c)
         options.debug = std::getenv("NMS_VALIDATE") != nullptr;
         // (Not SDL_getenv: SDL keeps the environment as it found it, and on a headset the app adds to it later.)
         if (const char* v = std::getenv("NMS_VR"); v && !SDL_strcmp(v, "xr")) options.xr = options.xr_multiview = true; // (through the OpenXR runtime)

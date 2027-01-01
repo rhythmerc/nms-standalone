@@ -136,6 +136,13 @@ private:
     SDL_GPUTextureFormat format_;
     SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
+    // A pipeline takes the headset's driver 50 to 300 ms, and which ones a place needs shows only when something of it comes into view. So what was ever needed is kept as numbers in
+    // <NMS_HOME>/drawn.txt, and made when the renderer is: the mesh's layout, and `how` the rest of what mesh_pipeline() and mover_pipeline() are asked, with the cuts it was for.
+    struct Needed { std::uint32_t stride, frame_at, color_at, joints_at, weights_at, how; };
+    void make_needed();
+    void needed(const Mesh& mesh, std::uint32_t how, std::uint64_t since); // it was made just now
+    std::uint32_t how_cut() const;
+    bool ahead_ = false; // make_needed() is at it
     std::unordered_map<const Item*, int> fine_; // what draw() drew, and how finely (across()), for movers() after it
     SDL_GPUTexture* samples_[3]{}; // with msaa: colors, what is bright, depth
     SDL_GPUGraphicsPipeline* unsampled_ = nullptr;

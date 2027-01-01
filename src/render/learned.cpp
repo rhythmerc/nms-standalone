@@ -3,6 +3,8 @@
 #include "render/weld.h"
 #include "scene/holes.h"
 
+#include <sys/resource.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
@@ -35,6 +37,7 @@ Learned::~Learned() {
 }
 
 void Learned::work() {
+    setpriority(PRIO_PROCESS, id_t(gettid()), 10); // behind everything a frame waits for
     for (;;) {
         Job job;
         {
