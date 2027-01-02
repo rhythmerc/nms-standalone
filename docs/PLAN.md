@@ -151,10 +151,15 @@ rough surfaces is made from small copies of the picture: against an exact sum it
 mirrors is a formula fitted by `tools/render/fit_gloss.py`.
 Under a roof the engine lays one more light over that whole picture (`IMAGEBASEDLIGHTING_FRAG_BLEND_INDOORS`, no depth test): `mix(0.15, 0.4, 0.5 y + 0.5)` times a color, by a share. Both are `gGenericParam1Vec4` of the shader `IMAGEBASEDLIGHTING`; the caves' own
 light is `gAuxLightColourVec4` and `gAuxLightDirectionVec4` of `TERRAIN`. The engine sets these for a whole shader, not a material (`0x141883da0`; `cave_light()`). In one cave the share is 0.35 and the picture's mean 0.118 0.122 0.110; without this light ours was 0.059 0.055 0.030.
-The torch hardly changes it: the game's rock outside the beam is the same within 5% with the torch off (`dev.torch=0`).
+The torch is not what lights a cave: on the PC the game's rock outside the beam is the same within 5% with the torch off (`dev.torch=0`).
+**The game's own renderer shows wrong colors on the headset** (orange grass where the PC has yellow-green; why is not known): colors are compared with it on the PC only.
 
 **The sea**: what is seen through it takes the color tables by the distance to its surface. It mirrors the whole sky with the nebulae (`heaven.glsl`), its waves are the sum of the game's own spectrum (`waves.frag`), and the light on its bed fades with the depth. Its surface stays even: the waves only turn
 the light. The moving light on its bed (the game's `gCausticMap`) is not drawn.
+
+At night most of the color of the game's deep water is the sky it mirrors; ours mirrors less of the glow, and so the bed, and gaps in it, show more.
+
+**The ground's pictures** (`ground_lean.glsl`): one surface, and where two meet the color of the other one on top. At one place on the headset (599 MHz, half size) a frame takes 22.1 ms with this, 22.0 with dots instead, and 27.1 with all of both mixed.
 
 **Ground in the shadows** casts from one side only: the rims that hang down between its pieces threw stripes on the slopes beside them, which came and went with the pieces in the squares.
 
