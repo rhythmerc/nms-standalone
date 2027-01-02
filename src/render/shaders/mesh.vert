@@ -41,8 +41,8 @@ layout(set = 1, binding = 1) uniform Object { mat4 world; vec4 moved; uvec4 firs
 // plants and rocks: one of many, which of them by the list the engine's compute job wrote
 struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high; float levels[4]; uint more[12]; }; // x.w, y.w: how it leans on the ground's slope
 #ifdef LIT
-layout(std430, set = 0, binding = 5) readonly buffer Which { One which[]; };
-layout(std430, set = 0, binding = 6) readonly buffer Seen { uint seen[]; };
+layout(std430, set = 0, binding = 6) readonly buffer Which { One which[]; };
+layout(std430, set = 0, binding = 7) readonly buffer Seen { uint seen[]; };
 #else
 layout(std430, set = 0, binding = 1) readonly buffer Which { One which[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Seen { uint seen[]; };
@@ -99,7 +99,9 @@ void main() {
 #endif
     const vec4 at = place * vec4(here, 1.0);
 #if defined(MANY) && !defined(CAST)
-    if (scales.x > 0.0) v_up *= mix(0.38, 1.0, clamp(dot(at.xyz - which[k].at.xyz - moved.xyz, v_up) / 0.45, 0.0, 1.0)); // (between the blades it is darker: what LEAN has of occlusion)
+#ifdef LIT
+    v_up *= free_above(at.xyz); // (between the blades it is darker)
+#endif
 #endif
     v_uv = a_uv;
 #ifndef CAST

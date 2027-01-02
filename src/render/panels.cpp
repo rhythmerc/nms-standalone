@@ -3,6 +3,7 @@
 #include "render/gpu_context.h"
 #include "render/lenses.h"
 #include "render/scene_renderer.h"
+#include "render/swapped.h"
 #include "render/shaders/compiled/clouds_vert.h"
 #include "render/shaders/compiled/effects_frag_eyes.h"
 #include "render/shaders/compiled/effects_vert_eyes.h"
@@ -29,7 +30,7 @@ constexpr SDL_GPUTextureFormat kDepth = SDL_GPU_TEXTUREFORMAT_D16_UNORM; // (wha
 
 Panels::Panels(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat format, bool srgb, int width, int height, int eyes)
     : gpu_(gpu), device_(gpu.device()), format_(format), srgb_(srgb), width_(width), height_(height), eyes_(eyes) {
-    const auto shader = [&](const unsigned char* code, std::size_t size, bool vertex, Uint32 samplers, Uint32 uniforms, Uint32 buffers) { return gpu.create_shader({code, size, nullptr, nullptr, nullptr, nullptr}, vertex, samplers, uniforms, buffers); };
+    const auto shader = [&](const unsigned char* code, std::size_t size, bool vertex, Uint32 samplers, Uint32 uniforms, Uint32 buffers) { return gpu.create_shader(swapped(code, size), vertex, samplers, uniforms, buffers); };
     const bool two = eyes > 1;
     vertex_ = shader(two ? panel_vert_eyes_spv : panel_vert_spv, two ? sizeof panel_vert_eyes_spv : sizeof panel_vert_spv, true, 0, 2, 0);
     skinned_ = shader(two ? panel_vert_skinned_eyes_spv : panel_vert_skinned_spv, two ? sizeof panel_vert_skinned_eyes_spv : sizeof panel_vert_skinned_spv, true, 0, 2, 1);

@@ -11,6 +11,7 @@
 #include "render/scene_renderer.h"
 #include "render/tags.h"
 
+#include <cmath>
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -98,6 +99,9 @@ private:
         bool sway = true, thin = true, evenly = true, blue = true; // (SceneRenderer::Dots)
         bool fixed = false, panels = true, body = true, effects = true, lens = true;
         float size = 0.5f; // drawn, while `fixed`
+        float nook = -1, nook_around = -1, grass = -1, grass_from = -1; // as Cuts has them; less than 0: what the cuts say
+        int nook_ground = -1;
+        bool blocks = true, edges = true; // of what has a color for several pixels: shifted by whole pixels from frame to frame; the ground's edges finer
         std::uint32_t without = 0;
         int drawn_w = 0, drawn_h = 0, shown_w = 0, shown_h = 0;
         float card = 0; // ms, smoothed
@@ -150,6 +154,7 @@ private:
     void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr); // the display and the menus, over what is in its target, or alone
     void make_panels(const Goal& goal, int eyes);
     void find_passes();
+    void rims(std::vector<Globe>& globes);
     void check_counts(Scene& scene);
 
     std::mutex drawing_, things_lock_, next_lock_;
@@ -159,6 +164,21 @@ private:
     Sunlight sun_;
     Space space_;
     std::vector<Wave> waves_;
+    // The game's clock goes on by how long its last frame took to make, 20 to 36 ms on the headset, but what is drawn is shown every 27.8: waves and wind moved in jerks. This goes on evenly, and keeps to the game's.
+    struct Even {
+        double now = -1, step = 0;
+        float last = -1;
+        float at(float game) {
+            const double more = double(game) - double(last);
+            last = game;
+            if (now < 0 || more < 0 || more > 0.5 || std::abs(now - double(game)) > 0.25) return now = double(game), step = 0, game;
+            if (more == 0) return float(now); // (it stands still)
+            if (step == 0 || more > step * 1.7) step = step == 0 ? more : step, now += more; // (one was left out)
+            else step += (more - step) * 0.05, now += step;
+            now += (double(game) - now) * 0.04;
+            return float(now);
+        }
+    } even_;
     std::uint32_t waves_seen_ = 0;
     std::array<std::pair<Address, int>, 8> seas_{}; // of the planets, and for how many frames more that counts
     Address of_frame_ = 0;
@@ -179,6 +199,8 @@ private:
     std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown
     int galaxy_w_ = 0, galaxy_h_ = 0;
     Address graded_ = 0;
+    Address rims_ = 0;
+    int rims_looked_ = 0;                   // frames until it may be looked for again
     int panels_w_ = 0, panels_h_ = 0, panels_said_ = -1;
     SDL_GPUTextureFormat panels_format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::map<std::string, Address> passes_; // materials that hold the sky's numbers, by name

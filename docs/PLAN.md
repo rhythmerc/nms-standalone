@@ -129,6 +129,9 @@ The headset's shaders have the color tables and the film in one (`bake.frag`), f
 **The ground** (`ground.frag`): a triangle has two tiles and a share of the second at each corner. A tile is four pictures: slope, slope's second kind, flat, flat's second kind (numbers +0, +2, +1, +3), the kinds spread by noise with the planet's scales;
 within 64 m there are finer ones (+8). Where any two meet, the higher shows, by the heights in the normal maps. Two sizes by distance are mixed. That can be up to 32 lookups where two tiles meet, so the Quest may need less.
 
+**The ground is drawn twice by the game**: first each corner's one tile with hard edges between them (`STC_T_SPLIT`), then near by the mix of two tiles, moved along the normal by the mix's height (`LIT_DEFER_TESS`; the height is read at one tile in 32 m). Where that height is below a half,
+and farther off, the first one is what is seen. `ground.frag` picks between the two in one pass (`both`, `Mixed.top`). From how far on there is only the first is a guess, 20 m (`kTwice`).
+
 **Shadows**: the engine makes lists of casters for three squares around the player (17, 55 and 254 m to each side) with the sun's or moon's camera, contexts `SHADOW_FADE` and `SHADOW_INSTANCE_FADE`. We draw them into one 6144x2048 depth picture in a pass.
 
 **Clouds** (`clouds.frag`): their numbers are on `MATERIALS/NEWCLOUD.MATERIAL.MBIN`, their pictures among the engine's textures by name. We march through them into a round map of the sky (1024x1024), one of 32 strips a frame; a map is shown only when it is whole, by turning from the last one into it while the next is drawn, all strips of one as the clouds were when it began, and smoothed (`clouds_even.frag`). The low ones go 35 m/s (`gWindOffset`, 25 along each axis) and the high ones stand still: so while a map is shown it is looked up where the wind has taken it since (`clouds_moved.glsl`), and the high ones are drawn by the sky itself (`heaven.glsl`). So both eyes share it and the sky costs four lookups.
@@ -180,7 +183,14 @@ The blue light that comes and goes in that cockpit is the game's own lamp.
 **What is near** (the engine submodule's `render/occlusion.h`, 3 passes at half size): how much round a place is free, in which direction that is, and contact shadows, from the last frame's depth and a 16-bit picture of each surface's direction and translucency. The game's rules: what lets
 light through hides up to 75% less; the light from all round is looked up towards what is free; a contact shadow's ray goes evenly in distance over the screen, not as a straight line would, which is what brings it to the foot of the grass. It is blurred before use, as `Temporal` keeps
 the bright among noise and would lose the shadows.
-The headset's shaders have none of it: at a quarter of the size and without contact shadows it still took 2.0 ms of 29 (599 MHz). Grass is darker towards its foot instead, by corner (`mesh.vert`).
+The headset's shaders have none of it: at a quarter of the size and without contact shadows it still took 2.0 ms of 29 (599 MHz).
+They have one small pass for grass instead (`render/nook.h`, `nook.frag`): at a sixth of the size a side, eight looks at the last frame's depth within 0.6 m say how far what is round a place stands above it, along the planet's up; each picture is mixed
+into the one before. The grass's corners look it up, and so does the ground within 40 m. In the panel: how strong, how far it reaches, whether the ground has it, and how much grass is kept far off and from where (`nook=`, `nook-around=`, `nook-ground=`, `grass=`, `grass-from=`).
+
+**One color for several pixels** (shading rates; `Cuts::coarse`, `edges`, `blocks`): the blocks lie on the same pixels in each frame, so that edges within a surface stayed in steps however many frames were blended. The jitter therefore also moves the picture by a whole pixel, each of the four ways in turn (the engine's
+`TemporalOptions::blocks`): no steps are left in stills. The ground can besides have a color for each pixel in triangles of two tiles (`ground.vert`, `RATED`; SDL's patch lets a vertex shader say so). Both have a switch in the panel.
+
+**Another planet's air, from the ground**: the color before its edge is in a list of the game's shaders, `gaPlanetColoursVec4` beside `gaPlanetPositionsVec4` (`rims_of`), lit by the sun also when it is night here. From the ground it counts for at most about a fifth, and the planet is under as much haze as all that is far off (`globe.frag`).
 
 **Leaves and skin** let light through by the material's masks (`gBuffer` alpha of the game); plants have normals turned upwards, more so far away.
 

@@ -1,3 +1,4 @@
+#include "render/swapped.h"
 #include "render/live.h"
 #include "render/headset.h"
 
@@ -264,6 +265,7 @@ void Live::waves(std::span<const Wave> waves) {
     const std::lock_guard hold(next_lock_);
     waves_.clear();
     for (const Wave& w : waves) if (w.length > 0.1f && w.steep > 0) waves_.push_back(w);
+    if (static const bool tell = std::getenv("NMS_TIMES"); tell && !waves_.empty()) std::fprintf(stderr, "render: waves taken at %.5f, real %.5f: the first %.3f m, phase %.5f, along %.3f %.3f %.3f; of %zu\n", double(own.get<float>(0x14724a004)), double(SDL_GetTicksNS() % 1000000000000ull) / 1e9, double(waves_[0].length), double(waves_[0].phase), double(waves_[0].along[0]), double(waves_[0].along[1]), double(waves_[0].along[2]), waves_.size());
 }
 
 void Live::space(const float* values) {
@@ -308,6 +310,27 @@ void Live::color_galaxy(Galaxy& galaxy) { // its colors are among the numbers of
         if (!graded_) return;
     }
     galaxy_colors(own, graded_, galaxy);
+}
+
+void Live::rims(std::vector<Globe>& globes) { // the same, for the air before each planet's edge; several shaders have the list, and not all of them are in use
+    Rims r;
+    const auto known = [&](Address at) {
+        if (!at || !rims_of(own, at, r)) return false;
+        bool any = false;
+        for (Globe& g : globes) for (std::size_t k = 0; k < r.at.size(); k++) {
+            const auto& p = r.at[k];
+            if (p[3] > 0 && std::hypot(p[0] - g.at[0], p[1] - g.at[1], p[2] - g.at[2]) < 0.05f * p[3]) g.rim = r.color[k], any = true;
+        }
+        return any;
+    };
+    if (known(rims_) || rims_looked_-- > 0) return;
+    rims_ = 0, rims_looked_ = 120;
+    Address all = 0, table = 0;
+    std::uint32_t count = 0;
+    careful(0x1459fce10, &all, sizeof all), careful(all + 0x60, &table, sizeof table), careful(all + 0x5c, &count, sizeof count);
+    std::vector<Address> resources(count < 1u << 20 ? count : 0);
+    if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address at : resources) if (known(at)) { rims_ = at; break; }
+    std::fprintf(stderr, "render: planets' rims %s\n", rims_ ? "found" : "not found");
 }
 
 void Live::check_counts(Scene& scene) { // NMS_ARGS: what the card has as the draws' numbers now, waited for; those that cannot be are said and left out
@@ -584,6 +607,8 @@ Live::Frame Live::take() {
     wait(1);
     if (failed_) return f;
     scene.time = own.get<float>(0x14724a004);
+    scene.time = even_.at(scene.time);
+    if (static const bool tell = std::getenv("NMS_TIMES"); tell && frame_ % 500 < 48) std::fprintf(stderr, "render: clock in frame %u: %.5f, shown %.5f, real %.5f\n", frame_, double(own.get<float>(0x14724a004)), double(scene.time), double(SDL_GetTicksNS() % 1000000000000ull) / 1e9);
     f.world = !scene.meshes.empty() || !scene.grounds.empty();
     if (!f.world) {
         if (vr() && scene.galaxy.stars.buffer) color_galaxy(scene.galaxy);
@@ -610,6 +635,7 @@ Live::Frame Live::take() {
         if (g == globes_.end()) g = globes_.emplace(i.material, globe_of(own, i.material)).first;
         f.globes.push_back(g->second), f.globes.back().at = {i.world[12], i.world[13], i.world[14]}, f.globes.back().gas = i.gas;
     }
+    if (!f.globes.empty()) rims(f.globes);
     for (const Item& i : scene.rings) {
         auto r = rings_.find(i.material);
         if (r == rings_.end()) r = rings_.emplace(i.material, ring_of(own, i.material)).first;
@@ -695,6 +721,8 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
     if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
     if (!tuned && !dev_.sway) cuts.sway = 0;
+    if (dev_.nook < 0) dev_.nook = cuts.nook, dev_.nook_around = cuts.nook_around, dev_.nook_ground = cuts.nook_ground, dev_.grass = cuts.grass, dev_.grass_from = cuts.grass_from > 0 ? cuts.grass_from : std::max(cuts.sway, 7.5f);
+    if (!tuned && vr()) cuts.nook = dev_.nook, cuts.nook_around = dev_.nook_around, cuts.nook_ground = dev_.nook_ground != 0, cuts.grass = dev_.grass, cuts.grass_from = dev_.grass_from, cuts.blocks = dev_.blocks, cuts.edges = dev_.edges;
     const bool samples = cuts.msaa > 1; // (then nothing is enlarged here: as much is shown as is drawn)
     const float shown = tuned ? tuned->shown : dev_.shown == Dev::All100 ? 5 / 6.f : 1;
     int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
@@ -705,6 +733,10 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     const bool in_parts = tuned && tuned->parts;
     timer_.time(cmd, Uint64(in_parts ? 0 : std::lround(share * 1000)) << 32 | (frame_ & 0xffffff)); // (from here to its end)
     try {
+        if (static const auto now = swap_folder() / "now"; now.has_parent_path() && renderer_ && frame.sky && frame_ % 16 == 0) { // (shaders changed while it runs: swapped.h)
+            std::error_code none;
+            if (std::filesystem::remove(now, none)) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset(), panels_.reset(), std::fprintf(stderr, "render: frame %u: shaders made again\n", frame_);
+        }
         if (renderer_ && cuts != cuts_ && SceneRenderer::alike(cuts, cuts_)) renderer_->use(cuts_ = cuts);
         if (renderer_ && cuts != cuts_ && frame.sky) SDL_WaitForGPUIdle(gpu()->device()), renderer_.reset();
         if (!renderer_ || most_w != w_ || most_h != h_ || format != format_) {
@@ -765,6 +797,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         temporal_->lenses = lens ? headset->lenses(scene.view, scene.right, 0, 0) : Lenses::Numbers{};
         TemporalOptions how;
         if (samples) how.spread = 0;
+        how.blocks = cuts.blocks && (cuts.coarse[0] || cuts.coarse[1] || cuts.coarse[2]);
         how.thin = !tuned && !dev_.thin ? 0 : cuts.thin;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
@@ -847,6 +880,19 @@ void Live::controls() {
     ImGui::BeginDisabled(!dev_.fixed);
     ImGui::SetNextItemWidth(400), ImGui::SliderFloat("##size", &dev_.size, 0.4f, 1, "%.2f");
     ImGui::EndDisabled();
+    ImGui::SeparatorText("Coarse shading");
+    ImGui::Checkbox("shift by whole pixels", &dev_.blocks), ImGui::SameLine(620), ImGui::Checkbox("full rate where ground tiles meet", &dev_.edges);
+    ImGui::SeparatorText("Grass");
+    const auto slide = [](const char* name, float& v, float from, float to, const char* as, float at) { ImGui::SameLine(at), ImGui::SetNextItemWidth(330), ImGui::SliderFloat(name, &v, from, to, as); };
+    ImGui::NewLine();
+    slide("occlusion", dev_.nook, 0, 3, "%.2f", 15), slide("reach", dev_.nook_around, 0.1f, 2, "%.2f m", 620);
+    bool under = dev_.nook_ground != 0;
+    ImGui::SameLine(1000);
+    if (ImGui::Checkbox("on the ground", &under)) dev_.nook_ground = under;
+    float kept = 1 - dev_.grass;
+    ImGui::NewLine();
+    slide("kept far off", kept, 0, 1, "%.2f", 15), slide("thinner from", dev_.grass_from, 2, 60, "%.0f m", 620);
+    dev_.grass = 1 - kept;
     ImGui::SeparatorText("Now");
     double sum = 0;
     float worst = 0;

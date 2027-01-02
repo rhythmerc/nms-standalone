@@ -6,6 +6,7 @@
 #include "render/density.h"
 #include "render/lenses.h"
 #include "render/glow.h"
+#include "render/nook.h"
 #include "render/occlusion.h"
 #include "scene/sky.h"
 
@@ -70,6 +71,12 @@ struct Cuts {
     bool puffs = false;      // particles are drawn emitter by emitter, not all of them by how far off they are
     bool glow = false;       // the glow's pictures begin with an eighth of the size a side, not a fourth
     float grass = 0;         // the share of far grass that is left out, from where its motion is no longer followed (`sway`, 7.5 m at least) to three times as far; each tuft by a number of its own, and shrinking away
+    float grass_from = 0;    // from how many meters on, instead
+    float nook = 0;          // with meadow: how strongly grass hides the light from grass and the ground (nook.h); 0: not
+    float nook_around = 0.6f; // meters
+    bool nook_ground = true;  // the ground under it, too
+    bool blocks = true;       // with coarse: the jitter moves by whole pixels, too (the engine's TemporalOptions::blocks)
+    bool edges = true;        // with coarse: the ground's triangles of two tiles have a color for each pixel all the same, where the device can
     int fovea = 0;              // the scene is shaded less densely away from the middle (SceneRenderer::seen): 1 little, 3 much
     int fovea_shown = 0;        // and the upscaler (the viewer's own, not this renderer's)
     bool operator==(const Cuts&) const = default;
@@ -84,7 +91,7 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.grass = b.grass, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.blocks = b.blocks, a.edges = b.edges, a.grass = b.grass, a.grass_from = b.grass_from, a.nook = b.nook, a.nook_around = b.nook_around, a.nook_ground = b.nook_ground, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }
@@ -268,8 +275,10 @@ private:
     std::vector<Run> runs_; // of particles with one picture, the farthest first
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
+    bool rated_ = false; // the ground says itself which of its triangles have a color for several pixels (Cuts::edges)
     std::unique_ptr<Glow> glow_;
     std::unique_ptr<gt3r::render::Occlusion> near_; // of the last frame
+    std::unique_ptr<Nook> nook_;
     gt3r::render::Mat4 last_projection_[2], last_looks_[2]; // and how that was seen
     SDL_Rect last_part_{};
     int width_, height_;

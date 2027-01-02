@@ -43,7 +43,7 @@ inline Cuts cuts_of(std::string names) {
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
-        if (all) c.meadow = c.glow = c.puffs = true, c.empty = -1000, c.empty_over = 1000, c.lists = 5, c.walls = 0.3f, c.smoke = 0.01f, c.coarse = {2, 1, 1}, c.small = 20, c.detail = 2, c.lamp_small = 0.15f, c.sway = 7.5f, c.grass = 0.7f;
+        if (all) c.meadow = c.glow = c.puffs = true, c.empty = -1000, c.empty_over = 1000, c.lists = 5, c.walls = 0.3f, c.smoke = 0.01f, c.coarse = {2, 1, 1}, c.small = 20, c.detail = 2, c.lamp_small = 0.15f, c.sway = 7.5f, c.grass = 0.35f, c.nook = 1;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
         if (n.starts_with("msaa=")) { c.msaa = std::clamp(std::stoi(n.substr(5)), 1, 4); c.lean |= c.msaa > 1; continue; }
@@ -61,6 +61,12 @@ inline Cuts cuts_of(std::string names) {
         if (n.starts_with("puffs=")) { c.puffs = n != "puffs=0"; continue; }
         if (n.starts_with("glow=")) { c.glow = n != "glow=0"; continue; }
         if (n.starts_with("meadow=")) { c.meadow = n != "meadow=0"; continue; }
+        if (n.starts_with("grass-from=")) { c.grass_from = std::stof(n.substr(11)); continue; }
+        if (n.starts_with("blocks=")) { c.blocks = std::stoi(n.substr(7)) != 0; continue; }
+        if (n.starts_with("edges=")) { c.edges = std::stoi(n.substr(6)) != 0; continue; }
+        if (n.starts_with("nook=")) { c.nook = std::stof(n.substr(5)); continue; }
+        if (n.starts_with("nook-around=")) { c.nook_around = std::stof(n.substr(12)); continue; }
+        if (n.starts_with("nook-ground=")) { c.nook_ground = std::stoi(n.substr(12)) != 0; continue; }
         if (n.starts_with("grass=")) { c.grass = std::stof(n.substr(6)); continue; }
         if (n.starts_with("lamp-small=")) { c.lamp_small = std::stof(n.substr(11)); continue; }
         if (n.starts_with("detail=")) { c.detail = std::stof(n.substr(7)); continue; }

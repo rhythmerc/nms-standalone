@@ -14,6 +14,7 @@ layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadows; // (0: noise.
 layout(set = 0, binding = 2) uniform sampler2DArray cloud_cover;
 layout(set = 0, binding = 3) uniform sampler2D mirrored;
 layout(set = 0, binding = 4) uniform sampler2D caustics;
+layout(set = 0, binding = 5) uniform sampler2DArray near_map; // render/nook.h
 #else
 layout(set = 2, binding = 2) uniform sampler2D sky_map; // scene/sky.h, SkyPicture
 layout(set = 2, binding = 3) uniform sampler3D table;   // the game's color tables: the main one, and the one mixed over it
@@ -65,6 +66,17 @@ layout(set = 3, binding = 0) uniform Light {
     vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins
     vec4 dots_now, dots_how;  // dither.glsl: what this frame adds to each of the four; blue noise; how far the slope is moved; what is added for what comes or goes
 };
+#ifdef AT_CORNERS
+float free_above(vec3 at) { // how much is free there, from the last frame (render/nook.h)
+    if (glow_how.y == 0.0) return 1.0;
+    const vec3 away = at - eye.xyz;
+    const vec4 p = (dot(away, away) < glow_how.w ? carried_views[EYE] : last_view) * vec4(at, 1.0);
+    const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
+    if (p.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) return 1.0;
+    const vec2 n = textureLod(near_map, SEEN_AT(uv), 0.0).rg;
+    return mix(n.r, 1.0, clamp(4.0 - 5.0 * p.w / max(n.g, 1e-3), 0.0, 1.0)); // (not where what was seen there is farther off)
+}
+#endif
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }
 #ifndef AT_CORNERS
@@ -262,12 +274,23 @@ float sunlit(vec3 at, vec3 n) { // 0 in the shadow
     return 1.0;
 }
 #ifdef LAMPS
-layout(set = 2, binding = 9) uniform OF_EYES near_map; // the engine's render/occlusion.h
+layout(set = 2, binding = 9) uniform OF_EYES near_map; // the engine's render/occlusion.h; LEAN: render/nook.h
+#ifdef LEAN
+float free_above(vec3 at) { // how much is free there, from the last frame (render/nook.h)
+    if (glow_how.y == 0.0) return 1.0;
+    const vec3 away = at - eye.xyz;
+    const vec4 p = (dot(away, away) < glow_how.w ? carried_views[EYE] : last_view) * vec4(at, 1.0);
+    const vec2 uv = vec2(p.x, -p.y) / max(p.w, 1e-3) * 0.5 + 0.5;
+    if (p.w <= 0.0 || uv != clamp(uv, 0.0, 1.0)) return 1.0;
+    const vec2 n = textureLod(near_map, SEEN_AT(uv), 0.0).rg;
+    return mix(n.r, 1.0, clamp(4.0 - 5.0 * p.w / max(n.g, 1e-3), 0.0, 1.0)); // (not where what was seen there is farther off)
+}
+#endif
 float through = 0.0; // how much light the surface lets through
-float foot = 1.0;    // LEAN: how much of what is round it is free, as grass has it from its height (mesh.vert)
+float foot = 1.0;    // LEAN: how much of what is round it is free, by render/nook.h
 // How much of what is round a place is free, and how much of the sun something close keeps away: from the last frame, where it saw the same.
 vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's direction to where what is free lies
-#ifdef LEAN // (looking it up cost a Quest 3 2 ms of 29, its own passes most of it)
+#ifdef LEAN // (the engine's cost a Quest 3 2 ms of 29)
     return vec2(foot, 0.0);
 #else
     if (glow_how.y == 0.0) return vec2(1.0, 0.0);

@@ -10,13 +10,13 @@ layout(set = 2, binding = 9) uniform sampler2DArray heights;      // six sides o
 layout(set = 2, binding = 11) uniform sampler2DArray clouds;
 layout(set = 2, binding = 12) uniform sampler2DArray cloud_shape;
 layout(set = 3, binding = 1) uniform Globe { // scene/sky.h
-    vec4 at, to_sun;          // its middle, its radius; w: how strong the sun is on its air
+    vec4 at, to_sun;          // its middle, its radius; to_sun: to what lights it, which for a planet whose night it is here is a moon; w: how strong that is on its air
     vec4 air;                 // how far its air goes, where that is thinner by e, density, gain
     vec4 upper, upper_how, color, solar, horizon, gradient;
     vec4 average, palette, sea;
     vec4 cloud, cloud_power, cloud_color;
     vec4 space[3], sun_shine; // behind it: aside, towards the sun, away from it; the sun's, w: how narrow
-    vec4 flow, how;           // how: a gas giant; how far out of the nearest planet's air the eye is; is it that planet; space's share in its color
+    vec4 flow, sun_at, how, rim;           // how: a gas giant; how far out of its air the eye is; is it that planet; space's share in its color; sun_at.w: how far out of the air of the planet it is at the eye is; rim: the color of its air before its own edge, by the sun whatever lights the place the eye is in
 };
 
 float deep(float r, float c) { // the air from there to where it ends, by the cosine of the way up; after Schüler, "An Approximation to the Chapman Grazing-Incidence Function"
@@ -25,14 +25,14 @@ float deep(float r, float c) { // the air from there to where it ends, by the co
     const float low = r * sqrt(max(1.0 - c * c, 0.0));
     return air.y * (2.0 * sqrt(1.5707963 * low / air.y) * exp(min((1.0 - low) / air.y, 40.0)) - one);
 }
-float scattered(vec3 from, vec3 d, float way, int n) { // once, towards `from`
+float scattered(vec3 from, vec3 d, float way, int n, vec3 light) { // once, towards `from`
     const float part = way / float(n);
     float sum = 0.0, passed = 0.0;
     for (int i = 0; i < n; i++) {
         const vec3 p = from + d * (part * (float(i) + 0.5));
         const float r = length(p), here = exp((1.0 - r) / air.y);
         passed += here * part * 0.5;
-        sum += here * exp(-air.z * 12.566371 * (deep(r, dot(p, to_sun.xyz) / r) + passed));
+        sum += here * exp(-air.z * 12.566371 * (deep(r, dot(p, light) / r) + passed));
     }
     return sum * part * 0.5;
 }
@@ -53,22 +53,22 @@ void covered(vec2 uv, vec2 dx, vec2 dy, float share, inout vec3 c, inout vec2 be
     bent += share * (textureGrad(shape, vec3(uv, 1.0), dx, dy).xy * vec2(2.0, -2.0) - vec2(1.0, -1.0));
 }
 vec3 mixed_space(vec3 d) {
-    const float c = dot(d, to_sun.xyz);
+    const float c = dot(d, sun_at.xyz);
     return mix(space[0].rgb, c > 0.0 ? space[1].rgb : space[2].rgb, pow(abs(c), max(space[1].w, 1e-3)));
 }
 
 void main() {
     const vec3 d = normalize(v_to), from = (eye.xyz - at.xyz) / at.w;
-    const float along = dot(from, d), toward = dot(d, to_sun.xyz), round_ = 1.0 + toward * toward;
+    const float along = dot(from, d), toward = dot(d, sun_at.xyz), to_light = dot(d, to_sun.xyz);
     const vec3 aside = from - d * along;
-    const float beside = dot(aside, aside), rayleigh = to_sun.w * air.z * 0.75 * round_;
+    const float beside = dot(aside, aside), rayleigh = to_sun.w * air.z * 0.75 * (1.0 + to_light * to_light);
     const vec4 before = how.z > 0.5 ? vec4(0.0) : sky(d); // (the air the eye is in)
 #ifdef AIR
     const float off = sqrt(beside), pixel = max(fwidth(off), 1e-6);
     const float there = clamp((air.x - off) / pixel + 0.5, 0.0, 1.0) * (1.0 - before.a) * how.y;
     if (there <= 0.0) discard;
     const float reach = sqrt(max(1.1664 - beside, 0.0)), end = sqrt(max(air.x * air.x - beside, 0.0));
-    const float light_ = scattered(aside - d * reach, d, reach + end, 8), ray = rayleigh * light_;
+    const float light_ = scattered(aside - d * reach, d, reach + end, 8, to_sun.xyz), ray = rayleigh * light_;
     const vec3 fast = gradient.xyz, blue = fast * min(color.w, 0.35);
     vec3 c = mix(upper.rgb, color.rgb, clamp(fast * (max(ray - upper_how.x, 0.0) * gradient.w), 0.0, 1.0));
     c = mix(c, solar.rgb, clamp(fast * (solar.w * narrow(toward, upper.w) * light_), 0.0, 1.0));
@@ -116,7 +116,7 @@ void main() {
     vec3 near_ = c;
     if (how.y > 0.0) { // from space
         const float reach = sqrt(1.1664 - beside) - half_, hidden_ = 1.0 - exp(-16.0 * reach * reach);
-        const float light_ = scattered(n - d * 0.08, d, 0.08, 4);
+        const float light_ = scattered(n - d * 0.08, d, 0.08, 4, sun_at.xyz);
         // Its clouds.
         const float some = cloud.w * (0.75 + 0.3125 * cloud_power.w);
         float sum = 0.0;
@@ -126,12 +126,19 @@ void main() {
             const vec2 b = textureGrad(cloud_shape, vec3(map.x + cloud.z, map.y, 0.0), map_dx, map_dy).xy * 1.9921875 - 1.0;
             const vec3 east = normalize(vec3(n.z + 1e-5, 0.0, -n.x)), south = cross(n, east);
             const float lit_ = clamp(dot(normalize(n * sqrt(max(1.0 - dot(b, b), 0.01)) + east * b.x + south * b.y), to_sun.xyz), 0.0, 1.0);
-            const vec3 white = (sum * (1.0 - cloud_power.w) + 0.5 - 0.44 * cloud_power.w) * sunlight * smoothstep(0.3, 0.6, day * 0.5 + 0.5) * mix(wide(cloud_color.rgb), vec3(1.0), lit_);
+            const vec3 white = (sum * (1.0 - cloud_power.w) + 0.5 - 0.44 * cloud_power.w) * sunlight * smoothstep(0.3, 0.6, dot(n, sun_at.xyz) * 0.5 + 0.5) * mix(wide(cloud_color.rgb), vec3(1.0), lit_);
             c = mix(c * (1.0 - 0.7 * smoothstep(0.0, 0.4, much)), white, much);
         }
         // And what is before them: its air, and space.
-        c = c * (1.0 - hidden_) + wide(horizon.rgb) * smoothstep(0.1, 0.8, rayleigh * light_ * air.w);
+        const float bright = smoothstep(0.1, 0.8, to_sun.w * air.z * 0.75 * (1.0 + toward * toward) * light_ * air.w);
+        const vec3 face = c;
+        c = c * (1.0 - hidden_) + wide(rim.rgb) * bright;
         c = mix(c, wide(mixed_space(d)), how.w);
+        if (how.z < 0.5 && sun_at.w < 1.0) { // from another one's ground: under as much haze as all that is far off there, its own air a small share of that
+            const float own = min(1.0 - before.a, 0.2 * bright + 0.01);
+            const vec3 airs = mix(before.rgb, wide(rim.rgb) * bright, own);
+            c = mix(mix(face, mix(mix(fog_color.rgb, airs, fog.w), airs, own), mix(mix(fog.y, 1.0, own), hidden_, own)), c, sun_at.w);
+        }
     }
     if (how.y < 1.0) c = mix(how.z > 0.5 ? hazed(near_, at.xyz + n * at.w) : near_, c, how.y);
     c = sky_through_sea(mix(c, before.rgb, before.a), d);

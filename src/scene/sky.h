@@ -64,6 +64,7 @@ struct Globe {
     Four sea{};                             // its color; w: up to which height of `pictures[2]` it reaches, less than 0: there is none
     Four upper{}, upper_how{}, color{}, solar{}, horizon{}, gradient{}; // its air, as Sky has it
     Four air{};                             // from space: thickness near by and far off, density, gain
+    Four rim{};                             // the color of its air before its own edge, whatever the time is here
     Four fog{};                             // z: how much of space's color is before it
     float strength = 0;                     // of the sun on its air
     Four cloud{}, cloud_power{}, cloud_color{}; // where its three layers are, and how many clouds; how sharp; the color of their dark side

@@ -52,6 +52,7 @@ static const char* script(uint32_t frame, uint32_t* from) {
     *from = since;
     return text;
 }
+static int handed_over(void) { uint32_t begins; const char* const s = script(vulkan_frame(), &begins); return s && !strncmp(s, "live", 4); } // (the script is that one word: whoever wears the headset has the controls)
 static void made_up(NmsHeadset* h) {
     static const struct { const char* name; int at; } all[] = {{"trigger", 0}, {"grip", 1}, {"x", 2}, {"y", 3}, {"lower", 4}, {"upper", 5}, {"stick", 6}, {"up", 7}, {"left", 8}, {"roll", 9}, {"px", 10}, {"py", 11}, {"pz", 12}};
     const uint32_t frame = vulkan_frame();
@@ -166,7 +167,7 @@ static void next_frame(void) { // waits for it
         due.tv_sec = next / 1000000000, due.tv_nsec = next % 1000000000;
         clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &due, NULL);
     }
-    else if (getenv("NMS_HANDS")) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); if (getenv("NMS_HANDS")[0] == '@') { const float x = h.head[3], y = h.head[7], z = h.head[11]; memcpy(h.head, m.head, sizeof h.head), h.head[3] = x, h.head[7] = y > 1 ? y : 1.7f, h.head[11] = z; } } // (a headset, and scripted hands)
+    else if (getenv("NMS_HANDS") && !handed_over()) { NmsHeadset m = h; made_up(&m); memcpy(h.hand, m.hand, sizeof h.hand); if (getenv("NMS_HANDS")[0] == '@') { const float x = h.head[3], y = h.head[7], z = h.head[11]; memcpy(h.head, m.head, sizeof h.head), h.head[3] = x, h.head[7] = y > 1 ? y : 1.7f, h.head[11] = z; } } // (a headset, and scripted hands)
     dev_script();
     pthread_mutex_lock(&posing);
     now = h;

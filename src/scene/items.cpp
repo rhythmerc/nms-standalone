@@ -304,6 +304,9 @@ bool of_galaxy(const Memory& memory, Address r) {
     std::array<float, 4> any{};
     return r && !(r & 7) && memory.get<std::uint32_t>(r + 8) == 6 && number_of(memory, r, "gBGColourScales", &any, 1);
 }
+bool rims_of(const Memory& memory, Address r, Rims& to) {
+    return r && !(r & 7) && memory.get<std::uint32_t>(r + 8) == 6 && number_of(memory, r, "gaPlanetPositionsVec4", to.at.data(), 6) && number_of(memory, r, "gaPlanetColoursVec4", to.color.data(), 6);
+}
 void galaxy_colors(const Memory& memory, Address r, Galaxy& g) {
     const auto one = [&](std::string_view name, std::array<float, 4>& to) { return number_of(memory, r, name, &to, 1); };
     g.graded = one("gGalacticScale", g.scale) && one("gBGCellConfig", g.cells) && one("gBGColourScales", g.colors) && one("gBGColourConfig", g.air)

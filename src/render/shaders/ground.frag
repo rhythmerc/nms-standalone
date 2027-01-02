@@ -10,6 +10,7 @@ layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec3 v_tile;
 layout(location = 3) in vec4 v_local;
 layout(location = 4) flat in vec3 v_origin;
+layout(location = 5) in float v_one;
 layout(set = 2, binding = 0) uniform sampler2DArray tiles;         // hue, saturation, value
 layout(set = 2, binding = 1) uniform sampler2DArray substances;    // and of the tiles from 16 on
 layout(set = 2, binding = 11) uniform sampler2DArray tile_shapes;   // normal, height, roughness
@@ -30,7 +31,7 @@ vec4 shape_of(uint k, Place p) { // its normal's x and y, its height, how rough 
 float over(float low, float high, float share) { // how much of the second shows, where it has `share` of the ground
     return smoothstep(0.0, 1.0, (0.1 - low * (1.0 - share) + high * share) * 5.0);
 }
-struct Mixed { vec3 color; vec2 bent; float high, rough; };
+struct Mixed { vec3 color; vec2 bent; float high, rough, top; }; // top: how high the one that shows is
 Mixed at_size(uvec4 k, Place p, float second, float level) {
     vec4 s[4] = vec4[4](vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0), vec4(0.0, 0.0, 0.5, 1.0));
     if (level < 0.95) {
@@ -44,7 +45,7 @@ Mixed at_size(uvec4 k, Place p, float second, float level) {
     const float a = over(s[0].z, s[1].z, second), b = over(s[2].z, s[3].z, second);
     const float steep = mix(s[0].z, s[1].z, second), flat_ = mix(s[2].z, s[3].z, second), c = over(steep, flat_, level);
     const float share[4] = float[4]((1.0 - a) * (1.0 - c), a * (1.0 - c), (1.0 - b) * c, b * c);
-    Mixed m = Mixed(vec3(0.0), vec2(0.0), mix(steep, flat_, level), 0.0);
+    Mixed m = Mixed(vec3(0.0), vec2(0.0), mix(steep, flat_, level), 0.0, mix(mix(s[0].z, s[1].z, a), mix(s[2].z, s[3].z, b), c));
     float all = 0.0;
     for (int i = 0; i < 4; i++) if (share[i] > 0.05) m.color += color_of(k[i], p) * share[i], m.bent += s[i].xy * share[i], m.rough += s[i].w * share[i], all += share[i];
     m.color /= all, m.bent /= all, m.rough /= all;
@@ -55,13 +56,26 @@ uvec4 pictures(uint k, bool near) {
     if (k >= 16u) return k >= 20u ? uvec4(k) : uvec4(k, k, k + 1u, k + 1u);
     return min(k + uvec4(0u, 2u, 1u, 3u) + (near ? 8u : 0u), 22u);
 }
+float flat_of(float up) { // the arcsine by its first four terms, as the game has it: even level ground comes to 0.82, and slopes count as steeper than they are
+    const float x = max(up, 0.0), y = x * x;
+    return x * (1.0 + y * (0.16666667 + y * (0.075 + y * 0.04464286))) * 0.63663852;
+}
 float leveled(uint k, float flatness, float far) {
     const float l = mix(1.0, k >= 16u ? flatness * flatness : flatness, whole.x);
     return mix(smoothstep(0.3, 0.7, l), l, clamp((far - 64.0) / 260.0, 0.0, 1.0));
 }
-Mixed both(bool near, Place p, float second, float flatness, float far) {
+// The game draws the ground twice: each corner's one tile, at full sharpness and with the tiles whose numbers lie between two corners' (that is how it looks there); and close by, two
+// mixed, moved out or in by how high their pictures are at 32 meters a tile. So the first is seen where those are low, and farther away.
+const float kTwice = 20.0; // meters
+uint lower_tile() { return uint(max(v_one, 0.0)) % 23u; }
+const float kBumps = 1.0 / 32.0;
+Mixed both(bool near, Place p, Place bumps, float second, float flatness, float far) {
     const uint a = uint(round(max(v_tile.x, 0.0))) % 23u, b = uint(round(max(v_tile.y, 0.0))) % 23u;
-    if (v_tile.z >= 0.95 || a == b) return at_size(pictures(b, near), p, second, leveled(b, flatness, far));
+    const uint one = lower_tile();
+    if (a != b && far > kTwice) return at_size(pictures(one, near), p, second, leveled(one, flatness, far));
+    if (a == b) return at_size(pictures(b, near), p, second, leveled(b, flatness, far));
+    const Mixed low = at_size(pictures(a, true), bumps, second, leveled(a, flatness, far)), high = at_size(pictures(b, true), bumps, second, leveled(b, flatness, far));
+    if (mix(low.top, high.top, over(low.high, high.high, v_tile.z)) < 0.5) return at_size(pictures(one, near), p, second, leveled(one, flatness, far));
     Mixed m = at_size(pictures(a, near), p, second, leveled(a, flatness, far));
     if (v_tile.z > 0.05) {
         const Mixed o = at_size(pictures(b, near), p, second, leveled(b, flatness, far));
@@ -88,7 +102,7 @@ void main() {
     else size = 1.0 / 8192.0, next = 1.0 / 16384.0, t = (far - 8000.0) / 8000.0;
     if (far > 576.0) t = 1.0 / (1.0 + exp(30.0 - 40.0 * t));
 
-    const float second = v_local.w * whole.x, flatness = asin(clamp(dot(normalize(v_local.xyz + v_origin), n), 0.0, 1.0)) * 0.63661977;
+    const float second = v_local.w * whole.x, flatness = flat_of(dot(normalize(v_local.xyz + v_origin), n));
 
     // The side it is seen from; where two meet, the noise's edge.
     vec3 w = pow(abs(n), vec3(64.0));
@@ -99,14 +113,15 @@ void main() {
     const vec3 lx = dFdx(v_world), ly = dFdy(v_world);
 #define TURNED(v) (side == 0 ? (v).yzx : side == 1 ? (v).zxy : (v).xyz)
     const vec3 local = TURNED(v_local.xyz), origin = TURNED(v_origin), tx = TURNED(lx), ty = TURNED(ly), tn = TURNED(n);
-    Mixed m = Mixed(vec3(0.0), vec2(0.0), 0.0, 0.0);
+    Mixed m = Mixed(vec3(0.0), vec2(0.0), 0.0, 0.0, 0.0);
+    const Place bumps = Place(fract(local.xy * kBumps) + fract(origin.xy * kBumps), tx.xy * kBumps, ty.xy * kBumps);
     t = t <= 0.05 ? 0.0 : t > 0.95 ? 1.0 : t;
     if (t < 1.0) {
-        const Mixed o = both(far < 64.0, Place(fract(local.xy * size) + fract(origin.xy * size), tx.xy * size, ty.xy * size), second, flatness, far);
+        const Mixed o = both(far < 64.0, Place(fract(local.xy * size) + fract(origin.xy * size), tx.xy * size, ty.xy * size), bumps, second, flatness, far);
         m.color += o.color * (1.0 - t), m.bent += o.bent * (1.0 - t), m.rough += o.rough * (1.0 - t);
     }
     if (t > 0.0) {
-        const Mixed o = both(false, Place(fract(local.xy * next) + fract(origin.xy * next), tx.xy * next, ty.xy * next), second, flatness, far);
+        const Mixed o = both(false, Place(fract(local.xy * next) + fract(origin.xy * next), tx.xy * next, ty.xy * next), bumps, second, flatness, far);
         m.color += o.color * t, m.bent += o.bent * t, m.rough += o.rough * t;
     }
     // The tile's normal, turned as the ground's own is from the side's.

@@ -257,6 +257,8 @@ std::array<View, 2> eyes_of(const Memory& memory, Address frame); // both eyes',
 Material material_of(const Memory& memory, Address material);
 bool of_galaxy(const Memory& memory, Address resource); // it holds the numbers galaxy_colors() reads
 void galaxy_colors(const Memory& memory, Address resource, Galaxy& to);
+struct Rims { std::array<std::array<float, 4>, 6> at{}, color{}; }; // of each planet round here: its middle and radius; the color of its air before its own edge, by the sun whatever the time is here
+bool rims_of(const Memory& memory, Address resource, Rims& to); // false: it is no shader that has them
 Ground ground_of(const Memory& memory, Address material); // from its atmosphere's
 // A material's numbers (its hash and name for each), and its pictures: Vulkan's numbers for the images, 0 for none.
 // What the game lays over a whole eye, once the world is drawn: the numbers and pictures of its material kEffects (shaders/effects.frag says what they are).
