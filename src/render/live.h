@@ -101,7 +101,6 @@ private:
         float size = 0.5f; // drawn, while `fixed`
         float nook = -1, nook_around = -1, grass = -1, grass_from = -1; // as Cuts has them; less than 0: what the cuts say
         int nook_ground = -1;
-        bool blocks = true, edges = true; // of what has a color for several pixels: shifted by whole pixels from frame to frame; the ground's edges finer
         std::uint32_t without = 0;
         int drawn_w = 0, drawn_h = 0, shown_w = 0, shown_h = 0;
         float card = 0; // ms, smoothed

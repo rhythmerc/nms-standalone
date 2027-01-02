@@ -722,7 +722,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
     if (!tuned && !dev_.sway) cuts.sway = 0;
     if (dev_.nook < 0) dev_.nook = cuts.nook, dev_.nook_around = cuts.nook_around, dev_.nook_ground = cuts.nook_ground, dev_.grass = cuts.grass, dev_.grass_from = cuts.grass_from > 0 ? cuts.grass_from : std::max(cuts.sway, 7.5f);
-    if (!tuned && vr()) cuts.nook = dev_.nook, cuts.nook_around = dev_.nook_around, cuts.nook_ground = dev_.nook_ground != 0, cuts.grass = dev_.grass, cuts.grass_from = dev_.grass_from, cuts.blocks = dev_.blocks, cuts.edges = dev_.edges;
+    if (!tuned && vr()) cuts.nook = dev_.nook, cuts.nook_around = dev_.nook_around, cuts.nook_ground = dev_.nook_ground != 0, cuts.grass = dev_.grass, cuts.grass_from = dev_.grass_from;
     const bool samples = cuts.msaa > 1; // (then nothing is enlarged here: as much is shown as is drawn)
     const float shown = tuned ? tuned->shown : dev_.shown == Dev::All100 ? 5 / 6.f : 1;
     int shown_w = !vr() ? most_w : std::min(int(std::lround(float(most_w) * shown / 8)) * 8, most_w), shown_h = !vr() ? most_h : std::min(int(std::lround(float(most_h) * shown / 8)) * 8, most_h);
@@ -880,18 +880,16 @@ void Live::controls() {
     ImGui::BeginDisabled(!dev_.fixed);
     ImGui::SetNextItemWidth(400), ImGui::SliderFloat("##size", &dev_.size, 0.4f, 1, "%.2f");
     ImGui::EndDisabled();
-    ImGui::SeparatorText("Coarse shading");
-    ImGui::Checkbox("shift by whole pixels", &dev_.blocks), ImGui::SameLine(620), ImGui::Checkbox("full rate where ground tiles meet", &dev_.edges);
     ImGui::SeparatorText("Grass");
     const auto slide = [](const char* name, float& v, float from, float to, const char* as, float at) { ImGui::SameLine(at), ImGui::SetNextItemWidth(330), ImGui::SliderFloat(name, &v, from, to, as); };
     ImGui::NewLine();
-    slide("occlusion", dev_.nook, 0, 3, "%.2f", 15), slide("reach", dev_.nook_around, 0.1f, 2, "%.2f m", 620);
+    slide("occlusion", dev_.nook, 0, 3, "%.2f", 15), slide("reach", dev_.nook_around, 0.1f, 2, "%.2f m", 560);
     bool under = dev_.nook_ground != 0;
-    ImGui::SameLine(1000);
+    ImGui::SameLine(1010);
     if (ImGui::Checkbox("on the ground", &under)) dev_.nook_ground = under;
     float kept = 1 - dev_.grass;
     ImGui::NewLine();
-    slide("kept far off", kept, 0, 1, "%.2f", 15), slide("thinner from", dev_.grass_from, 2, 60, "%.0f m", 620);
+    slide("kept far off", kept, 0, 1, "%.2f", 15), slide("thinner from", dev_.grass_from, 2, 60, "%.0f m", 560);
     dev_.grass = 1 - kept;
     ImGui::SeparatorText("Now");
     double sum = 0;

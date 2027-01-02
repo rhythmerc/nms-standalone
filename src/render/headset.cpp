@@ -75,9 +75,9 @@ bool Headset::next(NmsHeadset* to) {
     if (dev_) dev_pointer_.on = s.pointer(dev_pointer_.u, dev_pointer_.v, dev_pointer_.down);
     for (int k = 0; k < 2; k++) if (Shake& v = shakes_[k]; v.seconds > 0) s.vibrate(k, v.how_much, v.hz, v.seconds), v = {};
 
-    // With scripted hands (NMS_HANDS) the game is told of a head that stays where the PC's made-up one is: they are aimed from there, and the headset may lie on a table.
+    // With scripted hands (NMS_HANDS) the game is told of a head that stays where the PC's made-up one is: they are aimed from there, and the headset may lie on a table. (on: 2 when the script has handed over to whoever wears it, vr.c)
     static const bool scripted = std::getenv("NMS_HANDS") != nullptr;
-    const Mat4 real = from_floor(given_.at.head.matrix()), head = scripted ? from_floor(Mat4{}) : real;
+    const Mat4 real = from_floor(given_.at.head.matrix()), head = scripted && to->on != 2 ? from_floor(Mat4{}) : real;
     given_.head = real;
     rows(head, to->head);
     to->hz = float(1 / s.frame_interval()), to->on = 1, to->shown_at = at;

@@ -78,10 +78,11 @@ void main() {
         k = kind_of(one, near_a, over(mix(g.x, g.y, second), mix(g.z, g.w, second), leveled(one, flatness, far)) > y.z, second, o, lead), s = shape_of(k, p);
     }
     vec3 color = color_of(k, p);
+    float metal = k >= kOre ? 1.0 : 0.0;
     if (mixes && !lower) {
         const bool far_b = by_size != far_a, near_b = far < 64.0 && !far_b;
         const uint b = kind_of(by_tile ? (tile_a == two.x ? two.y : two.x) : tile_a, near_b, by_flat != flat_a, second, o, lead);
-        color = mix(color, color_of(b, place_of(side, far_b ? next : size, lx, ly)), most);
+        color = mix(color, color_of(b, place_of(side, far_b ? next : size, lx, ly)), most), metal = mix(metal, b >= kOre ? 1.0 : 0.0, most);
     }
 
     const vec3 tn = side == 0 ? n.yzx : side == 1 ? n.zxy : n;
@@ -91,5 +92,5 @@ void main() {
     r = side == 0 ? r.zxy : side == 1 ? r.yzx : r;
     if (glow_how.y > 1.0 && far < 40.0) foot = free_above(v_world);
     layers = lamps_on.x, own_lamps = lamps_on.y;
-    o_color = vec4(lit(linear(color), normalize(mix(n, r, 0.85)), v_world, vec4(s.w, 0.0, 0.365, 0.0)), sqrt(gl_FragCoord.z));
+    o_color = vec4(lit(linear(color), normalize(mix(n, r, 0.85)), v_world, vec4(s.w, metal, 0.365, 0.0)), sqrt(gl_FragCoord.z));
 }

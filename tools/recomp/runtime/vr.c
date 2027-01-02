@@ -154,7 +154,10 @@ static void next_frame(void) { // waits for it
     h = now;
     pthread_mutex_unlock(&posing);
     const NmsRender* r = which_vr() == 2 ? vulkan_render() : NULL;
+    const int32_t on = h.on;
+    if (handed_over()) h.on = 2;
     if (!(r && r->headset && r->headset(&h))) {
+        h.on = on;
         if (which_vr() == 1) made_up(&h);
         static struct timespec due;
         struct timespec t;

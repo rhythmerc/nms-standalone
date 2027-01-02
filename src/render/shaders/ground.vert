@@ -21,7 +21,6 @@ layout(location = 0) out vec3 v_world;
 layout(location = 1) out vec3 v_normal;
 layout(location = 2) out vec3 v_tile; // two, the same at all of a triangle's corners, and how much of the second
 layout(location = 3) out vec4 v_local;       // in the piece; how much of the second kind
-layout(location = 5) out float v_one; // the tile of the ground's lower layer (ground.frag)
 layout(location = 4) flat out vec3 v_origin; // the piece's, from the planet's middle: apart from v_local, as the sum is too coarse for textures
 #endif
 invariant gl_Position; // (drawn twice at times: depth first)
@@ -32,7 +31,7 @@ void main() {
     vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y));
     if (n.z < 0.0) n.xy = (1.0 - abs(e.yx)) * vec2(e.x < 0.0 ? -1.0 : 1.0, e.y < 0.0 ? -1.0 : 1.0);
     v_world = place, v_normal = n;
-    v_tile = a_tile.xyz, v_one = a_tile.z > 0.5 ? a_tile.y : a_tile.x;
+    v_tile = a_tile.xyz;
     v_origin = at - middle.xyz;
 #ifdef RATED // (middle.w: 1 two side by side, 2 two by two)
     gl_PrimitiveShadingRateEXT = middle.w == 0.0 || round(a_tile.x) != round(a_tile.y) ? 0 : middle.w > 1.0 ? gl_ShadingRateFlag2HorizontalPixelsEXT | gl_ShadingRateFlag2VerticalPixelsEXT : gl_ShadingRateFlag2HorizontalPixelsEXT;

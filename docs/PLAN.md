@@ -129,8 +129,8 @@ The headset's shaders have the color tables and the film in one (`bake.frag`), f
 **The ground** (`ground.frag`): a triangle has two tiles and a share of the second at each corner. A tile is four pictures: slope, slope's second kind, flat, flat's second kind (numbers +0, +2, +1, +3), the kinds spread by noise with the planet's scales;
 within 64 m there are finer ones (+8). Where any two meet, the higher shows, by the heights in the normal maps. Two sizes by distance are mixed. That can be up to 32 lookups where two tiles meet, so the Quest may need less.
 
-**The ground is drawn twice by the game**: first each corner's one tile with hard edges between them (`STC_T_SPLIT`), then near by the mix of two tiles, moved along the normal by the mix's height (`LIT_DEFER_TESS`; the height is read at one tile in 32 m). Where that height is below a half,
-and farther off, the first one is what is seen. `ground.frag` picks between the two in one pass (`both`, `Mixed.top`). From how far on there is only the first is a guess, 20 m (`kTwice`).
+**The ground is drawn twice by the game**: with one tile at each place (`STC_T_SPLIT`), then near by with the mix of two, moved along the normal by the mix's height (`LIT_DEFER_TESS`; the height is read at one tile in 32 m). Where that height is below a half, and farther off, the first one is what is seen. `ground.frag` picks between the two in
+one pass (`both`, `Mixed.top`), the first one being the nearer of a triangle's two tiles. From how far on there is only the first is a guess, 20 m (`kTwice`). Tiles from 20 on are what can be mined, and metal (`kOre`).
 
 **Shadows**: the engine makes lists of casters for three squares around the player (17, 55 and 254 m to each side) with the sun's or moon's camera, contexts `SHADOW_FADE` and `SHADOW_INSTANCE_FADE`. We draw them into one 6144x2048 depth picture in a pass.
 
@@ -187,8 +187,8 @@ The headset's shaders have none of it: at a quarter of the size and without cont
 They have one small pass for grass instead (`render/nook.h`, `nook.frag`): at a sixth of the size a side, eight looks at the last frame's depth within 0.6 m say how far what is round a place stands above it, along the planet's up; each picture is mixed
 into the one before. The grass's corners look it up, and so does the ground within 40 m. In the panel: how strong, how far it reaches, whether the ground has it, and how much grass is kept far off and from where (`nook=`, `nook-around=`, `nook-ground=`, `grass=`, `grass-from=`).
 
-**One color for several pixels** (shading rates; `Cuts::coarse`, `edges`, `blocks`): the blocks lie on the same pixels in each frame, so that edges within a surface stayed in steps however many frames were blended. The jitter therefore also moves the picture by a whole pixel, each of the four ways in turn (the engine's
-`TemporalOptions::blocks`): no steps are left in stills. The ground can besides have a color for each pixel in triangles of two tiles (`ground.vert`, `RATED`; SDL's patch lets a vertex shader say so). Both have a switch in the panel.
+**One color for several pixels** (shading rates; `coarse=211`) is off: it saved 1.8 ms on the headset, but the blocks lie on the same pixels in each frame, so that edges within a surface stayed in steps. With the jitter moving by whole pixels too (the engine's `TemporalOptions::blocks`) a still picture has none; as soon as the head moves fewer
+frames are blended and they are seen again. `edges=1` has the ground take a color for each pixel in triangles of two tiles (`ground.vert`, `RATED`).
 
 **Another planet's air, from the ground**: the color before its edge is in a list of the game's shaders, `gaPlanetColoursVec4` beside `gaPlanetPositionsVec4` (`rims_of`), lit by the sun also when it is night here. From the ground it counts for at most about a fifth, and the planet is under as much haze as all that is far off (`globe.frag`).
 

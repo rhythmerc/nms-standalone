@@ -17,5 +17,5 @@ typedef struct NmsHeadset {
     float head[12];
     NmsHand hand[2];
     int64_t shown_at;         // when this frame is seen, ns; 0: not known
-    int32_t on;               // worn, and frames are wanted
+    int32_t on;               // worn, and frames are wanted; asked with 2: the head is the wearer's although there are scripted hands
 } NmsHeadset;
