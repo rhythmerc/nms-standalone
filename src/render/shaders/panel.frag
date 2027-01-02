@@ -6,8 +6,11 @@ layout(set = 3, binding = 0) uniform How { vec4 how; }; // the alpha's factor; 1
 layout(location = 0) out vec4 o_color;
 void main() {
     const vec2 x = dFdx(v_uv) * 0.125, y = dFdy(v_uv) * 0.125;
-    vec4 c = (texture(picture, vec3(v_uv + x + 3.0 * y, 0.0)) + texture(picture, vec3(v_uv + 3.0 * x - y, 0.0)) + texture(picture, vec3(v_uv - x - 3.0 * y, 0.0)) + texture(picture, vec3(v_uv - 3.0 * x + y, 0.0))) * 0.25;
     const uint kind = uint(how.y);
+    // Most of the display is empty: where its middle is, the four are not asked for (a quarter of a millisecond on a Quest 3).
+    const float there = textureLod(picture, vec3(v_uv, 0.0), 0.0).a;
+    if ((kind & 1u) != 0u && ((kind & 2u) != 0u ? there * how.x > 254.0 / 255.0 : there * how.x < 1.0 / 255.0)) discard;
+    vec4 c = (texture(picture, vec3(v_uv + x + 3.0 * y, 0.0)) + texture(picture, vec3(v_uv + 3.0 * x - y, 0.0)) + texture(picture, vec3(v_uv - x - 3.0 * y, 0.0)) + texture(picture, vec3(v_uv - 3.0 * x + y, 0.0))) * 0.25;
     c.a = (kind & 1u) != 0u ? c.a * how.x : how.x;
     if ((kind & 2u) != 0u) c.a = 1.0 - c.a;
     if (c.a < 1.0 / 255.0) discard;

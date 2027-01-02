@@ -1,0 +1,28 @@
+#version 450
+// How far off the farthest thing is in each of 64 x 64 cells of each eye's view (render/behind.h). What covers a cell from nearer than 1.5 m does not count as hiding
+// anything: that is a hand or what it holds, and is gone in the next moment.
+// A group is a cell, and each of its threads reads four pixels: one thread to a cell, reading all of them one after the other, took a Quest 3 three times as long.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2DArray depth_map; // reversed, without an end
+layout(std430, set = 1, binding = 0) writeonly buffer Cells { float far[]; };
+layout(set = 2, binding = 0) uniform Block { ivec4 part; vec4 size; vec4 by[2]; }; // size: of one pixel, and how many eyes; by: the projection's 14 and 10
+const int kSide = 64;
+shared uint least; // the farthest has the smallest depth (and of what is not negative the bits are in the same order)
+void main() {
+    if (gl_LocalInvocationIndex == 0u) atomicExchange(least, 0x7f000000u);
+    barrier();
+    const ivec3 c = ivec3(gl_WorkGroupID);
+    const ivec2 from = part.xy + c.xy * part.zw / kSide, to = part.xy + min(((c.xy + 1) * part.zw + kSide - 1) / kSide, part.zw);
+    const vec2 over = vec2(to - from) * 0.125; // pixels to a thread, a side: two, at half of the size
+    const ivec2 a = from + ivec2(floor(vec2(gl_LocalInvocationID.xy) * over)), b = from + ivec2(ceil(vec2(gl_LocalInvocationID.xy + 1u) * over));
+    float mine = 1e9;
+    for (int y = a.y; y < b.y; y += 2) for (int x = a.x; x < b.x; x += 2) {
+        const vec4 d = textureGather(depth_map, vec3((vec2(min(ivec2(x, y), to - 2)) + 1.0) * size.xy, float(c.z)));
+        mine = min(mine, min(min(d.x, d.y), min(d.z, d.w)));
+    }
+    atomicMin(least, floatBitsToUint(max(mine, 0.0)));
+    barrier();
+    if (gl_LocalInvocationIndex != 0u) return;
+    const float d = uintBitsToFloat(least), away = d <= 0.0 ? 1e6 : by[c.z].x / (d + by[c.z].y);
+    far[(c.z * kSide + c.y) * kSide + c.x] = away < 1.5 ? 1e6 : away;
+}

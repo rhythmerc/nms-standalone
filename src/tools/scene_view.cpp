@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cmath>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -167,6 +168,7 @@ int run(int argc, char** argv) {
     Uint64 start = 0;
     const bool crawl = std::getenv("NMS_CRAWL") != nullptr;
     std::vector<float> sums, squares;
+    std::deque<SDL_GPUFence*> under_way;
     for (int f = 0; f < frames; f++) {
         if (f == 1) SDL_WaitForGPUIdle(device), start = SDL_GetTicksNS(); // (the first has the uploads)
         SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(device);
@@ -196,6 +198,8 @@ int run(int argc, char** argv) {
         }
         if (const char* const breeze = std::getenv("NMS_BREEZE")) sky.clouds.begins[0] += std::stof(breeze), sky.clouds.wind[0] += std::stof(breeze), renderer.light(sky, sun, scene);
         const EyeViews views = SceneRenderer::views(scene);
+        for (; under_way.size() > 1; under_way.pop_front()) SDL_WaitForGPUFences(device, true, &under_way.front(), 1), SDL_ReleaseGPUFence(device, under_way.front()); // (as on the headset)
+        renderer.under_way = under_way.size();
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
         if (const char* const scan = std::getenv("NMS_SCAN")) { // a scan's wave so many meters from the eye
             const auto views = SceneRenderer::views(scene);
@@ -231,7 +235,7 @@ int run(int argc, char** argv) {
             }
             SDL_EndGPUCopyPass(copy);
         }
-        SDL_SubmitGPUCommandBuffer(cmd);
+        if (SDL_GPUFence* const fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cmd)) under_way.push_back(fence);
         const int each = std::getenv("NMS_EACH") ? std::atoi(std::getenv("NMS_EACH")) : 0;
         if ((crawl && f + 8 >= frames) || f + each >= frames) { // NMS_CRAWL=1: how much each pixel changes over the last eight frames (of what stands still: how much it crawls)
             SDL_GPUCommandBuffer* const c = SDL_AcquireGPUCommandBuffer(device);
@@ -263,7 +267,7 @@ int run(int argc, char** argv) {
     }
     SDL_WaitForGPUIdle(device);
     std::printf("%s\n", renderer.surroundings().c_str());
-    std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small, %d walls; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, renderer.work.walls, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);
+    std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small, %d hidden, %d walls; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, renderer.work.hidden, renderer.work.walls, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);
     const auto* const px = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
     std::FILE* const out = std::fopen(argv[2], "wb");
     if (!out) throw std::runtime_error("cannot write the picture");

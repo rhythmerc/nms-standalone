@@ -465,9 +465,11 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     glow_ = std::make_unique<Glow>(gpu, clouds_vert_, width, height, eyes);
     if (cuts.lean) {
         SDL_GPUComputePipelineCreateInfo c{};
-        c.code = plants_comp_spv, c.code_size = sizeof plants_comp_spv, c.entrypoint = "main", c.format = SDL_GPU_SHADERFORMAT_SPIRV;
-        c.num_readonly_storage_buffers = 3, c.num_readwrite_storage_buffers = 2, c.num_uniform_buffers = 1, c.threadcount_x = 64, c.threadcount_y = c.threadcount_z = 1;
+        const auto code = swapped(plants_comp_spv, sizeof plants_comp_spv);
+        c.code = code.spv, c.code_size = code.spv_size, c.entrypoint = "main", c.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        c.num_readonly_storage_buffers = 4, c.num_readwrite_storage_buffers = 2, c.num_uniform_buffers = 2, c.threadcount_x = 64, c.threadcount_y = c.threadcount_z = 1;
         if (!(lister_ = SDL_CreateGPUComputePipeline(device_, &c))) throw std::runtime_error(std::string("the plants' lists: ") + SDL_GetError());
+        behind_ = std::make_unique<Behind>(device_, eyes_);
         SDL_GPUComputePipelineCreateInfo a{};
         a.code = air_comp_spv, a.code_size = sizeof air_comp_spv, a.entrypoint = "main", a.format = SDL_GPU_SHADERFORMAT_SPIRV;
         a.num_samplers = 2, a.num_readwrite_storage_textures = 1, a.num_uniform_buffers = 2, a.threadcount_x = a.threadcount_y = 8, a.threadcount_z = 1;
@@ -684,10 +686,13 @@ void SceneRenderer::list_plants(SDL_GPUCommandBuffer* cmd, const Scene& scene, R
     SDL_GPUComputePass* const pass = SDL_BeginGPUComputePass(cmd, nullptr, 0, to, 2);
     if (!pass) throw std::runtime_error(std::string("the plants' lists: ") + SDL_GetError());
     SDL_BindGPUComputePipeline(pass, lister_);
-    const Vec3 eye = views(scene).eye[0];
+    const EyeViews now = views(scene);
+    const Vec3 eye = now.eye[0];
+    const Behind::Block then = hides() ? behind_->block(now.eye) : Behind::Block{};
+    SDL_PushGPUComputeUniformData(cmd, 1, &then, sizeof then);
     for (const Many* const m : all) {
-        SDL_GPUBuffer* const from[] = {resources.buffer(m->which), resources.buffer(m->numbers), resources.buffer(m->arguments)};
-        SDL_BindGPUComputeStorageBuffers(pass, 0, from, 3);
+        SDL_GPUBuffer* const from[] = {resources.buffer(m->which), resources.buffer(m->numbers), resources.buffer(m->arguments), behind_->cells()};
+        SDL_BindGPUComputeStorageBuffers(pass, 0, from, 4);
         const std::uint32_t first = listed_.at(&m->item).at;
         const bool grass = scene.materials.at(m->item.material).ground_tinted() && sky_is_.ground.known;
         const struct { float eye[4], moved[4]; std::uint32_t at[4]; float how[4]; std::uint32_t room[4]; } block{{eye.x, eye.y, eye.z, pixels}, {m->moved[0], m->moved[1], m->moved[2], grass ? cuts_.grass : 0},
@@ -1587,15 +1592,16 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         return i.radius <= 0 ? 0 : far <= 0 ? INFINITY : i.radius * pixels / far;
     };
     // Whether an eye may see a ball there: each side of its view, moved out by the radius.
+    const auto in_view_of = [&](const Item& i, int k) {
+        const Mat4& m = views.view_proj[k];
+        const auto row = [&](int r, int c) { return m.at(3, c) + (r & 1 ? -1.f : 1.f) * m.at(r / 2, c); };
+        bool in = true;
+        for (int r = 0; r < 4 && in; r++) in = row(r, 0) * i.world[12] + row(r, 1) * i.world[13] + row(r, 2) * i.world[14] + row(r, 3) >= -i.radius * gt3r::render::length({row(r, 0), row(r, 1), row(r, 2)});
+        return in;
+    };
     const auto in_view = [&](const Item& i) {
         if (i.radius <= 0) return true; // (not known)
-        for (int k = 0; k < eyes_; k++) {
-            const Mat4& m = views.view_proj[k];
-            const auto row = [&](int r, int c) { return m.at(3, c) + (r & 1 ? -1.f : 1.f) * m.at(r / 2, c); };
-            bool in = true;
-            for (int r = 0; r < 4 && in; r++) in = row(r, 0) * i.world[12] + row(r, 1) * i.world[13] + row(r, 2) * i.world[14] + row(r, 3) >= -i.radius * gt3r::render::length({row(r, 0), row(r, 1), row(r, 2)});
-            if (in) return true;
-        }
+        for (int k = 0; k < eyes_; k++) if (in_view_of(i, k)) return true;
         return false;
     };
     // Which of the lamps may light something in a ball, bits. (`radius` 0: not known)
@@ -1612,12 +1618,23 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     const auto above_sea = [&, sea = sky_is_.radius + std::max(sky_is_.water[0], 0.f)](const Vec3& at) { return float(std::sqrt(std::pow(double(at.x) - middle.x, 2) + std::pow(double(at.y) - middle.y, 2) + std::pow(double(at.z) - middle.z, 2)) - double(sea)); };
     const bool any_sea = sky_is_.sea.known && sky_is_.known && sky_is_.water[0] > 0 && above_sea(eye) < 4000, from_above = above_sea(views.eye[0]) > 0 && above_sea(views.eye[eyes_ - 1]) > 0;
     const auto dry = [&](const Vec3& at, float radius) { return cuts_.dry && dry_.mesh[0] && (!any_sea || (from_above && radius > 0 && above_sea(at) > radius)); };
+    // In whose view it may be, and whether what was drawn before it leaves nothing of it to see.
+    if (hides()) behind_->begin(views.eye, under_way);
+    const auto out_of_sight = [&](const Item& i) {
+        if (!hides() || i.radius <= 0) return false;
+        unsigned mine = 0;
+        for (int k = 0; k < eyes_; k++) if (in_view_of(i, k)) mine |= 1u << k;
+        const bool is = behind_->hides({i.world[12], i.world[13], i.world[14]}, i.radius, mine);
+        work.hidden += is;
+        return is;
+    };
     const float smallest = cuts_.small;
     std::vector<const Item*> large; // of the objects, those large enough, where an eye may look
     for (const Item& i : scene.meshes) {
         if (without & Player && gt3r::render::length(Vec3{i.world[12], i.world[13], i.world[14]} - eye) < 6) continue;
         if (const float w = width(i); w > 0 && w < smallest) work.small++;
         else if (!in_view(i) || nothing_of(i, scene)) work.outside++;
+        else if (out_of_sight(i)) continue;
         else large.push_back(&i);
     }
     // What is drawn, in what order, and which copies at once.
@@ -1645,7 +1662,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             for (const auto& [away, i] : solid) if (i->radius > 0 && i->radius > cuts_.walls * std::max(away, 0.f)) near.push_back(wanted(*i));
             walls = plan(near, By::Look, scene, resources), work.walls = int(near.size());
         }
-        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i)) open.emplace_back(i.way == Item::Ghost ? -1e9f : -far(i), &i);
+        if (!(without & Over)) for (const Item& i : scene.over) { if (const float w = width(i); w > 0 && w < smallest) work.small++; else if (in_view(i) && !out_of_sight(i)) open.emplace_back(i.way == Item::Ghost ? -1e9f : -far(i), &i);
         }
         std::ranges::stable_sort(open, {}, &std::pair<float, const Item*>::first);
         for (const auto& [away, i] : open) of[2].push_back(wanted(*i));
@@ -1654,7 +1671,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     std::vector<Stretch> ground_plan;
     if (!(without & Pieces) && !scene.grounds.empty()) {
         std::vector<std::pair<float, const Item*>> pieces; // the nearest first, where they hide each other
-        for (const Item& i : scene.grounds) if (in_view(i)) pieces.emplace_back(cuts_.nearest_first ? far(i) : 0.f, &i);
+        for (const Item& i : scene.grounds) if (in_view(i) && !out_of_sight(i)) pieces.emplace_back(cuts_.nearest_first ? far(i) : 0.f, &i);
         if (cuts_.nearest_first) std::ranges::stable_sort(pieces, {}, &std::pair<float, const Item*>::first);
         std::vector<std::pair<const Item*, int>> all;
         const unsigned layers = scene.materials.at(scene.grounds.front().material).layers;
@@ -1669,8 +1686,17 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     std::vector<Stretch> rock_plan;
     if (!(without & Pieces) && !scene.rocks.empty()) {
         std::vector<std::pair<const Item*, int>> all;
-        for (const Item& i : scene.rocks) if (in_view(i)) all.emplace_back(&i, false);
+        for (const Item& i : scene.rocks) if (in_view(i) && !out_of_sight(i)) all.emplace_back(&i, false);
         rock_plan = plan_ground(all, true, resources);
+    }
+    if (!hides()) { if (behind_) behind_->restart(); }
+    else if (last_part_.w) { // (of the last frame, and now: in the middle of one the card would wait for it)
+        Behind::Eye saw[2]{};
+        for (int k = 0; k < eyes_; k++) {
+            const auto& v = last_looks_[k].m;
+            saw[k] = {last_projection_[k], last_looks_[k], {-(v[0] * v[12] + v[1] * v[13] + v[2] * v[14]), -(v[4] * v[12] + v[5] * v[13] + v[6] * v[14]), -(v[8] * v[12] + v[9] * v[13] + v[10] * v[14])}};
+        }
+        behind_->make(cmd, depth_, width_, height_, last_part_, saw), work.passes++;
     }
     upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene, lamps), list_plants(cmd, scene, resources, pixels);
     if (without & Shadows) shadowed_ = false; else draw_shadows(cmd, scene, resources);
@@ -2131,6 +2157,7 @@ void SceneRenderer::shifted(const Vec3& by) {
     const Mat4 back = gt3r::render::translate({-by.x, -by.y, -by.z});
     for (int k = 0; k < eyes_; k++) last_view_[k] = last_view_[k] * back, last_looks_[k] = last_looks_[k] * back;
     if (nook_) nook_->shifted(back);
+    if (behind_) behind_->shifted(back);
     for (Mat4& s : squares_) s = s * back; // (those that are not drawn anew in this frame)
 }
 

@@ -98,6 +98,7 @@ private:
         enum Shown { All120, All100 };
         int shown = [] { const char* const v = std::getenv("NMS_DEV"); return v && std::atoi(v) == 100 ? All100 : All120; }(); // (100: to compare with)
         int samples = 1; // instead of the upscaler; 1: that
+        bool behind = true; // what is hidden is not drawn (Cuts::behind)
         bool sway = true, thin = true, evenly = true, blue = true; // (SceneRenderer::Dots)
         bool fixed = false, panels = true, body = true, effects = true, lens = true;
         float size = 0.5f; // drawn, while `fixed`

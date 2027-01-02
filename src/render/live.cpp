@@ -750,6 +750,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
     Cuts cuts = cuts_of(tuned && !tuned->cuts.empty() ? tuned->cuts : usual_cuts ? usual_cuts : "");
     if (!tuned && dev_.samples > 1 && vr()) cuts.msaa = dev_.samples, cuts.lean = true;
     if (!tuned && !dev_.sway) cuts.sway = 0;
+    if (!tuned && !dev_.behind) cuts.behind = false;
     if (dev_.nook < 0) dev_.nook = cuts.nook, dev_.nook_around = cuts.nook_around, dev_.nook_ground = cuts.nook_ground, dev_.grass = cuts.grass, dev_.grass_from = cuts.grass_from > 0 ? cuts.grass_from : std::max(cuts.sway, 7.5f);
     if (!tuned && vr()) cuts.nook = dev_.nook, cuts.nook_around = dev_.nook_around, cuts.nook_ground = dev_.nook_ground != 0, cuts.grass = dev_.grass, cuts.grass_from = dev_.grass_from;
     const bool samples = cuts.msaa > 1; // (then nothing is enlarged here: as much is shown as is drawn)
@@ -837,6 +838,8 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         how.blocks = cuts.blocks && (cuts.coarse[0] || cuts.coarse[1] || cuts.coarse[2]);
         how.thin = !tuned && !dev_.thin ? 0 : cuts.thin;
         how.wafts = 9; // (sparks and beams: nothing of the last frames where they are)
+        for (; !under_way_.empty() && SDL_QueryGPUFence(gpu()->device(), under_way_.front()); under_way_.pop_front()) SDL_ReleaseGPUFence(gpu()->device(), under_way_.front());
+        renderer_->under_way = under_way_.size();
         renderer_->draw(cmd, scene, *this, temporal_->jittered(views, how), temporal_->color(), temporal_->part(), temporal_->bias(how));
         if (!samples) renderer_->movers(cmd, scene, *this, *temporal_, views);
         if (!(tuned ? tuned->panels : dev_.panels)) scene.panels.clear();
@@ -901,6 +904,7 @@ void Live::controls() {
     ImGui::RadioButton("MSAA 2x", &dev_.samples, 2), ImGui::SameLine();
     ImGui::RadioButton("MSAA 4x", &dev_.samples, 4), ImGui::SameLine();
     ImGui::BeginDisabled(dev_.samples > 1);
+    ImGui::Checkbox("leave out what is hidden", &dev_.behind), ImGui::SameLine();
     ImGui::Checkbox("plants' own motion", &dev_.sway), ImGui::SameLine();
     ImGui::Checkbox("thin things steadied", &dev_.thin);
     ImGui::EndDisabled();
@@ -981,8 +985,8 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             if (renderer_) std::fprintf(stderr, "%s\n", renderer_->surroundings().c_str());
             const Effects& e = effects_said_;
             std::fprintf(stderr, "render: effects: edges %.3f %.3f %.3f, low %.3f, hit %.3f %.3f %.3f, fade %.3f\n", double(e.edges[0]), double(e.edges[1]), double(e.edges[2]), double(e.low[0]), double(e.hit[0]), double(e.hit[1]), double(e.hit[3]), double(e.fade[3]));
-            if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,
-                                       double(learned_->count.bytes) / 1e6, learned_->count.waiting, w.small, w.outside, w.simpler);
+            if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d hidden, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,
+                                       double(learned_->count.bytes) / 1e6, learned_->count.waiting, w.small, w.outside, w.hidden, w.simpler);
         }
     }
 }

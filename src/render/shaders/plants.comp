@@ -6,6 +6,7 @@ struct One { vec4 x, y, z; float bend, far, size, level; vec4 at; vec4 low, high
 layout(std430, set = 0, binding = 0) readonly buffer Which { One which[]; };
 layout(std430, set = 0, binding = 1) readonly buffer Seen { uint seen[]; };
 layout(std430, set = 0, binding = 2) readonly buffer Arguments { uint arguments[]; }; // the game's: how many at [1], the first at [4]
+layout(std430, set = 0, binding = 3) readonly buffer Behind { float behind[]; }; // how far off the farthest thing was in each cell of the last frame (render/behind.h)
 layout(std430, set = 1, binding = 0) writeonly buffer Lists { uint lists[]; };
 layout(std430, set = 1, binding = 1) buffer Draws { uint draws[]; }; // five each: how many of it at [1]
 layout(set = 2, binding = 0) uniform Plants {
@@ -15,6 +16,27 @@ layout(set = 2, binding = 0) uniform Plants {
     vec4 how;   // from how many meters on grass is left out, the mesh's radius, how far off the wind is followed, details of so many pixels are one
     uvec4 room; // x: in each list
 };
+layout(set = 2, binding = 1) uniform Then { mat4 view[2]; vec4 projection[2]; vec4 cells; }; // how that was seen: 0, 5, 8 and 9 of the projection; cells: how many more round each, is there any, eyes
+const int kSide = 64;
+// Whether nothing of a ball can be seen from either eye (Behind::hides). What is large in the view is taken to be seen: too many cells to look at.
+bool hidden(vec3 at, float r) {
+    if (cells.y < 0.5 || r <= 0.0) return false;
+    for (int k = 0; k < int(cells.z); k++) {
+        const vec3 v = (view[k] * vec4(at, 1.0)).xyz;
+        const float z = -v.z, near = z - r;
+        if (near < 2.0) return false;
+        const vec2 s = r * sqrt(v.xy * v.xy + z * z - r * r), a = v.xy * z;
+        const float n = 1.0 / (z * z - r * r);
+        const vec4 p = projection[k];
+        const vec2 low = (a - s) * n * p.xy - p.zw, high = (a + s) * n * p.xy - p.zw;
+        const vec2 from = (vec2(low.x, -high.y) * 0.5 + 0.5) * float(kSide) - cells.x, to = (vec2(high.x, -low.y) * 0.5 + 0.5) * float(kSide) + cells.x;
+        if (any(lessThan(to, vec2(-6.0))) || any(greaterThan(from, vec2(kSide + 6)))) continue; // (far out of this eye's view: in a frame it does not come in)
+        if (any(lessThan(from, vec2(-cells.x))) || any(greaterThan(to, vec2(float(kSide) + cells.x))) || any(greaterThan(to - from, vec2(12.0)))) return false;
+        const ivec2 i0 = max(ivec2(floor(from)), 0), i1 = min(ivec2(floor(to)), kSide - 1);
+        for (int y = i0.y; y <= i1.y; y++) for (int x = i0.x; x <= i1.x; x++) if (near <= behind[(k * kSide + y) * kSide + x] * 1.02 + 0.3) return false;
+    }
+    return true;
+}
 const uint kSizes = 5u; // whole, and up to 128, 64, 32 and 16 details across
 void put(uint list, uint number) {
     const uint d = at.w + list * 5u + 1u, k = atomicAdd(draws[d], 1u);
@@ -33,6 +55,7 @@ void main() {
     }
     uint size = 0u;
     const float r = how.y * max(length(x), max(length(which[k].y.xyz), length(which[k].z.xyz)));
+    if (hidden(which[k].at.xyz + moved.xyz, r)) return;
     if (how.w > 0.0 && r > 0.0 && away > r) {
         const float across = r * eye.w / (away - r) / how.w;
         size = across > 128.0 ? 0u : across > 64.0 ? 1u : across > 32.0 ? 2u : across > 16.0 ? 3u : 4u;

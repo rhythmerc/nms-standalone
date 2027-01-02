@@ -6,6 +6,7 @@
 #include "render/density.h"
 #include "render/lenses.h"
 #include "render/glow.h"
+#include "render/behind.h"
 #include "render/nook.h"
 #include "render/occlusion.h"
 #include "scene/sky.h"
@@ -54,6 +55,7 @@ struct Cuts {
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
+    bool behind = false;        // (lean, two eyes) objects, ground and plants that what was drawn before hides are not drawn (behind.h)
     bool dry = true;            // with dark: what is above the sea is drawn by shaders that have nothing of it
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
@@ -92,10 +94,11 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.dry = b.dry, a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.blocks = b.blocks, a.edges = b.edges, a.grass = b.grass, a.grass_from = b.grass_from, a.nook = b.nook, a.nook_around = b.nook_around, a.nook_ground = b.nook_ground, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.behind = b.behind, a.dry = b.dry, a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.blocks = b.blocks, a.edges = b.edges, a.grass = b.grass, a.grass_from = b.grass_from, a.nook = b.nook, a.nook_around = b.nook_around, a.nook_ground = b.nook_ground, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }
+    std::size_t under_way = ~std::size_t(0); // before draw(): how many frames before it the card may still be at (Behind)
     static gt3r::render::EyeViews views(const Scene& scene); // without jitter
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
     std::string surroundings() const; // what the light from all sides was last made of, for the log
@@ -105,7 +108,7 @@ public:
     // After draw(), of the same scene: what moved by itself, for the upscaler (Temporal::movers).
     void movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const gt3r::render::EyeViews& views);
     int drawn = 0, left_out = 0; // of the last draw(): items; and those whose buffers were not there
-    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, simpler = 0, no_shadow = 0, walls = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
+    struct Work { int passes = 0, draws = 0, indirect = 0, particles = 0, small = 0, outside = 0, hidden = 0, simpler = 0, no_shadow = 0, walls = 0; std::uint64_t triangles = 0; } work; // of the last draw() and movers(), all passes; triangles: without the indirect draws'
     int moving = 0;                // of the last movers()
     // For measuring: parts of the frame to leave out, and what is told when a part has been written down (it may hand in `cmd` and begin another).
     enum Part : std::uint32_t { Shadows = 1, SkyMaps = 2, Near = 4, Meshes = 8, Plants = 16, Pieces = 32, Heaven = 64, Over = 128, Particles = 256, Glows = 512, Lamps = 1024, Player = 2048, Cards = 4096, Grass = 8192, PlantsLit = 16384, PlantsOf = 32768 /* and up: of each of the five sizes (kSizes) */, Smoke = 1u << 20 /* what is drawn at half the size */, Specks = 1u << 21 /* and the other particles */, ShadowOf = 1u << 22 /* and up: of each of the three squares */, ShadowPlants = 1u << 25, ShadowGround = 1u << 26, ShadowSkinned = 1u << 27 }; // (the player: whatever stands within 6 m of the eye on its own; in a headset one is in it)
@@ -286,6 +289,8 @@ private:
     std::unique_ptr<Glow> glow_;
     std::unique_ptr<gt3r::render::Occlusion> near_; // of the last frame
     std::unique_ptr<Nook> nook_;
+    bool hides() const { return behind_ && cuts_.behind && eyes_ == 2 && cuts_.msaa <= 1; }
+    std::unique_ptr<Behind> behind_;
     gt3r::render::Mat4 last_projection_[2], last_looks_[2]; // and how that was seen
     SDL_Rect last_part_{};
     int width_, height_;

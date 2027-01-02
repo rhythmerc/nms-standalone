@@ -282,6 +282,7 @@ int run(const Options& o) {
                     renderer.light(sky, sun, scene), lit = true;
                 }
                 renderer.without = s.without;
+                renderer.under_way = 1;
                 if (lens_changes != session->lens_changes()) {
                     lens_changes = session->lens_changes();
                     for (int k = 0; k < 2; k++) lenses.eyes[k] = gt3r::render::Lenses::around(session->lens_area(k));
