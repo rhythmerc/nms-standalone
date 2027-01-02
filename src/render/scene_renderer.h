@@ -54,6 +54,7 @@ struct Cuts {
     float small = 0;            // objects that are fewer pixels across are left out
     float detail = 0;           // details of meshes this many pixels wide fall together; 0: all are drawn
     bool lens = false;          // nothing is drawn where no lens shows it (SceneRenderer::hidden)
+    bool dry = true;            // with dark: what is above the sea is drawn by shaders that have nothing of it
     bool dark = false;          // with lean: what no lamp can reach is drawn by shaders that look for none
     bool moving_parts = true;   // the upscaler's dearer shader only where something moves by itself, else in all of the view if anything does
     int msaa = 1;               // samples a pixel, 2 or 4 (with lean): instead of the upscaler
@@ -91,7 +92,7 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.blocks = b.blocks, a.edges = b.edges, a.grass = b.grass, a.grass_from = b.grass_from, a.nook = b.nook, a.nook_around = b.nook_around, a.nook_ground = b.nook_ground, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.dry = b.dry, a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.blocks = b.blocks, a.edges = b.edges, a.grass = b.grass, a.grass_from = b.grass_from, a.nook = b.nook, a.nook_around = b.nook_around, a.nook_ground = b.nook_ground, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }
@@ -128,13 +129,17 @@ private:
     SDL_GPUGraphicsPipeline* mover_pipeline(const Mesh& mesh, bool skinned, bool many = false);
     void bind_perlin(SDL_GPURenderPass* pass, Resources& resources); // for the vertex shaders that ask for the ground's kind (noise.glsl)
     // Copies of a mesh that are drawn at once; where they are: rows_, four rows each, from `first` on.
-    struct Copies { const Item* item = nullptr; int across = 0; std::uint32_t lit_by = 0; bool solid = false; std::uint32_t first = 0, count = 0; std::vector<const Item*> all; };
+    struct Copies { const Item* item = nullptr; int across = 0; std::uint32_t lit_by = 0; bool solid = false; std::uint32_t first = 0, count = 0; std::vector<const Item*> all; bool dry = false; };
     using Plan = std::vector<Copies>;
     enum class By { Look, Shape, Order }; // what one draw's copies share: all; for shadows, the shape, and the color's holes if it has any; as Look, but only one after another
-    struct Wanted { const Item* item; int across; std::uint32_t lit_by; };
-    struct Stretch { const Item* item = nullptr; bool dark = false; Resources::Shared in; std::uint32_t first = 0, count = 0; }; // of the ground: draws in commands_, or if it shares no buffers one piece, `first` where it is
-    std::vector<Stretch> plan_ground(const std::vector<std::pair<const Item*, bool>>& items, bool alike, Resources& resources); // with `dark`; alike: whatever their materials are
+    struct Wanted { const Item* item; int across; std::uint32_t lit_by; bool dry = false; };
+    struct Stretch { const Item* item = nullptr; int kind = 0; Resources::Shared in; std::uint32_t first = 0, count = 0; }; // of the ground: draws in commands_, or if it shares no buffers one piece, `first` where it is
+    std::vector<Stretch> plan_ground(const std::vector<std::pair<const Item*, int>>& items, bool alike, Resources& resources); // with its kind: 1 no lamp reaches it, 2 it is above the sea; alike: whatever their materials are
     void draw_ground(SDL_GPURenderPass* pass, const Stretch& pieces, Resources& resources);
+    void make_air(SDL_GPUCommandBuffer* cmd, const Scene& scene, const void* light, std::uint32_t light_size);
+    static constexpr std::uint32_t kAirWide = 32, kAirHigh = 64, kAirSlices = 32; // (light.glsl has the first and the last)
+    SDL_GPUComputePipeline* air_ = nullptr;
+    SDL_GPUTexture* air_map_ = nullptr; // with lean
     std::vector<SDL_GPUIndexedIndirectDrawCommand> commands_;
     std::vector<Stretch> shadow_ground_[3];
     // A buffer written anew each frame.
@@ -167,14 +172,14 @@ private:
     void draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time);
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, const std::vector<Lamp>& lamps);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const Plan& over, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
-    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both, bool dark = false, bool meadow = false); // meadow: grass lit at its corners // shadow: 1 with holes, 2 without
+    SDL_GPUGraphicsPipeline* mesh_pipeline(const Mesh& mesh, Kind kind, int shadow = 0, Item::Way way = Item::Solid, Depth when = Depth::Both, bool dark = false, bool meadow = false, bool dry = false); // meadow: grass lit at its corners // shadow: 1 with holes, 2 without
     void bake(SDL_GPUCommandBuffer* cmd, const void* light, std::uint32_t light_size, SDL_GPUTexture* table, SDL_GPUTexture* table_over, float over); // the color tables and the film in one: as far off, and as right here
     SDL_GPUGraphicsPipeline* make(SDL_GPUShader* vertex, SDL_GPUShader* fragment, const SDL_GPUVertexInputState& input, SDL_GPUTextureFormat to = SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPUTextureFormat depth = SDL_GPU_TEXTUREFORMAT_INVALID, bool shadow = false, Item::Way way = Item::Solid, bool depthless = false, bool once = false, Depth when = Depth::Both); // once: a picture that is not an eye's, drawn once for both
 
     gt3r::render::GpuContext& gpu_;
     SDL_GPUDevice* device_;
     SDL_GPUTextureFormat format_;
-    SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *many_cast_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
+    SDL_GPUShader *card_vert_ = nullptr, *card_frag_ = nullptr, *rock_vert_ = nullptr, *rock_frag_ = nullptr, *mesh_vert_ = nullptr, *many_vert_ = nullptr, *skinned_vert_ = nullptr, *skinned_cast_vert_ = nullptr, *many_cast_vert_ = nullptr, *cast_vert_ = nullptr, *mesh_frag_ = nullptr, *mover_vert_ = nullptr, *mover_skinned_vert_ = nullptr, *mover_many_vert_ = nullptr, *unsampled_frag_ = nullptr, *mover_frag_ = nullptr, *ground_vert_ = nullptr, *ground_cast_vert_ = nullptr, *ground_frag_ = nullptr;
     std::map<std::array<std::uint32_t, 5>, SDL_GPUGraphicsPipeline*> meshes_, movers_;
     // A pipeline takes the headset's driver 50 to 300 ms, and which ones a place needs shows only when something of it comes into view. So what was ever needed is kept as numbers in
     // <NMS_HOME>/drawn.txt, and made when the renderer is: the mesh's layout, and `how` the rest of what mesh_pipeline() and mover_pipeline() are asked, with the cuts it was for.
@@ -187,7 +192,8 @@ private:
     SDL_GPUTexture* samples_[3]{}; // with msaa: colors, what is bright, depth
     SDL_GPUGraphicsPipeline* unsampled_ = nullptr;
     SDL_GPUShader *mesh_dark_frag_ = nullptr, *mesh_whole_dark_frag_ = nullptr, *ground_dark_frag_ = nullptr, *cover_frag_ = nullptr; // Cuts::dark, Cuts::msaa
-    SDL_GPUGraphicsPipeline *ground_dark_ = nullptr;
+    struct { std::array<SDL_GPUShader*, 2> mesh{}, whole{}, meadow{}, ground{}; } dry_; // Cuts::dry: for what lamps reach, and for what they do not
+    SDL_GPUGraphicsPipeline *ground_dark_ = nullptr, *ground_dry_[2] = {};
     SDL_GPUGraphicsPipeline *ground_ = nullptr, *rocks_ = nullptr, *cards_ = nullptr, *sky_ = nullptr, *ground_shadow_ = nullptr, *clouds_ = nullptr, *clouds_even_ = nullptr, *space_ = nullptr, *stars_ = nullptr;
     SDL_GPUShader *stars_vert_ = nullptr, *stars_frag_ = nullptr;
     SDL_GPUShader *globe_vert_ = nullptr, *globe_frag_ = nullptr, *globe_air_frag_ = nullptr, *ring_vert_ = nullptr, *ring_frag_ = nullptr;
@@ -275,6 +281,7 @@ private:
     std::vector<Run> runs_; // of particles with one picture, the farthest first
     SDL_GPUSampler* sampler_ = nullptr;
     float bias_ = 0;
+    int work_frames_ = 0;
     bool rated_ = false; // the ground says itself which of its triangles have a color for several pixels (Cuts::edges)
     std::unique_ptr<Glow> glow_;
     std::unique_ptr<gt3r::render::Occlusion> near_; // of the last frame

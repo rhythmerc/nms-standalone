@@ -36,6 +36,12 @@ float reach_of(std::span<const std::byte> corners, std::size_t stride) {
     return r;
 }
 
+float reach_of(std::span<const std::byte> corners, std::size_t stride, const gt3r::render::Vec3& along) {
+    float r = 0;
+    for (std::size_t at = 0; at + stride <= corners.size(); at += stride) r = std::max(r, gt3r::render::dot(place(&corners[at]), along));
+    return r;
+}
+
 Coarser coarser(const Shape& shape, int across) {
     if (shape.triangles.empty()) return {};
     Coarser c{gt3r::render::simplified(shape.points, shape.triangles, 2 * shape.radius / float(across)), true};

@@ -12,16 +12,18 @@ uint lamps_at(vec3 at) { // those that may reach a place
     const uint d = min(uint(log2(max(distance(at, eye.xyz), 1.0)) * (14.0 / 3.0)), 55u);
     return which[t >> 2][t & 3u] & deep[d >> 2][d & 3u] & own_lamps;
 }
-mediump vec3 of_lamps(vec3 n, vec3 at) { // what falls on a surface from them
+mediump vec3 of_lamps(H3 n, vec3 at) { // what falls on a surface from them
     mediump vec3 sum = vec3(0.0);
     for (uint left = lamps_at(at); left != 0u; left &= left - 1u) {
         const int k = findLSB(left);
-        const vec4 place = lamp_at[k], aimed = lamp_along[k], color = lamp_color[k];
+        const vec4 place = lamp_at[k];
+        const H4 aimed = lamp_along[k];
+        const H4 color = lamp_color[k];
         const vec3 way = place.xyz - at;
         const float d2 = dot(way, way), end = d2 / (place.w * place.w);
         const uint kind = uint(color.w);
         if (end >= 1.0) continue; // (own_lamps has none of other layers)
-        const vec3 from = way * inversesqrt(max(d2, 1e-6));
+        const H3 from = way * inversesqrt(max(d2, 1e-6));
         const mediump float shines_on = dot(n, from), along = -dot(aimed.xyz, from), narrow = aimed.w;
         mediump float cone = narrow < -1.5 ? 1.0 : clamp((along - narrow) * 5.0, 0.0, 1.0);
         if (shines_on <= 0.0 || cone <= 0.0) continue;

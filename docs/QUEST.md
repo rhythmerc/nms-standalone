@@ -324,6 +324,19 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   - Code that a profile shows without a name (`unknown`) is the game's: pages of it that `unaligned.h` has replaced by copies.
   - The profiler counts what the headset's own compositor does in the middle of a pass ("Preempt"): 0.6 ms of a pass that took 0.5.
   - To measure: `without=smoke`, `specks` (the other particles), `shadow-0` to `shadow-2`, `shadow-plants`, `shadow-ground`, `shadow-skinned`.
+- **Registers, and work in the wrong place** (2027-01-02, by a lake at night, `dev.clock=0` in a hand script holding the hour, 0.5 of the headset's size, 599 MHz): 28.35 to 25.66 ms, with the same picture (fifteen recorded scenes: half a gray level
+  apart on the average).
+  - 92 % of the GPU's time there is pixels' shaders, and the ground's held 19 registers of numbers, so that only part of a full load of pixels fits. `tools/quest/shader_registers.sh ground.vert ground.frag:DRY ...` says what the headset's own compiler makes of a
+    shader in some 4 s, without the game; `NMS_REGISTERS=1` and `tools/quest/registers.py` the same of all that a session makes (not together with changed shaders: the driver keeps the memory, and after about four changes the app is ended).
+  - **Code that is only jumped over costs nearly as much as if it ran.** Parts switched off by a number saved 0.1 to 1 ms, the same parts not compiled in 2 to 4. So what a surface cannot need gets a shader of its own: no lamp (`DARK`), not in the sea and nothing of it before
+    (`DRY`; the ground's pieces by their lowest corner, for a ball round them reaches under the water on any shore).
+  - **Work at the corners is no way out.** The air, the sea and the clouds' shade moved from the ground's pixels to its corners saved 4 ms and cost 3.7: with 90,000 to 330,000 small triangles in view few corners are worked on at once, and each costs about ten times
+    what its instructions say. Corners' shaders are to stay nearly empty.
+  - **The air in a small picture in space** (`shaders/air.comp`; 32 x 64 places by 32 distances, closer together near by; for each eye the air, and what the sea adds and lets through by the way through it): made once a frame, looked up once or three times by each pixel.
+  - **The ground's choice between two tiles is made before all else**, so that the rest is in the shader once: 0.5 ms.
+  - Numbers of half the size (`H1` to `H4`) where they do: fewer registers, no time by itself. Texture levels worked out by hand in place of the directions' differences: 0.3 ms, for a blurrier ground; not done.
+- **The stars are one draw** (`stars.vert`, all 20 sides): drawn apart, or in joined runs, the right eye lost some of them in some frames (up to 77 % in a shot), and they flickered. Which sides are seen no longer counts; 0.1 ms.
+- **The profiler's trap**: `ovrgpuprofiler -t` counts the compositor's pixels into a pass that it interrupts, 2.5 to 5 million each time. Only passes in one piece are to be believed.
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
 
 What there is:

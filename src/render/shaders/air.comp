@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// What is between each eye and what it sees, as light.glsl's of_air() looks it up: the air by how far off something is, the sea and what its surface mirrors by how far the way goes through it.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#define H1 float
+#define H2 vec2
+#define H3 vec3
+#define H4 vec4
+#define AT_CORNERS
+#define COMPUTED
+int EYE;
+#include "light.glsl"
+layout(rgba16f, set = 1, binding = 0) uniform writeonly image3D to_;
+layout(set = 2, binding = 1) uniform Rays { vec4 rays[6]; }; // of each eye: to the picture's upper left corner, and what each way across it adds
+void main() {
+    const ivec3 at = ivec3(gl_GlobalInvocationID);
+    const ivec3 size = ivec3(kAirWide, imageSize(to_).y, kAirSlices);
+    EYE = at.x / size.x;
+    const ivec3 cell = ivec3(at.x % size.x, at.yz);
+    const vec2 uv = (vec2(cell.xy) + 0.5) / vec2(size.xy);
+    const vec3 d = normalize(rays[EYE * 3].xyz + rays[EYE * 3 + 1].xyz * uv.x + rays[EYE * 3 + 2].xyz * uv.y);
+    const float way = exp2(float(cell.z) / float(size.z - 1) * 14.0) - 1.0;
+    const int x = EYE * 3 * size.x + cell.x;
+    imageStore(to_, ivec3(x, cell.yz), air_before(eye.xyz + d * way));
+    if (sea_how.x <= 0.0) return;
+    const vec3 upward = normalize(eye.xyz - planet.xyz);
+    const float from = sea_how.w, high = dot(d, upward);
+    vec3 adds, passes = exp(-sea_lost.rgb * way);
+    if (from >= 0.0) { // (at the horizon and above it: as just below, for what lies between two of these places)
+        const float down = max(-high, 0.004);
+        const vec4 m = sea_mirrors(normalize(d - upward * (high + down)), upward);
+        adds = mix(sea_color(max(min(way, 100.0), 1e-3), 0.0, down, way * down), m.rgb, m.a), passes *= 1.0 - m.a;
+    } else adds = sea_color(max(min(way, 100.0), 1e-3), -from, abs(high), max(-from - way * high, 0.0));
+    imageStore(to_, ivec3(x + size.x, cell.yz), vec4(adds, 1.0));
+    imageStore(to_, ivec3(x + size.x * 2, cell.yz), vec4(passes, 1.0));
+}

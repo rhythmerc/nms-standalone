@@ -18,6 +18,7 @@ import pathlib, re, sys
 had, new, to = map(pathlib.Path, sys.argv[1:])
 code = lambda f: bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', f.read_text()))
 for f in sorted(had.glob('*.h')):
+    if not (new / f.name).exists(): continue # (made no more)
     a, b = code(f), code(new / f.name)
     if a == b: continue
     n = 0xcbf29ce484222325

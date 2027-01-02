@@ -142,7 +142,7 @@ Resources::Texture Live::texture(std::uint64_t which) {
     return {t.texture, drawn || (wanted && learned_ && learned_->solid(which, t.texture, std::uint32_t(t.image.format), t.image.extent.width, t.image.extent.height)), drawn};
 }
 
-void Live::learn(Scene& scene) {
+void Live::learn(Scene& scene, const std::array<float, 3>* planet) {
     colors_.clear();
     for (const auto& [at, m] : scene.materials) if (m.color) colors_.insert(m.color);
     for (const Item& i : scene.panels) colors_.erase(scene.materials.at(i.material).color); // (new each frame)
@@ -157,13 +157,13 @@ void Live::learn(Scene& scene) {
     for (Item& i : scene.over) i.radius = learned_->radius(i, find);
     for (Item& i : scene.body) i.radius = learned_->radius(i, find);
     std::erase_if(scene.body, [&](const Item& i) { return nothing_of(i, scene); });
-    for (Item& i : scene.grounds) i.radius = learned_->ground_radius(i, find);
-    for (Item& i : scene.rocks) i.radius = learned_->ground_radius(i, find) * std::hypot(i.world[0], i.world[1], i.world[2]);
+    for (Item& i : scene.grounds) learned_->ground(i, find, planet);
+    for (Item& i : scene.rocks) learned_->ground(i, find, nullptr), i.radius *= std::hypot(i.world[0], i.world[1], i.world[2]);
     static const float larger = std::getenv("NMS_ROCKS") ? std::strtof(std::getenv("NMS_ROCKS"), nullptr) : 1; // to see them from far off, for tests: so many times their size
     if (larger != 1) for (Item& i : scene.rocks) { i.radius *= larger; for (std::size_t k = 0; k < 12; k++) i.world[k] *= larger; }
     for (Cascade& c : scene.cascades) {
         for (Item& i : c.meshes) i.radius = learned_->radius(i, find);
-        for (Item& i : c.grounds) i.radius = learned_->ground_radius(i, find);
+        for (Item& i : c.grounds) learned_->ground(i, find, planet);
     }
 }
 
@@ -779,7 +779,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         }
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && last_ + 1 != frame_ && !SDL_WaitForGPUIdle(gpu()->device())) std::fprintf(stderr, "render: frame %u: the card is lost before ours: %s\n", frame_, SDL_GetError());
         if (!learned_) learned_ = std::make_unique<Learned>(gpu()->device());
-        learned_->begin(cmd, submitted_, submitted_ - std::uint32_t(under_way_.size())), learn(scene);
+        learned_->begin(cmd, submitted_, submitted_ - std::uint32_t(under_way_.size())), learn(scene, frame.sky && frame.sky->known ? &frame.sky->planet : nullptr);
         if (eyes_ > 1 && !vr()) scene.eyes = 2, scene.right = scene.view, scene.right.view[12] -= 0.063f; // (6.3 cm to the right)
         temporal_->set_part(width, height, shown_w, shown_h);
         const bool first = last_ + 1 != frame_;

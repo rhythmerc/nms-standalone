@@ -148,7 +148,7 @@ private:
     Texture texture(std::uint64_t which) override;
     Simpler simpler(const Item& mesh, int across) override { return learned_->simpler(mesh, across); }
     Shared shared(const Item& piece) override { return learned_->shared(piece); }
-    void learn(Scene& scene); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
+    void learn(Scene& scene, const std::array<float, 3>* planet); // how large its things are, and which pictures have holes: what is known, and to ask for the rest
     std::uint32_t began_ = 0; // the first frame drawn after one that was not
     void draw_panels(SDL_GPUCommandBuffer* cmd, const Scene& scene, const Goal& goal, bool alone, const Effects* effects = nullptr, SDL_GPUTexture* before = nullptr); // the display and the menus, over what is in its target, or alone
     void make_panels(const Goal& goal, int eyes);

@@ -72,7 +72,7 @@ Learned::Result Learned::look_at(const Job& job) {
         break;
     }
     case What::Piece: {
-        r.found.radius = reach_of(all, 24);
+        r.found.radius = reach_of(all, 24), r.found.below = job.up == std::array<float, 3>{} ? r.found.radius : reach_of(all, 24, {-job.up[0], -job.up[1], -job.up[2]});
         auto w = gt3r::render::welded(all, 24, 16, 20);
         r.found.wide = w.vertices.size() / 24 > 65535;
         r.vertices = std::move(w.vertices), r.indices = packed(w.indices, r.found.wide);
@@ -111,19 +111,24 @@ float Learned::radius(const Item& i, const Find& find) {
     return e && e->known ? e->radius * largest_axis(i.world) * (i.bone_rows ? kBent : 1) : 0;
 }
 
-float Learned::ground_radius(const Item& i, const Find& find) {
-    if (!i.mesh.vertices || !i.count) return 0;
+void Learned::ground(Item& i, const Find& find, const std::array<float, 3>* planet) {
+    i.radius = i.below = 0;
+    if (!i.mesh.vertices || !i.count) return;
     const Key key{i.mesh.vertices, 0, i.count};
     const auto known = known_.find(key);
     const Entry* e = known == known_.end() ? nullptr : &known->second;
     if (!e) {
         Job j;
         j.what = What::Piece, j.key = key, j.from[0] = find(i.mesh.vertices);
-        if (j.from[0].size < i.count * 24) return 0;
+        if (j.from[0].size < i.count * 24) return;
+        if (planet) {
+            const double to[3] = {double(i.world[12]) - (*planet)[0], double(i.world[13]) - (*planet)[1], double(i.world[14]) - (*planet)[2]}, far = std::hypot(to[0], to[1], to[2]);
+            if (far > 0) for (std::size_t k = 0; k < 3; k++) j.up[k] = float(to[k] / far);
+        }
         j.from[0].size = i.count * 24;
         e = ask(std::move(j));
     }
-    return e && e->known ? e->radius : 0;
+    if (e && e->known) i.radius = e->radius, i.below = e->below;
 }
 
 bool Learned::solid(std::uint64_t picture, SDL_GPUTexture* texture, std::uint32_t format, std::uint32_t width, std::uint32_t height) {

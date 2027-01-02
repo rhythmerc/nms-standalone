@@ -100,7 +100,8 @@ static void made_up(NmsHeadset* h) {
         }
     }
 }
-// dev.<setting>=<value>: the developer's panel's (src/render/live.cpp: apply), once.
+// dev.<setting>=<value>: the developer's panel's (src/render/live.cpp: apply), once. dev.clock: kernel.c.
+void clock_hold(float seconds);
 static void dev_script(void) {
     static uint32_t of, done;
     uint32_t begins, n = 0;
@@ -111,7 +112,7 @@ static void dev_script(void) {
     if (begins != of) of = begins, done = 0;
     for (; *s; s = strchr(s, ';') ? strchr(s, ';') + 1 : "") {
         unsigned at; char name[12]; float v;
-        if (sscanf(s, "%u:dev.%11[a-z]=%f", &at, name, &v) == 3 && n++ >= done && frame >= begins + at) done++, r->dev(name, v);
+        if (sscanf(s, "%u:dev.%11[a-z]=%f", &at, name, &v) == 3 && n++ >= done && frame >= begins + at) done++, strcmp(name, "clock") ? r->dev(name, v) : clock_hold(v);
     }
 }
 // A gamepad for tests, by NMS_HANDS as well: <frame>:pad.<what>=<how much>,<frames>. None unless something there is one's.

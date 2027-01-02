@@ -27,7 +27,7 @@ public:
 
     // Each asks for what is not known yet.
     float radius(const Item& mesh, const Find& find);   // in the world, about its place; 0: not known
-    float ground_radius(const Item& piece, const Find& find);
+    void ground(Item& piece, const Find& find, const std::array<float, 3>* planet); // its radius, and how far below its place it reaches (without the planet's middle: as far)
     Resources::Simpler simpler(const Item& mesh, int across) const;
     Resources::Shared shared(const Item& piece) const;
     bool solid(std::uint64_t picture, SDL_GPUTexture* texture, std::uint32_t format, std::uint32_t width, std::uint32_t height); // (Vulkan's format)
@@ -58,7 +58,7 @@ private:
     struct Entry {
         std::uint64_t id = 0; // of what was asked; 0: it cannot be known
         bool known = false, solid = false, wide = false, twice = false;
-        float radius = 0;
+        float radius = 0, below = 0;
         std::array<Level, kLevels> levels{};
         Room vertices, indices;
     };
@@ -66,6 +66,7 @@ private:
         std::uint64_t id = 0;
         What what{};
         Key key{};
+        std::array<float, 3> up{}; // of a piece; 0: not known
         bool wide = false;
         std::uint32_t format = 0, width = 0, height = 0;
         SDL_GPUTexture* texture = nullptr;

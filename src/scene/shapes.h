@@ -17,6 +17,7 @@ struct Shape { std::vector<gt3r::render::Vec3> points; std::vector<std::uint32_t
 // `places`: 16 bytes a corner, its place first, half floats. Empty if there are fewer indices than `count`, or one names a corner that is not there.
 Shape shape_of(std::span<const std::byte> places, std::span<const std::byte> indices, std::uint32_t count, bool wide);
 float reach_of(std::span<const std::byte> corners, std::size_t stride); // the farthest corner's distance from the middle
+float reach_of(std::span<const std::byte> corners, std::size_t stride, const gt3r::render::Vec3& along); // only how far that way
 // Its triangles where details closer together than its width over `across` are one; `known` false: not worth it, there are nearly as many. (None at all: it is too small to be seen.)
 struct Coarser { std::vector<std::uint32_t> triangles; bool known = false; };
 Coarser coarser(const Shape& shape, int across);

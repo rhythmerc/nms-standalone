@@ -249,13 +249,21 @@ static void k_TlsSetValue(CPU* c) { if (U(0) >= SLOTS) GIVE(0); slots[U(0)] = A(
 
 // ---- Time
 static uint64_t ticks(clockid_t k) { struct timespec t; clock_gettime(k, &t); return (uint64_t)t.tv_sec * 10000000 + (uint64_t)t.tv_nsec / 100; } // of 100 ns, as Windows counts
-int64_t clock_moved(void) { // NMS_CLOCK=<seconds since 1970>: what the clock says when the game starts, to see a planet at the same hour each time
-    static int64_t by;
-    static int known;
-    if (!known) { const char* s = getenv("NMS_CLOCK"); by = s ? atoll(s) - time(NULL) : 0, known = 1; }
-    return by;
+// (a script's dev.clock=<seconds after that>: held there, but for a thousandth; less than 0: it goes on from there)
+static _Atomic int64_t clock_by, clock_held, clock_since; // all but the last in 100 ns
+static uint64_t clock_first(void) { const char* const s = getenv("NMS_CLOCK"); return s ? (uint64_t)atoll(s) * 10000000 : 0; }
+uint64_t clock_now(void) { // since 1970, in 100 ns
+    static _Atomic int known;
+    if (!known) { const uint64_t first = clock_first(); clock_by = first ? (int64_t)(first - ticks(CLOCK_REALTIME)) : 0, known = 1; }
+    const int64_t held = clock_held, now = (int64_t)ticks(CLOCK_REALTIME);
+    return (uint64_t)(held ? held + (now - clock_since) / 1000 : now + clock_by);
 }
-static void k_GetSystemTimeAsFileTime(CPU* c) { wr64(A(0), ticks(CLOCK_REALTIME) + (uint64_t)(clock_moved() * 10000000) + 116444736000000000ull); }
+void clock_hold(float seconds) {
+    const uint64_t now = clock_now(), first = clock_first();
+    if (seconds < 0) { clock_by = (int64_t)(now - ticks(CLOCK_REALTIME)), clock_held = 0; return; }
+    clock_since = (int64_t)ticks(CLOCK_REALTIME), clock_held = (int64_t)((first ? first : now) + (uint64_t)(seconds * 1e7));
+}
+static void k_GetSystemTimeAsFileTime(CPU* c) { wr64(A(0), clock_now() + 116444736000000000ull); }
 static void k_QueryPerformanceCounter(CPU* c) { wr64(A(0), ticks(CLOCK_MONOTONIC)); GIVE(1); }
 static void k_QueryPerformanceFrequency(CPU* c) { wr64(A(0), 10000000); GIVE(1); }
 static void k_GetTickCount64(CPU* c) { GIVE(ticks(CLOCK_MONOTONIC) / 10000); }

@@ -100,6 +100,7 @@ struct Item {
     bool gas = false;             // of Scene::globes: it has no ground
     bool decal = false;           // its material's
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
+    float below = 0;              // of the ground's pieces: how far any of it reaches below its place, meters; at most the radius
     std::uint8_t fade = 255;      // how much of it is there while it comes or goes, or changes for a finer one: 170 none, 255 all; from 0 on the other's share, all at 85
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any
 };

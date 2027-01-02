@@ -15,7 +15,11 @@ layout(location = 2) flat out vec4 v_color; // a: how much of it is around the m
 layout(location = 3) flat out vec2 v_how;   // how wide the middle is; how it twinkles
 void main() {
     const float a3 = color.a * color.a * color.a, a6 = a3 * a3, a12 = a6 * a6, halo = mix(0.1, 0.5, a12 * a12 * a12 * a12);
-    const float wide_ = sqrt(halo * max(color.r, max(color.g, color.b)) * 0.2) * 0.5 * size.z + 0.15;
+    float wide_ = sqrt(halo * max(color.r, max(color.g, color.b)) * 0.2) * 0.5 * size.z + 0.15;
+    // (No wider than it can be seen, by what stars.frag leaves out: the middle, and around it as far as the halo is bright enough.)
+    const float around = halo * 0.034 * max(1.0, max(color.r, max(color.g, color.b)) * max(1.0, halo * 4.0)) * 0.5 / (size.x * size.x);
+    const float reach = around <= 0.002 ? 0.033 : max((1.0 / (sqrt(0.002 / (around * 0.874)) * 0.7 + 0.25) - 1.0) / 6.0, 0.05);
+    wide_ = min(wide_, 2.0 * reach);
     const vec2 corner = vec2(gl_VertexIndex == 1 || gl_VertexIndex >= 4 ? 0.5 : -0.5, gl_VertexIndex == 2 || gl_VertexIndex == 3 || gl_VertexIndex == 4 ? 0.5 : -0.5) * wide_;
     v_from = corner;
     v_to = mat3(turned) * at;

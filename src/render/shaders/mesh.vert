@@ -95,7 +95,10 @@ void main() {
     const uint bones = floatBitsToUint(a_x.w);
     mat3x4 bone = mat3x4(0.0);
     for (int i = 0; i < 4; i++) if (a_weights[i] > 0.001) { const uint r = bones + a_joints[i] * 3; bone += mat3x4(rows[r], rows[r + 1], rows[r + 2]) * a_weights[i]; }
-    here = vec4(here, 1.0) * bone, n = vec4(n, 0.0) * bone;
+    here = vec4(here, 1.0) * bone;
+#ifndef CAST
+    n = vec4(n, 0.0) * bone;
+#endif
 #endif
     const vec4 at = place * vec4(here, 1.0);
 #if defined(MANY) && !defined(CAST)

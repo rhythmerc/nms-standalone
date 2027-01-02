@@ -5,6 +5,7 @@
 #include "render/device.h"
 
 #include "render/gpu_context.h"
+#include "render/registers.h"
 
 #include <SDL3/SDL.h>
 
@@ -183,6 +184,12 @@ VkResult create_device(VkPhysicalDevice card, const VkDeviceCreateInfo* asked, c
     }
     std::vector<const char*> extensions;
     for (const VkDeviceCreateInfo* i : {game_device, asked}) add(extensions, i->ppEnabledExtensionNames, i->enabledExtensionCount);
+    VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR tells{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR, nullptr, VK_TRUE};
+    if (registers::wanted()) {
+        const char* const name = VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME;
+        add(extensions, &name, 1);
+        if (last) last->pNext = reinterpret_cast<VkBaseOutStructure*>(&tells); else info.pNext = &tells;
+    }
     keep_what_is_there(card, features, extensions);
     info.enabledExtensionCount = uint32_t(extensions.size()), info.ppEnabledExtensionNames = extensions.data();
     info.pEnabledFeatures = &features;
@@ -346,6 +353,10 @@ PFN_vkVoidFunction own(const char* name) {
     OWN(vkAllocateMemory, allocate) OWN(vkFreeMemory, give_back) OWN(vkCreateImage, create_image) OWN(vkCreateImageView, create_view) OWN(vkCreateBuffer, create_buffer) OWN(vkGetImageMemoryRequirements, image_needs) OWN(vkGetBufferMemoryRequirements, buffer_needs)
     OWN(vkBindImageMemory, bind_image) OWN(vkBindBufferMemory, bind_buffer) OWN(vkCmdPipelineBarrier, barrier)
     OWN(vkQueueSubmit, queue_submit) OWN(vkQueueWaitIdle, queue_wait) OWN(vkDeviceWaitIdle, device_wait) OWN(vkQueuePresentKHR, queue_present)
+    if (registers::wanted()) {
+        registers::known().of = device_loader;
+        OWN(vkCreateShaderModule, registers::create_shader) OWN(vkCreateGraphicsPipelines, registers::create_graphics) OWN(vkCreateComputePipelines, registers::create_compute)
+    }
 #undef OWN
     return nullptr;
 }

@@ -29,6 +29,7 @@ inline Cuts cuts_of(std::string names) {
         if (n == "depth-first=0") { c.depth_first = false; continue; }
         if (all || n == "nearest-first") c.lean = c.depth_first = c.nearest_first = true;
         if (all || n == "dark") c.lean = c.dark = true;
+        if (n.starts_with("dry=")) { c.dry = n != "dry=0"; continue; }
         if (n == "dark=0") { c.dark = false; continue; }
         if (n == "combine=0") { c.combine = false; continue; }
         if (n == "moving-parts=0") { c.moving_parts = false; continue; }

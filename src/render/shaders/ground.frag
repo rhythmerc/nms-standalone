@@ -2,11 +2,14 @@
 #extension GL_GOOGLE_include_directive : require
 #include "eyes.glsl"
 #define LAMPS
+#ifdef LEAN
+#define IN_AIR
+#endif
 #include "light.glsl"
 // One tile or two; of each up to four pictures: the slope's and the flat ground's, each of two kinds. Where they meet the higher one shows, by the heights in the normal
 // maps; and all that at two sizes, larger ones farther away, mixed over each change.
 layout(location = 0) in vec3 v_world;
-layout(location = 1) in vec3 v_normal;
+layout(location = 1) in H3 v_normal;
 layout(location = 2) in vec3 v_tile;
 layout(location = 3) in vec4 v_local;
 layout(location = 4) flat in vec3 v_origin;
@@ -14,20 +17,21 @@ layout(set = 2, binding = 0) uniform sampler2DArray tiles;         // hue, satur
 layout(set = 2, binding = 1) uniform sampler2DArray substances;    // and of the tiles from 16 on
 layout(set = 2, binding = 11) uniform sampler2DArray tile_shapes;   // normal, height, roughness
 layout(set = 2, binding = 12) uniform sampler2DArray substance_shapes;
-layout(set = 3, binding = 1) uniform Tiles { vec4 average[23]; vec4 palette[23]; vec4 whole; uvec4 lamps_on; vec4 heights[46]; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color; heights: of each tile's pictures() on the whole, far off and then near by
+layout(set = 3, binding = 1) uniform Tiles { H4 average[23]; H4 palette[23]; H4 whole; uvec4 lamps_on; H4 heights[46]; }; // w's: how high, how uneven; whole.x: 1 near a planet, 0 where it is one color; heights: of each tile's pictures() on the whole, far off and then near by
 
 struct Place { vec2 uv, dx, dy; };
-vec3 rgb(vec3 c) { return c.z * mix(vec3(1.0), clamp(abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), c.y); }
+#define LOOK(map, at, p) textureGrad(map, at, (p).dx, (p).dy)
+H3 rgb(H3 c) { return c.z * mix(vec3(1.0), clamp(abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), c.y); }
 // A tile's color, its hue and brightness moved from the picture's own to this planet's.
-vec3 color_of(uint k, Place p) {
-    const vec3 t = k < 16u ? textureGrad(tiles, vec3(p.uv, k), p.dx, p.dy).xyz : textureGrad(substances, vec3(p.uv, k & 15u), p.dx, p.dy).xyz;
+H3 color_of(uint k, Place p) {
+    const H3 t = k < 16u ? LOOK(tiles, vec3(p.uv, k), p).xyz : LOOK(substances, vec3(p.uv, k & 15u), p).xyz;
     return rgb(vec3(fract(t.x - average[k].x + palette[k].x), clamp(min(palette[k].y, t.y), 0.0, 1.0), clamp(t.z - average[k].z + palette[k].z, 0.0, 1.0)));
 }
-vec4 shape_of(uint k, Place p) { // its normal's x and y, its height, how rough it is
-    const vec4 t = k < 16u ? textureGrad(tile_shapes, vec3(p.uv, k), p.dx, p.dy) : textureGrad(substance_shapes, vec3(p.uv, k & 15u), p.dx, p.dy);
+H4 shape_of(uint k, Place p) { // its normal's x and y, its height, how rough it is
+    const H4 t = k < 16u ? LOOK(tile_shapes, vec3(p.uv, k), p) : LOOK(substance_shapes, vec3(p.uv, k & 15u), p);
     return vec4(t.x * 2.0 - 1.0, 1.0 - t.y * 2.0, clamp((t.z + palette[k].w - 0.5) * max(average[k].w + 1.0, 0.0) + 0.5, 0.0, 1.0), t.w);
 }
-float over(float low, float high, float share) { // how much of the second shows, where it has `share` of the ground
+H1 over(H1 low, H1 high, H1 share) { // how much of the second shows, where it has `share` of the ground
     return smoothstep(0.0, 1.0, (0.1 - low * (1.0 - share) + high * share) * 5.0);
 }
 struct Mixed { vec3 color; vec2 bent; float high, rough, top, metal; }; // top: how high the one that shows is; metal: what can be mined is (kOre)
@@ -56,12 +60,12 @@ uvec4 pictures(uint k, bool near) {
     if (k >= 16u) return k >= 20u ? uvec4(k) : uvec4(k, k, k + 1u, k + 1u);
     return min(k + uvec4(0u, 2u, 1u, 3u) + (near ? 8u : 0u), 22u);
 }
-float flat_of(float up) { // the arcsine by its first four terms, as the game has it: even level ground comes to 0.82, and slopes count as steeper than they are
-    const float x = max(up, 0.0), y = x * x;
+H1 flat_of(H1 up) { // the arcsine by its first four terms, as the game has it: even level ground comes to 0.82, and slopes count as steeper than they are
+    const H1 x = max(up, 0.0), y = x * x;
     return x * (1.0 + y * (0.16666667 + y * (0.075 + y * 0.04464286))) * 0.63663852;
 }
-float leveled(uint k, float flatness, float far) {
-    const float l = mix(1.0, k >= 16u ? flatness * flatness : flatness, whole.x);
+H1 leveled(uint k, H1 flatness, float far) {
+    const H1 l = mix(1.0, k >= 16u ? flatness * flatness : flatness, whole.x);
     return mix(smoothstep(0.3, 0.7, l), l, clamp((far - 64.0) / 260.0, 0.0, 1.0));
 }
 // The game draws the ground twice: with one tile at each place, at full sharpness; and close by, two mixed, moved out or in by how high their pictures are at
