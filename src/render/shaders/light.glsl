@@ -1,4 +1,5 @@
 // The light of a planet and what the frame's picture holds: the color as it is shown, but linear, and the depth in alpha (render/temporal.h).
+// AT_CORNERS: what a vertex shader needs of it, no picture (mesh.vert, LIT).
 // Before it: eyes.glsl. LEAN: for a headset's own GPU, with fewer lookups and terms. DARK: for what no lamp reaches.
 // Colors are in ACEScg's primaries from wide() to shown().
 #ifdef EYES // a picture with a layer for each eye
@@ -8,6 +9,12 @@
 #define OF_EYES sampler2D
 #define SEEN_AT(uv) (uv)
 #endif
+#ifdef AT_CORNERS
+layout(set = 0, binding = 1) uniform sampler2DArrayShadow shadows; // (0: noise.glsl's)
+layout(set = 0, binding = 2) uniform sampler2DArray cloud_cover;
+layout(set = 0, binding = 3) uniform sampler2D mirrored;
+layout(set = 0, binding = 4) uniform sampler2D caustics;
+#else
 layout(set = 2, binding = 2) uniform sampler2D sky_map; // scene/sky.h, SkyPicture
 layout(set = 2, binding = 3) uniform sampler3D table;   // the game's color tables: the main one, and the one mixed over it
 layout(set = 2, binding = 4) uniform sampler3D table_over;
@@ -25,13 +32,18 @@ layout(location = 1) out vec4 o_bright;                 // what will glow
 #ifndef LEAN
 layout(location = 2) out float o_surface;               // for the next frame's picture of what is near: the engine's render/occlusion.h
 #endif
+#endif
 #if defined(FAR_OFF) && defined(EYES) // alike for both eyes, as from between them
 #define eye ((eyes[0] + eyes[1]) * 0.5)
 #else
 #define eye eyes[EYE]
 #endif
 #define last_view last_views[EYE]
+#ifdef AT_CORNERS
+layout(set = 1, binding = 3) uniform Light {
+#else
 layout(set = 3, binding = 0) uniform Light {
+#endif
     vec4 sun, sun_color;      // towards it; its color, over pi
     vec4 up, eyes[2], forward; // forward: level, towards the sky's sun. eye.w: the time; forward.w: 1 when that sun is down
     vec4 ambient[3], upright; // by color: dot with (n, 1); and times 1.5 (n up)^2 - 0.5
@@ -55,6 +67,7 @@ layout(set = 3, binding = 0) uniform Light {
 };
 vec3 linear(vec3 c) { return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878); }
 vec3 wide(vec3 c) { return c * mat3(0.613097, 0.339523, 0.047379, 0.070194, 0.916354, 0.013452, 0.020616, 0.109570, 0.869815); }
+#ifndef AT_CORNERS
 vec4 sky(vec3 d) { // a: how much of what is behind the air it covers
     const float high = dot(d, up.xyz);
     const vec3 flat_ = d - up.xyz * high;
@@ -151,6 +164,7 @@ void through_sea(vec3 at, out vec3 left, out vec3 sent_) { // how much of the li
     const float d = distance(at, eye.xyz), way = d * (high < 0.0 && from < 0.0 ? 1.0 : min(high, from) / (min(high, from) - max(high, from)));
     left = exp(-sea_lost.rgb * way), sent_ = sea_color(min(way, 100.0), max(-from, 0.0), abs(high - from) / max(d, 1e-3), max(-high, 0.0));
 }
+#endif
 vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the rougher
     const float level = clamp(rough, 0.0, 1.0) * 4.0, k = min(floor(level), 3.0);
     const vec3 o = vec3(dot(d, cross(up.xyz, forward.xyz)), dot(d, forward.xyz), dot(d, up.xyz));
@@ -175,6 +189,7 @@ void under_sea(vec3 at, out vec3 of_sun, out vec3 of_all) {
     }
 #endif
 }
+#ifndef AT_CORNERS
 // What a sea with even waves mirrors, seen from above along `d`: its light, a: its share. In sea.frag the waves that can be seen come on top of this.
 vec4 sea_mirrors(vec3 d, vec3 upward) {
     const float high = dot(d, upward), nv = sqrt(high * high + 0.0365);
@@ -210,6 +225,7 @@ vec3 hazed(vec3 c, vec3 at) {
     }
     return c;
 }
+#endif
 float under_clouds(vec3 at) { // how much of the sun comes past them: where the way to it meets the middle of their layer
     if (cloud_how.w == 0.0) return 1.0;
     const vec3 p = at - planet.xyz;
@@ -290,6 +306,7 @@ vec3 all_round(vec3 n, float soft) { // what falls on a surface from there; soft
 }
 float angle(float c) { return sqrt(1.0 - c) * (1.57079637 - 0.156582698 * c); } // acos, about, from 0 to 1
 float shining(float glow_) { glow_ = clamp(glow_, 0.0, 4.0); return glow_ * mix(1.0, sqrt(glow_), clamp(glow_ - 1.0, 0.0, 1.0)); }
+#ifndef AT_CORNERS
 vec3 light_of(vec3 color, vec3 n, vec3 at, vec4 how) {
 #if defined(LAMPS) && defined(LEAN) && !defined(DARK)
     const mediump vec3 from_lamps = of_lamps(n, at); // (first, while little else is held)
@@ -377,3 +394,4 @@ vec3 laid_over(vec3 c, float share) {
 }
 // The alpha of what does so, for a pipeline that keeps the least: the square root of the depth of what is behind, below 0, by which the upscaler (shaders/temporal.frag) knows not to trust its history.
 float laid_depth(vec3 c, float behind) { return max(c.r, max(c.g, c.b)) > 0.02 ? -max(sqrt(behind), 1e-4) : 6e4; }
+#endif

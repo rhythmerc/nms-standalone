@@ -296,6 +296,15 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
   On a Quest 3 neither costs anything that can be measured (23.9 ms before, 23.7 with both, in turns; the same one differs by more).
 
   Not worth it: the display within the upscaler's pass (0.65 ms more, measured three times in turn), shadows without plants or with fewer details (0.5 to 0.8, about as much as the measuring varies), `detail=2` (0.2), `moving-parts=0` (0).
+- **Grass, and the game's maps of the sky** (2027-01-01, at the wreck by day, looking down a slope of grass, 0.5 of the headset's size, 599 MHz, in turns within one run):
+  - Plants cost 6.7 ms of 26.5 there, grass 5.2 of it: its light 4.8, its depth with the holes 1.9. At a quarter of the size plants still cost 4. Without any light in its shader 2.4 ms less; haze and the color tables in it are not to be measured.
+    The GPU's counters for the scene's pass: 4.9 million pixels shaded with grass, 1.7 without, but 0.82 million corners and 0.63.
+  - **1.2 ms: grass is lit at its corners** (`meadow=0`: in each pixel, as before; `mesh.vert` LIT, `mesh.frag` MEADOW): sun, shadow, clouds, and what comes from all round and is mirrored. Its color, what goes through it, lamps and haze stay with the pixels. 26.05 to 24.86, 26.44 to 25.22 and
+    26.80 to 25.58 in three runs. In six scenes the picture is at most 3% darker. One color for 2 x 2 pixels then saves only 0.2 ms, so grass has each pixel lit again.
+  - **0.9 ms of the game's 2.1: its maps of the sky** (512x256 with its levels, and two made of it) in four frames of 256 (`NMS_MIRRORS`, `runtime/vulkan.c`, SELDOM). Only what the game lights itself has them, the figures in its menus. It has two sets, in turn, and draws one half of the sky in a frame, so four frames
+    belong together; in the others the passes keep what is there.
+  - Not worth it: plants of all kinds in order of how large they look (0), grass without its normals and masks (0.6, and that is within the above).
+  - To measure plants: `without=grass`, `plants-lit` (only their depth), `plants-0` to `plants-4` (one of the five lists).
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
 
 What there is:

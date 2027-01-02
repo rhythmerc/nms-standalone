@@ -37,7 +37,10 @@
 #include "render/shaders/compiled/mesh_frag_eyes_lean.h"
 #include "render/shaders/compiled/mesh_frag_dark_eyes_lean.h"
 #include "render/shaders/compiled/mesh_frag_whole_dark_eyes_lean.h"
+#include "render/shaders/compiled/mesh_frag_whole_dark_meadow_eyes_lean.h"
 #include "render/shaders/compiled/mesh_frag_whole_eyes_lean.h"
+#include "render/shaders/compiled/mesh_frag_whole_meadow_eyes_lean.h"
+#include "render/shaders/compiled/mesh_vert_many_lit_eyes_lean.h"
 #include "render/shaders/compiled/mesh_vert.h"
 #include "render/shaders/compiled/mesh_vert_eyes.h"
 #include "render/shaders/compiled/mesh_vert_cast.h"
@@ -176,7 +179,7 @@ struct BeamBlock { std::array<float, 4> color; float bolt[4], shake[4], depth[4]
 struct FacingBlock { float right[4], top[4], back[4], to_sun[4], sun_color[4], depth[4]; std::array<std::array<float, 4>, 3> ambient; };
 struct DecalBlock { float middle[2][4], right[2][4], top[2][4]; Mat4 to_box; float facing[4], how[4]; std::uint32_t kinds[4]; float depth[4]; };
 struct CornersBlock { float middle[2][4], right[2][4], top[2][4]; };
-struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales; };
+struct ObjectBlock { std::array<float, 16> world; float moved[4]; std::uint32_t first[4]; std::array<float, 4> scales, made_of; };
 struct SurfaceBlock { float tint[4], has[4], ground[2][4]; std::array<float, 4> how; float more[4]; std::uint32_t kinds[4]; std::array<float, 4> past; float fade[4]; std::array<std::uint32_t, 4> paint; };
 struct LampBlock { float tiles[4], at[LampTiles::kLamps][4], along[LampTiles::kLamps][4], color[LampTiles::kLamps][4]; LampTiles which; LampDepths deep; };
 static_assert(sizeof(LampBlock) <= 4096); // (what SDL has room for in one)
@@ -246,6 +249,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     mesh_vert_ = shader(gpu, mesh_vert_spv, mesh_vert_eyes_spv, eyes, true), cast_vert_ = shader(gpu, mesh_vert_cast_spv, mesh_vert_cast_eyes_spv, eyes, true), many_vert_ = shader(gpu, mesh_vert_many_spv, mesh_vert_many_eyes_spv, eyes, true, 2, 0, 2, 1), many_cast_vert_ = shader(gpu, mesh_vert_many_cast_spv, mesh_vert_many_cast_eyes_spv, eyes, true, 2, 0, 2, 1), skinned_vert_ = shader(gpu, mesh_vert_skinned_spv, mesh_vert_skinned_eyes_spv, eyes, true, 1), mesh_frag_ = cuts.lean && cuts.msaa > 1 ? shader(gpu, mesh_frag_cover_eyes_lean_spv, false, 0, 14, 3) : cuts.lean ? shader(gpu, mesh_frag_eyes_lean_spv, false, 0, 14, 3) : shader(gpu, mesh_frag_spv, mesh_frag_eyes_spv, eyes, false, 0, 14, 3);
     ground_vert_ = shader(gpu, ground_vert_spv, ground_vert_eyes_spv, eyes, true, 0, 0, 2, 1), ground_cast_vert_ = shader(gpu, ground_vert_cast_spv, true), ground_frag_ = cuts.lean ? shader(gpu, ground_frag_eyes_lean_spv, false, 0, 14, 3) : shader(gpu, ground_frag_spv, ground_frag_eyes_spv, eyes, false, 0, 14, 3);
     rock_vert_ = shader(gpu, rock_vert_spv, rock_vert_eyes_spv, eyes, true, 0, 0, 1), rock_frag_ = cuts.lean ? shader(gpu, rock_frag_eyes_lean_spv, false, 0, 13, 3) : shader(gpu, rock_frag_spv, rock_frag_eyes_spv, eyes, false, 0, 13, 3);
+    if (cuts.depth_first) many_lit_vert_ = shader(gpu, mesh_vert_many_lit_eyes_lean_spv, true, 2, 0, 4, 5), meadow_frags_[0] = shader(gpu, mesh_frag_whole_meadow_eyes_lean_spv, false, 0, 14, 3), meadow_frags_[1] = shader(gpu, mesh_frag_whole_dark_meadow_eyes_lean_spv, false, 0, 14, 3);
     if (cuts.depth_first) mesh_whole_frag_ = shader(gpu, mesh_frag_whole_eyes_lean_spv, false, 0, 14, 3);
     if (cuts.dark && cuts.lean) {
         mesh_dark_frag_ = cuts.msaa > 1 ? shader(gpu, mesh_frag_dark_cover_eyes_lean_spv, false, 0, 14, 3) : shader(gpu, mesh_frag_dark_eyes_lean_spv, false, 0, 14, 3);
@@ -441,6 +445,7 @@ SceneRenderer::~SceneRenderer() {
     SDL_ReleaseGPUTransferBuffer(device_, heights_back_), SDL_ReleaseGPUTexture(device_, heights_map_), SDL_ReleaseGPUGraphicsPipeline(device_, weigh_), SDL_ReleaseGPUShader(device_, heights_frag_);
     SDL_ReleaseGPUTransferBuffer(device_, around_back_);
     SDL_ReleaseGPUGraphicsPipeline(device_, bake_), SDL_ReleaseGPUGraphicsPipeline(device_, hide_), SDL_ReleaseGPUShader(device_, bake_frag_), SDL_ReleaseGPUShader(device_, mesh_whole_frag_);
+    for (SDL_GPUShader* const s : {many_lit_vert_, meadow_frags_[0], meadow_frags_[1]}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUGraphicsPipeline(device_, ground_dark_), SDL_ReleaseGPUGraphicsPipeline(device_, rocks_), SDL_ReleaseGPUGraphicsPipeline(device_, cards_);
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_, ghost_frag_}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUGraphicsPipeline(device_, decals_);
@@ -493,13 +498,13 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     return p;
 }
 
-SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind, int shadow, Item::Way way, Depth when, bool dark) {
+SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kind, int shadow, Item::Way way, Depth when, bool dark, bool meadow) {
     dark = dark && mesh_dark_frag_ && !shadow;
     const bool cast = shadow && kind != Kind::Skinned; // (of its buffers only that of the places counts)
-    SDL_GPUGraphicsPipeline*& p = meshes_[{cast ? 0 : mesh.stride, cast ? 0 : mesh.frame_at, cast ? 0 : mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + (way == Item::Ghost ? 512u : 0u) + 32u * std::uint32_t(when) + 256u * dark}];
+    SDL_GPUGraphicsPipeline*& p = meshes_[{cast ? 0 : mesh.stride, cast ? 0 : mesh.frame_at, cast ? 0 : mesh.color_at, kind == Kind::Skinned ? mesh.joints_at << 8 | mesh.weights_at : 0, std::uint32_t(kind) + 4u * std::uint32_t(shadow) + (way == Item::Solid ? 0u : 16u) + (way == Item::Ghost ? 512u : 0u) + 32u * std::uint32_t(when) + 256u * dark + 1024u * meadow}];
     if (p) return p;
     const std::uint64_t since = SDL_GetTicksNS();
-    const std::uint32_t how = std::uint32_t(kind) | std::uint32_t(shadow) << 4 | std::uint32_t(way) << 8 | std::uint32_t(when) << 12 | std::uint32_t(dark) << 16;
+    const std::uint32_t how = std::uint32_t(kind) | std::uint32_t(shadow) << 4 | std::uint32_t(way) << 8 | std::uint32_t(when) << 12 | std::uint32_t(dark) << 16 | std::uint32_t(meadow) << 17;
     // Buffers: its places, the rest of each corner (not to cast), and where the copies are (plants have that from elsewhere).
     const Uint32 last = cast ? 1 : 2;
     const SDL_GPUVertexBufferDescription rest{1, mesh.stride, SDL_GPU_VERTEXINPUTRATE_VERTEX, 0}, copies{last, 64, SDL_GPU_VERTEXINPUTRATE_INSTANCE, 0};
@@ -514,7 +519,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mesh_pipeline(const Mesh& mesh, Kind kin
         buffers.push_back(copies), a.push_back({6, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0});
         for (Uint32 k = 1; k < 4; k++) a.push_back({6 + k, last, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 16 * k});
     }
-    p = make(kind == Kind::Many ? cast ? many_cast_vert_ : many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : way == Item::Ghost ? ghost_frag_ : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
+    p = make(kind == Kind::Many ? cast ? many_cast_vert_ : meadow ? many_lit_vert_ : many_vert_ : kind == Kind::Skinned ? skinned_vert_ : cast ? cast_vert_ : mesh_vert_, shadow == 1 ? (cover_frag_ && when == Depth::First ? cover_frag_ : shadow_frag_) : shadow ? shadow_solid_frag_ : way == Item::Ghost ? ghost_frag_ : meadow ? meadow_frags_[dark] : when == Depth::After || when == Depth::Once ? (dark ? mesh_whole_dark_frag_ : mesh_whole_frag_) : dark ? mesh_dark_frag_ : mesh_frag_, {buffers.data(), Uint32(buffers.size()), a.data(), Uint32(a.size())}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, shadow && when == Depth::Both, way, false, false, when);
     needed(mesh, how, since);
     return p;
 }
@@ -556,7 +561,7 @@ void SceneRenderer::make_needed() {
         const std::uint32_t kind = k.how & 15, shadow = k.how >> 4 & 15, way = k.how >> 8 & 15, when = k.how >> 12 & 15;
         if ((k.how & 0x1f00000) != how_cut() || m.stride > 256 || kind > 2 || shadow > 2 || way > std::uint32_t(Item::Ghost) || when > std::uint32_t(Depth::Mark)) continue; // (for other cuts, or not ours)
         if (k.how >> 31) mover_pipeline(m, k.how & 1, k.how & 2);
-        else mesh_pipeline(m, Kind(kind), int(shadow), Item::Way(way), Depth(when), k.how >> 16 & 1);
+        else mesh_pipeline(m, Kind(kind), int(shadow), Item::Way(way), Depth(when), k.how >> 16 & 1, k.how >> 17 & 1);
     }
     ahead_ = false;
     std::fprintf(stderr, "render: %zu pipelines made ahead, in %.0f ms\n", meshes_.size() + movers_.size(), double(SDL_GetTicksNS() - since) / 1e6);
@@ -1608,6 +1613,10 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     work.passes++;
     if (!pass) throw std::runtime_error(std::string("scene pass: ") + SDL_GetError());
     bind_perlin(pass, resources);
+    if (many_lit_vert_) {
+        const SDL_GPUTextureSamplerBinding of_light[] = {{shadows_, compared_}, {cover ? cover : none_, wrapped_}, {mirrored_, clamped_}, {caustics_map_, wrapped_}};
+        SDL_BindGPUVertexSamplers(pass, 1, of_light, 4), SDL_PushGPUVertexUniformData(cmd, 3, &light, sizeof light);
+    }
     const SDL_GPUViewport viewport{float(part.x), float(part.y), float(part.w), float(part.h), 0, 1};
     SDL_SetGPUViewport(pass, &viewport), SDL_SetGPUScissor(pass, &part);
     SDL_PushGPUVertexUniformData(cmd, 0, &frame, sizeof frame);
@@ -1642,6 +1651,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         const int fine = list ? 0 : copies ? copies->across : fine_[&i] = many->seen ? across(many->nearest * pixels, cuts_.detail) : 0;
         const Resources::Simpler s = list ? list->sizes[std::size_t(size)] : fine ? resources.simpler(i, fine) : Resources::Simpler{};
         if (s.known && !s.count) return;
+        if (many && (without & PlantsLit && when != Depth::First || (size >= 0 && without & PlantsOf << size) || (without & Grass && scene.materials.at(i.material).ground_tinted()))) return;
         work.simpler += s.known && when != Depth::First ? copies ? int(copies->count) : 1 : 0;
         SDL_GPUBuffer *const vertices = resources.buffer(i.mesh.vertices), *const places = resources.buffer(i.mesh.places), *const indices = s.known ? s.indices : resources.buffer(i.mesh.indices);
         SDL_GPUBuffer* const more[] = {many ? resources.buffer(many->which) : nullptr, list ? lists_ : many ? resources.buffer(many->numbers) : nullptr};
@@ -1650,8 +1660,9 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         const Material& m = scene.materials.at(i.material);
         const auto base = resources.texture(m.color);
         const std::uint32_t lit_by = many ? lamps_near({many->middle[0], many->middle[1], many->middle[2]}, many->reach, m.layers) : copies->lit_by;
-        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid && !m.whole ? 1 : 2, i.way, when, cuts_.dark && !lit_by); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
-        const bool grass = many && m.ground_tinted() && sky_is_.ground.known;
+        const bool grass = many && m.ground_tinted() && sky_is_.ground.known, meadow = grass && when == Depth::After && i.way == Item::Solid && cuts_.meadow && many_lit_vert_; // (lit at its corners)
+        if (SDL_GPUGraphicsPipeline* const p = mesh_pipeline(i.mesh, many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One, when != Depth::First ? 0 : base.texture && !base.solid && !m.whole ? 1 : 2, i.way, when, cuts_.dark && !lit_by, meadow); p != bound) SDL_BindGPUGraphicsPipeline(pass, bound = p);
+        if (many && when == Depth::After) coarse(meadow ? 0 : cuts_.coarse[0]); // (what is lit at its corners costs as little in each pixel)
         if (when == Depth::First) {
             const SDL_GPUTextureSamplerBinding t{base.texture ? base.texture : none_, sampler_};
             SDL_BindGPUFragmentSamplers(pass, 0, &t, 1);
@@ -1681,7 +1692,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUVertexBuffers(pass, 0, v, cast || many ? 2 : 3);
         SDL_BindGPUIndexBuffer(pass, &x, i.wide ? SDL_GPU_INDEXELEMENTSIZE_32BIT : SDL_GPU_INDEXELEMENTSIZE_16BIT);
         if (many) {
-            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], grass ? cuts_.grass : 0}, {list ? (list->at + std::uint32_t(size)) * kListed : many->numbers_at / 4, 0, 0, std::bit_cast<std::uint32_t>(std::max(cuts_.sway, 7.5f))}, grass ? sky_is_.ground.scales : std::array<float, 4>{}};
+            const ObjectBlock block{i.world, {many->moved[0], many->moved[1], many->moved[2], grass ? cuts_.grass : 0}, {list ? (list->at + std::uint32_t(size)) * kListed : many->numbers_at / 4, 0, 0, std::bit_cast<std::uint32_t>(std::max(cuts_.sway, 7.5f))}, grass ? sky_is_.ground.scales : std::array<float, 4>{}, {m.how[0], m.how[1], m.more[3], m.upright() ? 1.f : 0.f}};
             SDL_PushGPUVertexUniformData(cmd, 1, &block, sizeof block);
             SDL_BindGPUVertexStorageBuffers(pass, 0, more, 2);
             if (list) SDL_DrawGPUIndexedPrimitivesIndirect(pass, plants_there_.buffer, (list->at + std::uint32_t(size)) * 20, 1), work.indirect++;

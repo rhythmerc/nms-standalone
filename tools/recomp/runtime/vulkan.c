@@ -9,6 +9,7 @@
 #include <dlfcn.h>
 #include <time.h>
 #define VK_NO_PROTOTYPES
+#include <stdatomic.h>
 #include <vulkan/vulkan_core.h>
 #include "../../../src/render/render.h"
 #include "scene.h"
@@ -230,7 +231,9 @@ static void v_buffer(CPU* c) {
 // But it draws the figures behind its menus into its view, too, and from there into the display. So that has memory of its own (SOMETIMES).
 // In each frame they come before the world, which begins with the pass that draws into most pictures at once (WORLD), and all before that is carried out: some are drawn only once (what the visor found),
 // so it cannot wait until one is seen. If one comes later after all (scene.c), the world's passes are carried out, too, in the next frames.
-enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2, WORLD = 3 };
+// The sky as things mirror it (512x256 and its levels, and two more made of it for what is rough and for light from all round) is only for what the game lights itself: the figures in
+// its menus. So that is made in four frames of NMS_MIRRORS (256; 1: in each), and keeps what it has in the others (SELDOM).
+enum { UNSEEN = 1 << 16, NEVER = 1, SOMETIMES = 2, WORLD = 3, SELDOM = 4 };
 int previews_on(void), previews_late(void); // scene.c
 static struct { _Atomic uint64_t of; _Atomic uint8_t is; } unseen[UNSEEN]; // images, their views, framebuffers; command buffers while such a pass is in them
 static pthread_mutex_t unseeing = PTHREAD_MUTEX_INITIALIZER;
@@ -252,6 +255,10 @@ static int nobody_sees(const VkImageCreateInfo* i) {
     if (!on || !(i->usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
     if (i->usage & VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) return getenv("NMS_RATES") ? 0 : getenv("NMS_SWITCH") ? SOMETIMES : NEVER; // (how coarse it shades what it sees: part of the same passes)
     const VkExtent3D e = i->extent;
+    if (e.depth == 1 && e.width == 2 * e.height && (i->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 ? e.width == 512 || e.width == 256 || e.width == 128 : e.width == 512 && i->usage & VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) {
+        fprintf(stderr, "vulkan: seldom made: %ux%u, format %d, %u levels\n", e.width, e.height, i->format, i->mipLevels);
+        return SELDOM;
+    }
     uint32_t w, h;
     vr_game_eye(&w, &h);
     for (int k = 0; w && k < 3; k++) if (e.depth == 1 && e.width == 2 * w >> k && e.height == h >> k) return SOMETIMES;
@@ -312,12 +319,14 @@ static void v_copy_image(CPU* c) { // vkCmdCopyImage(commands, from, layout, to,
 }
 static void v_from(CPU* c) { textures_use(A(1)); if (!strcmp(import_name(import_now()), "vkCmdBlitImage")) textures_use(A(3)); v_any(c); }
 static void v_view(CPU* c) { if (textures_view(P(VkImageViewCreateInfo, 1), P(uint64_t, 3))) GIVE(0); const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
+static _Atomic uint32_t* seldom_made(uint64_t h);
 static void v_framebuffer(CPU* c) {
     const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
     const uint64_t to = A(3);
     int all = i->attachmentCount > 0 && !(i->flags & VK_FRAMEBUFFER_CREATE_IMAGELESS_BIT);
     for (uint32_t k = 0; all && k < i->attachmentCount; k++) { const int one = is_unseen((uint64_t)i->pAttachments[k]); all = one ? one > all ? one : all : 0; }
     v_any(c);
+    if (!(uint32_t)c->rax && all == SELDOM) { _Atomic uint32_t* const made = seldom_made(rd64(to)); if (made) *made = 0; }
     if (!(uint32_t)c->rax) set_unseen(rd64(to), all == SOMETIMES && i->attachmentCount > 5 ? WORLD : all);
 }
 uint32_t vulkan_frame(void);
@@ -334,7 +343,23 @@ static void alone_from(const VkRenderPassBeginInfo* i, int is) {
 }
 static _Atomic int theirs_now; // render->theirs(), as of this frame
 int game_draws(void) { return theirs_now; }
-static int hidden_now(uint64_t framebuffer) { if (theirs_now) return 0; const int is = is_unseen(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || (vulkan_in_world() && !alone_now()))); }
+// When each of them was last made, by frame buffer: new ones at once, and what belongs together in the same frame.
+static struct { _Atomic uint64_t of; _Atomic uint32_t made; } seldom[1024];
+static _Atomic uint32_t* seldom_made(uint64_t h) {
+    for (uint32_t i = (uint32_t)((h ^ h >> 21) * 2654435761u) >> 22, k = 0; k < 1024; k++, i = (i + 1) % 1024) { uint64_t of = seldom[i].of; if (!of && atomic_compare_exchange_strong(&seldom[i].of, &of, h)) return &seldom[i].made; if (seldom[i].of == h) return &seldom[i].made; }
+    return NULL;
+}
+static int seldom_now(uint64_t framebuffer) { // is it left as it is?
+    static uint32_t each;
+    if (!each) { const char* s = getenv("NMS_MIRRORS"); each = s && atoi(s) > 0 ? (uint32_t)atoi(s) : 256; }
+    _Atomic uint32_t* const made = seldom_made(framebuffer);
+    const uint32_t now = vulkan_frame() + 1;
+    if (!made || (*made && now - *made < 4)) return 0; // (four frames: it has two of each, in turn, and draws the sky into one half at a time)
+    if (*made && now - *made < each) return 1;
+    *made = now;
+    return 0;
+}
+static int hidden_now(uint64_t framebuffer) { if (theirs_now) return 0; const int is = is_unseen(framebuffer); if (is == SELDOM) return seldom_now(framebuffer); return is == NEVER || (is >= SOMETIMES && !(previews_on() && previews_late()) && (is == WORLD || (vulkan_in_world() && !alone_now()))); }
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
@@ -345,12 +370,37 @@ static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = 
 static void pass_from(VkCommandBuffer b, uint32_t w, uint32_t h, int kind), pass_to(VkCommandBuffer b);
 static _Thread_local VkExtent2D pass_size; // of the pass this thread began last
 void vulkan_pass_size(uint32_t* w, uint32_t* h) { *w = pass_size.width, *h = pass_size.height; }
+// Of each pass one more that keeps what its pictures have, for those in which nothing is drawn (SELDOM): the game's own would clear them.
+static struct { uint64_t of; VkRenderPass keeps; } keeping[256];
+static _Atomic uint32_t keepings;
+static void v_make_pass(CPU* c) {
+    const VkRenderPassCreateInfo i = *P(VkRenderPassCreateInfo, 1);
+    const VkDevice d = P(void, 0);
+    const uint64_t to = A(3);
+    VkAttachmentDescription a[2];
+    int fits = render && i.attachmentCount && i.attachmentCount <= 2 && !i.pNext && i.pAttachments[0].format == VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+    for (uint32_t k = 0; fits && k < i.attachmentCount; k++) {
+        a[k] = i.pAttachments[k];
+        if (a[k].initialLayout == VK_IMAGE_LAYOUT_UNDEFINED) a[k].initialLayout = a[k].finalLayout;
+        a[k].loadOp = a[k].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD, a[k].storeOp = a[k].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
+    }
+    v_any(c);
+    if (!fits || (uint32_t)c->rax) return;
+    VkRenderPassCreateInfo mine = i;
+    mine.pAttachments = a;
+    VkRenderPass keeps;
+    pthread_mutex_lock(&unseeing);
+    if (keepings < 256 && !HOST(vkCreateRenderPass)(d, &mine, NULL, &keeps)) keeping[keepings].of = rd64(to), keeping[keepings].keeps = keeps, keepings++;
+    pthread_mutex_unlock(&unseeing);
+}
+static VkRenderPass keeps_of(uint64_t pass) { for (uint32_t k = keepings; k--;) if (keeping[k].of == pass) return keeping[k].keeps; return NULL; }
 static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
     pass_size = i.renderArea.extent;
     if (is_unseen((uint64_t)i.framebuffer) == WORLD) world_begun = vulkan_frame() + 1;
     alone_from(&i, is_unseen((uint64_t)i.framebuffer));
-    const int hidden = hidden_now((uint64_t)i.framebuffer);
+    int hidden = hidden_now((uint64_t)i.framebuffer);
+    if (hidden && is_unseen((uint64_t)i.framebuffer) == SELDOM) { const VkRenderPass keeps = keeps_of((uint64_t)i.renderPass); if (keeps) i.renderPass = keeps; else hidden = 0; }
     set_unseen(A(0), hidden);
     if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
     // (Nothing is drawn in it, but a card that draws in tiles would still load and store all that it covers.)
@@ -371,7 +421,7 @@ static void v_image(CPU* c) {
     if (hidden == NEVER) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
     if (!r) set_unseen(rd64(A(3)), hidden);
-    if (!r && !hidden) textures_made(rd64(A(3)), &i);
+    if (!r && (!hidden || hidden == SELDOM)) textures_made(rd64(A(3)), &i);
     if (!r && hidden != NEVER && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
     if (!r && render) render->made(rd64(A(3)), NULL, &i);
@@ -790,7 +840,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkGetPhysicalDeviceSurfaceSupportKHR", v_supported}, {"vkGetPhysicalDeviceSurfaceFormatsKHR", v_formats}, {"vkGetPhysicalDeviceSurfacePresentModesKHR", v_modes}, {"vkSetHdrMetadataEXT", v_nothing},
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
-    {"vkCreateImageView", v_view}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCmdBlitImage", v_from}, {"vkCmdCopyImageToBuffer", v_from}, {"vkCmdClearColorImage", v_from}, {"vkCmdResolveImage", v_from}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
+    {"vkCreateImageView", v_view}, {"vkCreateRenderPass", v_make_pass}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCmdBlitImage", v_from}, {"vkCmdCopyImageToBuffer", v_from}, {"vkCmdClearColorImage", v_from}, {"vkCmdResolveImage", v_from}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
     {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line}, {"vkCmdClearAttachments", v_clear_part}, {"vkCmdDispatch", v_compute}, {"vkCmdDispatchIndirect", v_compute},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = textures_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }

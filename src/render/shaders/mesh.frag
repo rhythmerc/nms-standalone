@@ -6,6 +6,12 @@ layout(location = 1) in vec3 v_normal;
 layout(location = 2) in vec4 v_uv;
 layout(location = 3) in vec4 v_color;
 layout(location = 4) in vec3 v_up;
+#ifdef MEADOW
+layout(location = 5) in vec4 v_round;
+layout(location = 6) in vec4 v_gloss;
+layout(location = 7) in vec4 v_sun;
+layout(location = 8) in vec3 v_behind;
+#endif
 #define LAMPS
 #include "light.glsl"
 #ifndef WHOLE
@@ -56,6 +62,7 @@ void main() {
         return;
     }
     vec3 n = normalize(gl_FrontFacing ? v_normal : -v_normal);
+#ifndef MEADOW // (its light is its corners')
     if (has.y > 0.0) { // the picture's directions on the surface, from how both change over the screen: no tangents are needed
         const vec2 m = texture(normal_map, uv).xy * 2.0 - 1.0;
         const vec3 dx = dFdx(v_world), dy = dFdy(v_world);
@@ -64,7 +71,8 @@ void main() {
         const float most = max(dot(s, s), dot(u, u));
         if (most > 0.0) n = normalize(n * sqrt(max(1.0 - dot(m, m), 0.01)) + (s * m.x + u * m.y) * inversesqrt(most));
     }
-#ifdef LEAN
+#endif
+#if defined(LEAN) && !defined(MEADOW)
     if (has.w > 1.5) foot = length(v_up);
 #endif
     if (has.w > 1.5) t.rgb = linear(mix(ground[0].rgb, ground[1].rgb, v_color.a) * mix(1.0, min(max(t.r, max(t.g, t.b)) * 2.0, 1.0), clamp(1.75 - distance(v_world, eye.xyz) / 32.0, 0.0, 1.0)));
@@ -87,5 +95,18 @@ void main() {
     }
     if (more.y > 0.5) { o_color = vec4(seen(hazed(wide(t.rgb * linear(tint.rgb)) * (1.0 + shining(g.w)), v_world), v_world, sqrt(g.w * 0.25)), sqrt(gl_FragCoord.z)); return; }
     layers = kinds.x, own_lamps = kinds.w;
+#ifdef MEADOW
+    { // (light_of() in light.glsl, with what mesh.vert has of it, LIT)
+        const vec3 c = wide(t.rgb * linear(tint.rgb)), body = c * (1.0 - g.y), e = c - 0.8, k = -(1.9 - c + 3.5 * e * e) * (0.75 * (1.0 - through * through) + 0.03125);
+        const float wraps = through / 3.0, k_ = 1.0 / (1.0 + wraps);
+        vec3 light_ = body * v_round.rgb * (v_sun.w / (1.0 - body * (1.0 - v_sun.w))) + v_gloss.rgb + body * v_sun.rgb * (clamp((v_round.w + wraps) * k_ * k_, 0.0, 1.0) * v_gloss.w);
+        if (through > 0.0) light_ += body * (exp(k) + 3.0 * exp(k / 3.0)) * (0.25 * clamp(through * 16.0, 0.0, 1.0)) * v_behind;
+#ifndef DARK
+        light_ += of_lamps(n, v_world) * body;
+#endif
+        o_color = vec4(seen(hazed(light_ + c * shining(g.w), v_world), v_world, sqrt(max(g.w, 0.0) * 0.25)), sqrt(gl_FragCoord.z));
+        return;
+    }
+#endif
     o_color = vec4(lit(t.rgb * linear(tint.rgb), n, v_world, g), sqrt(gl_FragCoord.z));
 }
