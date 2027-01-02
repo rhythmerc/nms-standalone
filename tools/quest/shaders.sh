@@ -7,7 +7,8 @@ set -e
 cd "$(dirname "$0")/../.."
 HAD=out/shaders-built-in; NEW=src/render/shaders/compiled; DIR=/sdcard/Android/data/org.nmsstandalone.app/files/swap
 case "$1" in
-keep) mkdir -p $HAD; cp $NEW/*.h $HAD/; adb shell "rm -f $DIR/*.spv $DIR/now" < /dev/null; exit ;;
+keep) # (what an earlier session left there would stand for the new ones, too)
+  mkdir -p $HAD; cp $NEW/*.h $HAD/; adb shell "rm -f $DIR/*.spv $DIR/now" < /dev/null; exit ;;
 clear) adb shell "rm -f $DIR/*.spv; mkdir -p $DIR; touch $DIR/now; chmod -R a+rwX $DIR" < /dev/null; exit ;;
 esac
 [ -d $HAD ] || { echo "first: tools/quest/shaders.sh keep" >&2; exit 2; }

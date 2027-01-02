@@ -796,6 +796,14 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         if (const auto& s = frame.shift; s.x != 0 || s.y != 0 || s.z != 0) temporal_->shifted(s), renderer_->shifted(s);
         const EyeViews views = SceneRenderer::views(scene);
         if (frame.sky) renderer_->light(*frame.sky, frame.sun, scene);
+        if (frame.sky && frame.sky->ground.known) { // (the game gives a planet's grass another color at times; it is well to know that it was the game)
+            const auto &one = frame.sky->ground.palette[1], &two = frame.sky->ground.palette[3];
+            static std::array<float, 6> last{};
+            const std::array<float, 6> now{one[0], one[1], one[2], two[0], two[1], two[2]};
+            float off = 0;
+            for (std::size_t k = 0; k < 6; k++) off = std::max(off, std::abs(now[k] - last[k]));
+            if (off > 0.02f) std::fprintf(stderr, "render: frame %u, the grass's colors, hue, saturation, value: %.3f %.3f %.3f; %.3f %.3f %.3f\n", frame_, double(now[0]), double(now[1]), double(now[2]), double(now[3]), double(now[4]), double(now[5])), last = now;
+        }
         renderer_->globes = std::move(frame.globes), renderer_->rings = std::move(frame.rings);
         renderer_->part_done = nullptr;
         if (static const bool check = std::getenv("NMS_ARGS") != nullptr; check && frame_ - began_ < 40) {
