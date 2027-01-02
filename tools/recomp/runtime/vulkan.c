@@ -831,6 +831,24 @@ static void jumps(uint32_t frame) {
     if (!(frame % 100) && calm) fprintf(stderr, "jump: to frame %u, %u others: %.1f ms: processor %.1f, this thread %.1f; pages waited for %.1f, new %.1f; textures %.1f KB\n", frame, calm, sum.at / calm, sum.all / calm, sum.mine / calm, (double)sum.major / calm, (double)sum.minor / calm, (double)sum.read / 1024 / calm), calm = 0, sum = (Spent){0};
     was = now;
 }
+// NMS_RANKS=2: the frame's threads before the others (kernel.c: rank_frames) and not, 60 frames in turn; every 480 what frames took with and without
+void rank_frames(int first);
+static void ranks(uint32_t frame) {
+    static int how = -1;
+    if (how < 0) { const char* s = getenv("NMS_RANKS"); how = s ? atoi(s) : 1; }
+    if (how < 2) { rank_frames(how); if (render && render->dev) { static int told; if (!told++) render->dev("rank", (float)how); } return; }
+    static double was, sum[2], slow[2]; static uint32_t n[2];
+    struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
+    const double now = (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+    const int on = frame / 60 & 1;
+    if (was > 0 && frame % 60 >= 6) sum[on] += now - was, slow[on] += now - was > 31, n[on]++;
+    was = now;
+    if (!(frame % 60)) { rank_frames(on); if (render && render->dev) render->dev("rank", (float)on); }
+    if (!(frame % 480) && n[0] && n[1]) {
+        fprintf(stderr, "ranks: to frame %u: %.2f ms each with them, %.2f without; over 31 ms %.0f%% and %.0f%%\n", frame, sum[1] / n[1], sum[0] / n[0], 100 * slow[1] / n[1], 100 * slow[0] / n[0]);
+        for (int k = 0; k < 2; k++) sum[k] = slow[k] = 0, n[k] = 0;
+    }
+}
 static void v_present(CPU* c) {
     moment(0);
     if (render) render->settle();
@@ -838,6 +856,7 @@ static void v_present(CPU* c) {
     const uint32_t frame = ++frames;
     if (render) theirs_now = render->theirs();
     jumps(frame);
+    ranks(frame);
     window_frame(frame);
     scene_textures(c);
     if (frame_recording()) frame_shown(frame);

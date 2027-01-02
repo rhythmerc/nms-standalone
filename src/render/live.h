@@ -43,6 +43,7 @@ public:
     bool wants(int kind, const char* context, Address call) const;
     void list(int kind, const char* context, Address call, std::span<const NmsEntry> entries);
 
+    bool first() const { return first_; }
     void beside(float ms) { beside_ = beside_ + (std::min(ms, 14.f) - beside_) / 8; } // each frame, what the card did for the game itself (no more than half a frame: with a slower game than that a smaller picture is no help)
     void space(const float* values);
     void sea(Address material);
@@ -89,6 +90,7 @@ private:
     gt3r::render::DynamicResolution size_;
     gt3r::render::GpuTimer timer_;
     Uint64 last_scene_ = 0; // when the last frame of the world began
+    std::atomic<bool> first_{false};          // the thread that draws comes before the game's jobs (runtime: rank_frames)
     std::atomic<float> beside_{0};            // what the card does in a frame beside it, for the game, ms
     float sized(Headset* headset, bool first);
     // What the developer's panel sets (controls()), and what it shows; both on the thread that draws.

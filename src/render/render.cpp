@@ -18,6 +18,10 @@
 #include <thread>
 #include <functional>
 #include <condition_variable>
+#ifdef __linux__
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 #include <chrono>
 #include <atomic>
 #include <map>
@@ -277,7 +281,14 @@ public:
 private:
     void finished() { std::unique_lock hold(lock_); changed_.wait(hold, [this] { return !there_; }); }
     void run() {
+#ifdef __linux__
+        const int as_it_was = getpriority(PRIO_PROCESS, id_t(gettid()));
+        bool first = false;
+#endif
         for (bool begun = false;;) {
+#ifdef __linux__
+            if (first != live().first()) first = !first, setpriority(PRIO_PROCESS, id_t(gettid()), first ? -14 : as_it_was);
+#endif
             Headset* const headset = Headset::get();
             if (!begun) begun = headset && headset->begin();
             Live::Frame frame;

@@ -177,6 +177,20 @@ static void set_priority(int system, int priority) {
     const int failed = setpriority(PRIO_PROCESS, (id_t)system, nice);
     fprintf(stderr, "threads: %d asked for priority %d: nice %d%s\n", system, priority, nice, failed ? ", refused" : "");
 }
+// The threads that a frame is made on one after the other: the game's first, the one it draws on, and our renderer's (it tells its own). On three cores they otherwise wait their turn among
+// the game's jobs, which are far more and mostly of the same priority. NMS_RANKS=0: as the game asks.
+enum { STARTS_A_THREAD = 0x142C814A0, THE_DRAWING = 0x14033C660 }; // (the game starts its threads by a function of its own, and that finds the thread's in what it is given)
+static Object* the_drawing;
+static int drawing_thread, before_drawing;
+void rank_frames(int first) {
+    static int main_was = 99, now = -1;
+    if (main_was == 99) main_was = getpriority(PRIO_PROCESS, 0); // (called on the game's first thread)
+    if (now == first && !(first && drawing_thread)) return;
+    if (now != first) setpriority(PRIO_PROCESS, 0, first ? -14 : main_was);
+    static int had;
+    if (drawing_thread && (now != first || had != drawing_thread)) setpriority(PRIO_PROCESS, (id_t)drawing_thread, first ? -14 : before_drawing), had = drawing_thread;
+    now = first;
+}
 static void k_SetThreadPriority(CPU* c) {
     if (I(1) != 15 && I(1) != -15 && (I(1) < -2 || I(1) > 2)) { fail(ERROR_PARAMETER); GIVE(0); }
     Object* o = I(0) == -2 ? own_thread : of(A(0));
@@ -186,6 +200,7 @@ static void k_SetThreadPriority(CPU* c) {
     o->priority = I(1);
     pthread_mutex_unlock(&objects);
     if (system) set_priority(system, I(1));
+    if (system && o == the_drawing) before_drawing = getpriority(PRIO_PROCESS, (id_t)system), drawing_thread = system;
     GIVE(1);
 }
 static void k_GetThreadPriority(CPU* c) { Object* o = I(0) == -2 ? own_thread : of(A(0)); GIVE(o ? o->priority : 0); }
@@ -216,6 +231,7 @@ static void* thread_main(void* with) {
 }
 uint64_t start_thread(uint64_t entry, uint64_t with, uint32_t flags, uint32_t* number) {
     Object* o = object(THREAD, 0, 0, 1);
+    if (entry == STARTS_A_THREAD) for (int k = 0; k < 8; k++) if (((const uint64_t*)with)[k] == THE_DRAWING) the_drawing = o, fprintf(stderr, "threads: the one the game draws on is made\n");
     o->entry = entry, o->with = with, o->refs = 2, o->suspended = flags >> 2 & 1, o->code = 259;
     pthread_attr_t a;
     pthread_attr_init(&a), pthread_attr_setstacksize(&a, 16 << 20), pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);

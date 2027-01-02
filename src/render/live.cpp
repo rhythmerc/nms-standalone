@@ -675,7 +675,10 @@ Live::Frame Live::take() {
 }
 
 bool Live::switches() { static const bool is = std::getenv("NMS_SWITCH") != nullptr; return is; } // (not as the library loads: on the headset args.txt is read after that)
-void Live::dev(const char* what, float how) { const std::lock_guard hold(next_lock_); asked_.emplace_back(what, how); }
+void Live::dev(const char* what, float how) {
+    if (!std::strcmp(what, "rank")) { first_ = how > 0; return; }
+    const std::lock_guard hold(next_lock_); asked_.emplace_back(what, how);
+}
 const char* Live::tag_picture() { return std::exchange(tagged_, false) ? tag_seen_.c_str() : nullptr; }
 void Live::apply(const View& view) {
     std::vector<std::pair<std::string, float>> asked;
