@@ -43,6 +43,7 @@ void main() {
     const uint lit_by = uint(how.w);
     const vec4 m = vec4(n, 1.0);
     v_sun = sun_color.rgb * (dot(n, to_sun.xyz) * 0.5 + 0.5) + max(vec3(dot(ambient[0], m), dot(ambient[1], m), dot(ambient[2], m)), 0.0) * (float(lit_by >> 4) / 32.0);
+    if ((lit_by & 15u) == 0u) return; // (or none reaches it)
     for (int k = 0; k < 32 && lamp_at[k].w > 0.0; k++) {
         const vec3 way = lamp_at[k].xyz - p;
         const float d2 = dot(way, way), end = d2 / (lamp_at[k].w * lamp_at[k].w);

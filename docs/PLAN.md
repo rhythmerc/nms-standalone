@@ -75,6 +75,12 @@ this build, by hash. No whole copy, no record; no record, no start.
 **Trial or full game**: the game asks Steam whether the account has app 2790030 (2789850 if it was not started as 275850; 0x142C92020): yes is the full game, no the free trial. The trial may have the same files, so
 `tools/setup/steam_says.py` asks the player's Steam once at setup, by the user's decision, and `owned.py` puts the answers in the record. No answer from Steam: the trial.
 
+**Steam and GOG** (decided 2027-01-02): both versions are to be supported, multiplayer only through GOG's. Steam's signs in with a Steam ticket alone, which a headset cannot get without imitating Steam's client. For GOG's the way is
+[comet](https://github.com/imLinguin/comet)'s: the player's own GOG login, and a token for the game from GOG itself, which refuses who does not own it. GOG's build 60265751958738515 is the same revision as Steam's 27085133 (187408): all 116 files of
+GAMEDATA have the same size and the same first and last piece by GOG's manifest, and the other libraries the same size. Only `NMS.exe` differs, so it needs a lift of its own, the addresses we know by number found again, and an ownership check by GOG's manifest.
+Read from that `NMS.exe` (not run): it has no wrapper section (`.bind`), signs in to PlayFab with `PFAuthenticationLoginWithOpenIdConnectAsync` under the name `GoGOpenId`, listens for an encrypted app ticket (`IEncryptedAppTicketListener`; for Hello Games' own servers, it seems), and
+uses nine functions of `Galaxy64.dll`: Init, Shutdown, ProcessData, GetError, User, Friends, Stats, Apps, ListenerRegistrar. So a `galaxy.c` beside `steam.c` may do, and no Galaxy library need be lifted.
+
 Next: longer play, saving, C++ exceptions, sound.
 
 ## The renderer (begun 2026-12-29)

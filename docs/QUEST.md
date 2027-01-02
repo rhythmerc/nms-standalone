@@ -96,7 +96,7 @@ with half the fragments for one of their eyes: their time is triangles. What the
 
 **Fewer triangles** (2026-12-30; counted on the PC at 1200 x 1260 an eye, not yet timed on the headset). Part of `quest`:
 - `shadow-seen`: nothing casts in a square of the shadows if its shadow is wholly in the next smaller one, or where no eye looks (20 degrees to spare). The picture stays the same, but for a few pixels in one scene.
-- `shadow-detail=2`, `shadow-small=3`: details of things fall together at 2 texels, and what is under 3 texels across casts nothing.
+- `shadow-detail=2`, `shadow-small=3` (by now 4 and 6 in the larger squares, see below): details of things fall together at 2 texels, and what is under 3 texels across casts nothing.
 - Details can now fall together at up to 512 across, before 128: a piece of 100,962 triangles was always drawn whole.
 
 | Scene | Shadows before, M | Now | The view before | Now |
@@ -124,7 +124,7 @@ The first round, the usual spot at 0.5 (all in `quest`):
 
 - 2.0 ms at the wreck (33.6 to 31.6): **large things near by before the ground** (`walls=0.3`): the depth of what has no holes and is that large for its distance is drawn first of all. Indoors the ground and much else is behind it. The picture is the same to the bit.
 - 1.8 ms there (30.3 to 28.5): **one color for several pixels** (`coarse=211`, VK_KHR_fragment_shading_rate): plants 2 x 2, ground and objects 2 x 1. Edges stay as fine as they were. Plants alone: 0.7 ms, so most of their 4 ms is the depth pass that cuts out their shapes. 2 x 2 for all saves 2.3 and makes the ground blocky.
-- 1.7 ms there: **smoke at half the size** (`smoke=0.1`): large particles that only cover what is behind them are drawn into a picture of their own, half as large a side, and laid over the scene by its depth (`smoke.frag`). Sparks, weather and what shines by itself stay as they are. Our own times had particles at 3 ms; the headset's profiler says 5.5.
+- 1.7 ms there: **smoke at half the size** (`smoke=0.1`, by now 0.01): large particles that only cover what is behind them are drawn into a picture of their own, half as large a side, and laid over the scene by its depth (`smoke.frag`). Sparks, weather and what shines by itself stay as they are. Our own times had particles at 3 ms; the headset's profiler says 5.5.
 - 0.7 ms there (28.3 to 27.6): **lists of our own for the plants** (`lists=5`, `plants.comp`): of what the game's job lets through, each goes into one of five lists by how large it looks, each with its own number of triangles; grass that is left out goes into none, and only what
   is near enough to sway is drawn again for its motion. The number says how many of the five have their depth drawn first. All of them should: with the far ones drawn once (`lists=3`, `lists=2`) it took 2.4 and 4.4 ms more than without lists, as 19.6 million fragments were shaded in place of 14.9.
 - 9.2 ms in the worst view there (36.2 to 27.0): **the scene's pass drawn directly, not in tiles** (`empty=-1000`). The driver chooses for each pass (`ovrgpuprofiler -t` names the mode), and for us tiles are much the slower way: two million triangles are gone through once more for the bins. The same view at 599 MHz,
@@ -305,6 +305,17 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
     belong together; in the others the passes keep what is there.
   - Not worth it: plants of all kinds in order of how large they look (0), grass without its normals and masks (0.6, and that is within the above).
   - To measure plants: `without=grass`, `plants-lit` (only their depth), `plants-0` to `plants-4` (one of the five lists).
+- **Smoke, glow, shadows** (2027-01-02, the same view and clock): 25.15 to 23.42 and 25.53 to 23.58 ms in two runs of 54 frames each, in turns.
+  - **1.35 ms: smoke** (`puffs`, `smoke=0.01`). Nearly all particles there are puffs of far columns of smoke, some 750 of them 200 to 500 m off. Sorted by distance all together, two columns took turns and made 250 draws; emitter by emitter it is 13. Then nearly all of
+    them are at half the size (before, only what was large was). One without the other brings 1.0 and 0.2. Which lamps reach a puff is now settled before the draw and not in each corner: 0.15 ms.
+    In the two wrecks' scenes the picture is the same to 6 of 255. `NMS_SPECKS=1` tells what particles there are, and in how many draws.
+  - **0.5 to 0.7 ms: glow** (`glow=0`: as before) begins with an eighth of the size a side in place of a fourth: 9 passes, not 11, and the largest four are gone. About half of what the glow takes is between its passes. The fourth's share is the eighth's now. At most 39 of 255 apart, in the middle
+    of small lights; on average under 0.2.
+  - **0.2 to 0.35 ms: shadows**: simpler shapes in the two larger squares (`shadow-detail=4`, `shadow-small=6`), and the largest, from 80 m on, in every eighth frame (`shadow-rest=4`). The middle one stays at every second: it begins at 22 m, and a walking animal's shadow would be seen to go in steps.
+    The nearest, and the only one there is in space, keep what they had: with `shadow-detail=4` a belt's buckle in the cockpit stood in the shade. Squares that are not drawn anew now follow when the game moves the world's origin.
+  - The final build, a third run: 25.62 to 23.67 ms. **A whole frame takes 33 ms there all the same** (34 to 36 before), and as long at size 0.4 with the card at 21.7: the processor is what it waits for at this spot now. Our part of it is 8 ms reading lists and 13 drawing, one after the other.
+  - The profiler counts what the headset's own compositor does in the middle of a pass ("Preempt"): 0.6 ms of a pass that took 0.5.
+  - To measure: `without=smoke`, `specks` (the other particles), `shadow-0` to `shadow-2`, `shadow-plants`, `shadow-ground`, `shadow-skinned`.
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.
 
 What there is:

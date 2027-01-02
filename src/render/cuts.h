@@ -13,7 +13,8 @@ namespace nms {
 // The parts of a frame that can be left out to measure them.
 inline constexpr struct { const char* name; std::uint32_t part; } kParts[] = {{"shadows", SceneRenderer::Shadows}, {"sky-maps", SceneRenderer::SkyMaps}, {"near", SceneRenderer::Near}, {"meshes", SceneRenderer::Meshes}, {"plants", SceneRenderer::Plants}, {"cards", SceneRenderer::Cards},
     {"ground", SceneRenderer::Pieces}, {"heaven", SceneRenderer::Heaven}, {"over", SceneRenderer::Over}, {"particles", SceneRenderer::Particles}, {"glow", SceneRenderer::Glows}, {"lamps", SceneRenderer::Lamps}, {"player", SceneRenderer::Player},
-    {"grass", SceneRenderer::Grass}, {"plants-lit", SceneRenderer::PlantsLit}, {"plants-0", SceneRenderer::PlantsOf}, {"plants-1", SceneRenderer::PlantsOf << 1}, {"plants-2", SceneRenderer::PlantsOf << 2}, {"plants-3", SceneRenderer::PlantsOf << 3}, {"plants-4", SceneRenderer::PlantsOf << 4}}; // (without "plants-lit": only their depth)
+    {"grass", SceneRenderer::Grass}, {"plants-lit", SceneRenderer::PlantsLit}, {"plants-0", SceneRenderer::PlantsOf}, {"plants-1", SceneRenderer::PlantsOf << 1}, {"plants-2", SceneRenderer::PlantsOf << 2}, {"plants-3", SceneRenderer::PlantsOf << 3}, {"plants-4", SceneRenderer::PlantsOf << 4},
+    {"smoke", SceneRenderer::Smoke}, {"specks", SceneRenderer::Specks}, {"shadow-0", SceneRenderer::ShadowOf}, {"shadow-1", SceneRenderer::ShadowOf << 1}, {"shadow-2", SceneRenderer::ShadowOf << 2}, {"shadow-plants", SceneRenderer::ShadowPlants}, {"shadow-ground", SceneRenderer::ShadowGround}, {"shadow-skinned", SceneRenderer::ShadowSkinned}}; // (without "plants-lit": only their depth)
 
 // Cuts by their names: shadow-plants, shadow-turns, shadow-size=<n>, shadow-seen, shadow-small=<texels>, shadow-detail=<texels>, lean, depth-first, nearest-first, dark, small=<pixels>, detail=<pixels>, lamp-small=<share>, sway=<meters>, thin=<trust>, msaa=<2|4>, lens; quest: all but shadow-plants, and after it <name>=0 takes one back (not lean).
 inline Cuts cuts_of(std::string names) {
@@ -38,11 +39,11 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "depth-first") c.depth_first = true;
         if (all) c.shadow_size = 1024;
         if (n == "shadow-seen=0") { c.shadow_seen = false; continue; }
-        if (all) c.shadow_seen = true, c.shadow_small = 3, c.shadow_detail = 2;
+        if (all) c.shadow_seen = true, c.shadow_small = 6, c.shadow_detail = 4, c.shadow_rest = 4;
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
-        if (all) c.meadow = true, c.empty = -1000, c.empty_over = 1000, c.lists = 5, c.walls = 0.3f, c.smoke = 0.1f, c.coarse = {2, 1, 1}, c.small = 20, c.detail = 2, c.lamp_small = 0.15f, c.sway = 7.5f, c.grass = 0.7f;
+        if (all) c.meadow = c.glow = c.puffs = true, c.empty = -1000, c.empty_over = 1000, c.lists = 5, c.walls = 0.3f, c.smoke = 0.01f, c.coarse = {2, 1, 1}, c.small = 20, c.detail = 2, c.lamp_small = 0.15f, c.sway = 7.5f, c.grass = 0.7f;
         if (n.starts_with("fovea-shown=")) { c.fovea_shown = std::clamp(std::stoi(n.substr(12)), 0, 3); continue; }
         if (n.starts_with("fovea=")) { c.fovea = std::clamp(std::stoi(n.substr(6)), 0, 3); continue; }
         if (n.starts_with("msaa=")) { c.msaa = std::clamp(std::stoi(n.substr(5)), 1, 4); c.lean |= c.msaa > 1; continue; }
@@ -55,6 +56,9 @@ inline Cuts cuts_of(std::string names) {
         if (n.starts_with("coarse=")) { const int v = std::stoi(n.substr(7)); c.coarse = {v / 100 % 10, v / 10 % 10, v % 10}; continue; }
         if (n.starts_with("smoke=")) { c.smoke = std::stof(n.substr(6)); continue; }
         if (n.starts_with("walls=")) { c.walls = std::stof(n.substr(6)); continue; }
+        if (n.starts_with("shadow-rest=")) { c.shadow_rest = std::clamp(std::stoi(n.substr(12)), 1, 8); continue; }
+        if (n.starts_with("puffs=")) { c.puffs = n != "puffs=0"; continue; }
+        if (n.starts_with("glow=")) { c.glow = n != "glow=0"; continue; }
         if (n.starts_with("meadow=")) { c.meadow = n != "meadow=0"; continue; }
         if (n.starts_with("grass=")) { c.grass = std::stof(n.substr(6)); continue; }
         if (n.starts_with("lamp-small=")) { c.lamp_small = std::stof(n.substr(11)); continue; }

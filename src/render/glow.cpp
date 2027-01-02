@@ -21,7 +21,7 @@ Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int 
         const Size s = sizes_[std::size_t(k)] = {std::max(width >> (k + 2), 1), std::max(height >> (k + 2), 1)};
         t.width = Uint32(s.w), t.height = Uint32(s.h);
         pictures_[std::size_t(k + 1)] = SDL_CreateGPUTexture(device_, &t);
-        if (!k) for (SDL_GPUTexture*& f : finished_) f = SDL_CreateGPUTexture(device_, &t);
+        if (k < 2) for (SDL_GPUTexture*& f : finished_[std::size_t(k)]) f = SDL_CreateGPUTexture(device_, &t);
     }
     t.width = t.height = 1, t.format = SDL_GPU_TEXTUREFORMAT_R16_FLOAT;
     strength_ = SDL_CreateGPUTexture(device_, &t);
@@ -44,12 +44,12 @@ Glow::Glow(gt3r::render::GpuContext& gpu, SDL_GPUShader* vertex, int width, int 
         (strong ? strong_ : mixed_) = SDL_CreateGPUGraphicsPipeline(device_, &info);
         if (info.props) SDL_DestroyProperties(info.props);
     }
-    if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin() + 1, pictures_.end(), nullptr) || std::count(finished_.begin(), finished_.end(), nullptr)) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
+    if (!fragment_ || !bright_ || !strength_ || !sampler_ || !mixed_ || !strong_ || std::count(pictures_.begin() + 1, pictures_.end(), nullptr) || std::ranges::any_of(finished_, [](const auto& f) { return !f[0] || !f[1]; })) throw std::runtime_error(std::string("glow: ") + SDL_GetError());
 }
 
 Glow::~Glow() {
     for (SDL_GPUTexture* t : pictures_) SDL_ReleaseGPUTexture(device_, t);
-    for (SDL_GPUTexture* t : finished_) SDL_ReleaseGPUTexture(device_, t);
+    for (const auto& f : finished_) for (SDL_GPUTexture* t : f) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTexture(device_, bright_), SDL_ReleaseGPUTexture(device_, strength_);
     SDL_ReleaseGPUGraphicsPipeline(device_, mixed_), SDL_ReleaseGPUGraphicsPipeline(device_, strong_);
     SDL_ReleaseGPUShader(device_, fragment_), SDL_ReleaseGPUSampler(device_, sampler_);
@@ -62,9 +62,10 @@ void Glow::step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, con
     SDL_GPURenderPass* const pass = SDL_BeginGPURenderPassWithViews(cmd, &ct, 1, nullptr, Uint32(eyes_));
     if (!pass) throw std::runtime_error(std::string("glow pass: ") + SDL_GetError());
     const float x = 1 / float(whole.w), y = 1 / float(whole.h);
+    const float apart = from == bright_ && first_ ? std::max(float(part.w) / float(sizes_[1].w) / 4, 1.f) : 1; // (the first step's four looks: as far as one pixel of the smaller picture goes)
     const StepBlock b{{float(part.x) * x, float(part.y) * y, float(part.w) * x, float(part.h) * y},
-                      {(float(part.x) + 0.5f) * x, (float(part.y) + 0.5f) * y, (float(part.x + part.w) - 0.5f) * x, (float(part.y + part.h) - 0.5f) * y}, {float(kind), times, x, y}, turned ? *turned : Turned{}};
-    const SDL_GPUTextureSamplerBinding t[] = {{from, sampler_}, {strength_ == to ? from : strength_, sampler_}, {turned ? finished_[1 - now_] : from, sampler_}};
+                      {(float(part.x) + 0.5f) * x, (float(part.y) + 0.5f) * y, (float(part.x + part.w) - 0.5f) * x, (float(part.y + part.h) - 0.5f) * y}, {float(kind), times, x * apart, y * apart}, turned ? *turned : Turned{}};
+    const SDL_GPUTextureSamplerBinding t[] = {{from, sampler_}, {strength_ == to ? from : strength_, sampler_}, {turned ? finished_[first_][1 - now_] : from, sampler_}};
     SDL_BindGPUGraphicsPipeline(pass, to == strength_ ? strong_ : mixed_);
     SDL_SetGPUBlendConstants(pass, {keep, keep, keep, keep});
     SDL_BindGPUFragmentSamplers(pass, 0, t, 3);
@@ -73,22 +74,25 @@ void Glow::step(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* from, Size whole, con
     SDL_EndGPURenderPass(pass);
 }
 
-void Glow::make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part, const Turned& turned) {
+void Glow::make(SDL_GPUCommandBuffer* cmd, const SDL_Rect& part, const Turned& turned, bool smaller) {
     const auto level = [&](int k) { return pictures_[std::size_t(k + 1)]; };
     const auto from = [&](int k, SDL_GPUTexture* to, int kind, float times, float keep) {
         const Size s = sizes_[std::size_t(k)];
         step(cmd, level(k), s, {0, 0, s.w, s.h}, to, kind, times, keep);
     };
-    step(cmd, bright_, size_, part, level(0), 0, 1, 0);
-    for (int k = 1; k < kLevels; k++) from(k - 1, level(k), 0, 1, 0);
-    // The game's shares: a fourth 1/11, an eighth 1/9, a sixteenth and those below 1/7.
+    const int first = smaller ? 1 : 0;
+    if (std::size_t(first) != first_) first_ = std::size_t(first), made_ = false;
+    step(cmd, bright_, size_, part, level(first), 0, 1, 0);
+    for (int k = first + 1; k < kLevels; k++) from(k - 1, level(k), 0, 1, 0);
+    // The game's shares: a fourth 1/11, an eighth 1/9, a sixteenth and those below 1/7. Without the fourth the eighth has its share.
     from(4, strength_, 2, made_ ? 0.1f : 1, made_ ? 0.9f : 0);
     from(4, level(3), 1, 1, 1);
     from(3, level(2), 1, 1, 1);
-    from(2, level(1), 1, 1 / 7.f, 1 / 9.f);
-    from(1, level(0), 1, 1, 1 / 11.f);
+    from(2, level(1), 1, 1 / 7.f, smaller ? 1 / 9.f + 1 / 11.f : 1 / 9.f);
+    if (!smaller) from(1, level(0), 1, 1, 1 / 11.f);
     now_ = 1 - now_;
-    step(cmd, level(0), sizes_[0], {0, 0, sizes_[0].w, sizes_[0].h}, finished_[now_], made_ ? 4 : 3, 1, 0, &turned);
+    const Size s = sizes_[first_];
+    step(cmd, level(first), s, {0, 0, s.w, s.h}, finished_[first_][now_], made_ ? 4 : 3, 1, 0, &turned);
     made_ = true;
 }
 

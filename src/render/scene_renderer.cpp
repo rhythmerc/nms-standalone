@@ -123,6 +123,7 @@
 #include <optional>
 #include <numbers>
 #include <algorithm>
+#include <map>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -649,9 +650,9 @@ void SceneRenderer::list_plants(SDL_GPUCommandBuffer* cmd, const Scene& scene, R
     work.passes++;
 }
 
-void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene) {
+void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, const std::vector<Lamp>& lamps) {
     runs_.clear(), half_box_ = {1, 1, -1, -1};
-    struct One { float far; const Emitter* of; const Particle* it; bool half; };
+    struct One { float far; const Emitter* of; const Particle* it; bool half; float middle; };
     std::vector<One> all;
     const auto outside_of = [](const Particle& q, const View& of) {
         const auto &v = of.view, &p = of.projection;
@@ -661,14 +662,15 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
     };
     const auto outside = [&](const Particle& q) { return outside_of(q, scene.view) && (scene.eyes < 2 || outside_of(q, scene.right)); };
     const Vec3 eye = views(scene).eye[0];
-    for (const Emitter& e : scene.emitters) for (const Particle& q : e.particles) if (!outside(q)) {
+    for (const Emitter& e : scene.emitters) for (const Particle& q : e.particles) if (q.color[3] >= 0.0026f && !outside(q)) { // (particles.frag leaves out what is fainter)
         const float far = gt3r::render::length(Vec3{q.at[0], q.at[1], q.at[2]} - eye);
         const bool half = half_ && cuts_.smoke > 0 && !e.added && !e.air && std::max(std::abs(q.size), std::abs(q.tall)) * scene.view.projection[5] > cuts_.smoke * far && !scene.materials.at(e.material).unlit();
-        all.push_back({far, &e, &q, half});
+        if (without & (half ? Smoke : Specks)) continue;
+        all.push_back({far, &e, &q, half, 0});
         if (half) for (int k = 0; k < scene.eyes; k++) {
             const auto &v = scene.eye(k).view, &p = scene.eye(k).projection;
             const float x = v[0] * q.at[0] + v[4] * q.at[1] + v[8] * q.at[2] + v[12], y = v[1] * q.at[0] + v[5] * q.at[1] + v[9] * q.at[2] + v[13], z = -(v[2] * q.at[0] + v[6] * q.at[1] + v[10] * q.at[2] + v[14]);
-            const float r = 2 * (std::abs(q.size) + std::abs(q.tall)), near = z - r;
+            const float r = std::hypot(q.size, q.tall) + std::hypot(e.off[0] * q.size, e.off[1] * q.tall), near = z - r; // (as far as a corner goes)
             std::array<float, 4> b{-1, -1, 1, 1};
             if (near > 0.1f) for (const float d : {near, z + r}) for (int s = -1; s <= 1; s += 2) {
                 const float at[2] = {p[0] * (x + float(s) * r) / d - p[8], p[5] * (y + float(s) * r) / d - p[9]};
@@ -680,7 +682,29 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
     }
     work.particles = int(all.size());
     if (all.empty()) return;
-    std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.half != b.half ? a.half : a.far > b.far; });
+    static const bool tell = std::getenv("NMS_SPECKS") != nullptr; // what there is, by how much of the left eye's picture it may cover
+    static int told = 0;
+    if (tell && told++ % 300 == 299) {
+        for (const Cascade& c : scene.cascades) std::fprintf(stderr, "specks: a square of shadows, %.1f m to its side, %zu meshes, %zu of plants\n", 1 / std::abs(c.view.projection[0]), c.meshes.size(), c.many.size());
+        struct Sum { int n = 0; float area = 0, least = 1e9f, most = 0, seen = 0; };
+        std::map<std::tuple<std::uint64_t, bool, bool, bool, bool>, Sum> by;
+        for (const One& o : all) {
+            const float wide = std::abs(o.it->size) * scene.view.projection[0] / std::max(o.far, 0.1f), tall = std::abs(o.it->tall) * scene.view.projection[5] / std::max(o.far, 0.1f);
+            Sum& to = by[{scene.materials.at(o.of->material).color, o.half, o.of->added, o.of->air, scene.materials.at(o.of->material).unlit()}];
+            to.n++, to.area += std::min(wide * tall, 1.f), to.least = std::min(to.least, o.far), to.most = std::max(to.most, o.far), to.seen += o.it->color[3];
+        }
+        for (const auto& [k, v] : by) std::fprintf(stderr, "specks: %#llx%s%s%s%s: %d, %.3f of the picture, %.1f to %.1f m, alpha %.3f\n", (unsigned long long)std::get<0>(k), std::get<1>(k) ? ", half" : "", std::get<2>(k) ? ", added" : "", std::get<3>(k) ? ", air" : "", std::get<4>(k) ? ", unlit" : "", v.n, v.area, v.least, v.most, v.seen / float(v.n));
+    }
+    // An emitter's particles one after another, the farthest emitter first, by the middle of them: of two columns of smoke side by side each would else take turns with the other, a draw for each puff.
+    if (cuts_.puffs) {
+        for (std::size_t k = 0, from = 0; k < all.size(); k++) if (k + 1 == all.size() || all[k + 1].of != all[k].of) {
+            float sum = 0;
+            for (std::size_t j = from; j <= k; j++) sum += all[j].far;
+            for (std::size_t j = from; j <= k; j++) all[j].middle = sum / float(k + 1 - from);
+            from = k + 1;
+        }
+        std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.half != b.half ? a.half : a.middle != b.middle ? a.middle > b.middle : a.of != b.of ? a.of < b.of : a.far > b.far; });
+    } else std::sort(all.begin(), all.end(), [](const One& a, const One& b) { return a.half != b.half ? a.half : a.far > b.far; });
     const auto size = std::uint32_t(all.size() * sizeof(ParticleVertex));
     if (size > particles_room_) {
         if (particle_buffer_) SDL_ReleaseGPUBuffer(device_, particle_buffer_), SDL_ReleaseGPUTransferBuffer(device_, particles_up_);
@@ -696,7 +720,10 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
         const Particle& q = *all[i].it;
         const Material& m = scene.materials.at(e.material);
         const bool many = m.scroll[0] > 0;
-        ParticleVertex o{q.at, q.size, q.color, {q.turned, q.picture, (e.soft > 0 ? e.soft : 1) * (e.air ? -1.f : 1.f), m.unlit() ? -1.f : float(m.layers + 16 * unsigned(std::clamp(m.around(), 0.f, 8.f) * 32 + 0.5f))}, {many ? m.scroll[0] : 1, many ? m.scroll[1] : 1, e.off[0] * std::abs(q.size), e.off[1] * std::abs(q.tall)}, e.across, q.tall, e.up, 0};
+        // Which of its lamps it has, if any reaches it: each corner goes through all there are.
+        const float corner = std::hypot(q.size, q.tall) + std::hypot(e.off[0] * q.size, e.off[1] * q.tall);
+        const bool lit = !m.unlit() && std::ranges::any_of(lamps, [&](const Lamp& l) { return l.layers & m.layers && gt3r::render::length(Vec3{l.at[0], l.at[1], l.at[2]} - Vec3{q.at[0], q.at[1], q.at[2]}) < l.reach + corner; });
+        ParticleVertex o{q.at, q.size, q.color, {q.turned, q.picture, (e.soft > 0 ? e.soft : 1) * (e.air ? -1.f : 1.f), m.unlit() ? -1.f : float((lit ? m.layers : 0) + 16 * unsigned(std::clamp(m.around(), 0.f, 8.f) * 32 + 0.5f))}, {many ? m.scroll[0] : 1, many ? m.scroll[1] : 1, e.off[0] * std::abs(q.size), e.off[1] * std::abs(q.tall)}, e.across, q.tall, e.up, 0};
         if (e.stands != Emitter::Facing) {
             const Vec3 to = gt3r::render::normalize(eye - Vec3{q.at[0], q.at[1], q.at[2]}), up{e.up[0], e.up[1], e.up[2]};
             Vec3 across{e.across[0], e.across[1], e.across[2]};
@@ -711,6 +738,7 @@ void SceneRenderer::upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& sce
         runs_.back().count++;
     }
     SDL_UnmapGPUTransferBuffer(device_, particles_up_);
+    if (tell && told % 300 == 0) std::fprintf(stderr, "specks: %zu in %zu draws\n", all.size(), runs_.size());
     SDL_GPUCopyPass* const copy = SDL_BeginGPUCopyPass(cmd);
     const SDL_GPUTransferBufferLocation from{particles_up_, 0};
     const SDL_GPUBufferRegion region{particle_buffer_, 0, size};
@@ -952,9 +980,10 @@ void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
         // Whether what is in a ball need not cast: its shadow is as wide as itself, and goes on without an end.
         const Mat4 within = square(scene.cascades[k > none ? k - none - 1 : 0].view), mine = square(c.view);
         const Vec3 travel = gt3r::render::normalize({mine.at(2, 0), mine.at(2, 1), mine.at(2, 2)}); // the light's
+        const float smallest = shadow_least(cuts_.shadow_small, 3, k, scene), detail = shadow_least(cuts_.shadow_detail, 2, k, scene);
         const auto needless = [&](const Item& i) {
             if (i.radius <= 0) return false; // (not known)
-            if (i.radius * texels < cuts_.shadow_small) return true;
+            if (i.radius * texels < smallest) return true;
             if (!cuts_.shadow_seen) return false;
             const Vec3 at{i.world[12], i.world[13], i.world[14]};
             // (A tenth is left: the squares move with the player, and the larger ones are not drawn in every frame.)
@@ -964,7 +993,7 @@ void SceneRenderer::plan_shadows(const Scene& scene, Resources& resources) {
             return true;
         };
         std::vector<Wanted> all;
-        for (const Item& i : c.meshes) if (needless(i)) work.no_shadow++; else all.push_back({&i, across(i.radius * texels, cuts_.shadow_detail), 0});
+        for (const Item& i : c.meshes) if (needless(i)) work.no_shadow++; else all.push_back({&i, across(i.radius * texels, detail), 0});
         shadow_plans_[k] = plan(all, By::Shape, scene, resources);
         std::vector<std::pair<const Item*, bool>> pieces;
         for (const Item& i : c.grounds) if (needless(i)) work.no_shadow++; else pieces.emplace_back(&i, false);
@@ -994,7 +1023,7 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
         SDL_GPUGraphicsPipeline* bound = nullptr;
         const float texels = std::abs(c.view.projection[0]) * float(cuts_.shadow_size); // a ball's width in the square, over its radius
         const auto mesh = [&](const Item& i, const Many* many, const Copies* copies) {
-            const int fine = copies ? copies->across : many->seen ? across(many->widest * texels, cuts_.shadow_detail) : 0;
+            const int fine = copies ? copies->across : many->seen ? across(many->widest * texels, shadow_least(cuts_.shadow_detail, 2, std::size_t(k), scene)) : 0;
             const Resources::Simpler s = fine ? resources.simpler(i, fine) : Resources::Simpler{};
             if (s.known && !s.count) return;
             const Kind kind = many ? Kind::Many : i.bone_rows ? Kind::Skinned : Kind::One;
@@ -1024,10 +1053,11 @@ void SceneRenderer::draw_shadows(SDL_GPUCommandBuffer* cmd, const Scene& scene, 
             if (s.known) SDL_DrawGPUIndexedPrimitives(pass, count, many->seen, s.first, 0, many->first), work.draws++, work.triangles += count / 3 * int(many->seen);
             else SDL_DrawGPUIndexedPrimitivesIndirect(pass, arguments, many->arguments_at, 1), work.indirect++, work.triangles += i.count / 3 * int(many->seen);
         };
-        for (const Copies& i : shadow_plans_[k]) mesh(*i.item, nullptr, &i);
-        if (!cuts_.shadow_plants || k == 0) for (const Many& i : c.many) mesh(i.item, &i, nullptr);
+        const bool any = !(without & ShadowOf << k);
+        if (any) for (const Copies& i : shadow_plans_[k]) if (!(without & ShadowSkinned && i.item->bone_rows)) mesh(*i.item, nullptr, &i);
+        if (any && !(without & ShadowPlants)) if (!cuts_.shadow_plants || k == 0) for (const Many& i : c.many) mesh(i.item, &i, nullptr);
         SDL_BindGPUGraphicsPipeline(pass, ground_shadow_);
-        for (const Stretch& p : shadow_ground_[k]) draw_ground(pass, p, resources);
+        if (any && !(without & ShadowGround)) for (const Stretch& p : shadow_ground_[k]) draw_ground(pass, p, resources);
         SDL_EndGPURenderPass(pass);
     }
     squared_ = !none;
@@ -1525,7 +1555,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         for (const Item& i : scene.rocks) if (in_view(i)) all.emplace_back(&i, false);
         rock_plan = plan_ground(all, true, resources);
     }
-    upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene), list_plants(cmd, scene, resources, pixels);
+    upload(cmd, rows_there_, std::as_bytes(std::span(rows_)), SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ | SDL_GPU_BUFFERUSAGE_VERTEX), upload(cmd, commands_there_, std::as_bytes(std::span(commands_)), SDL_GPU_BUFFERUSAGE_INDIRECT), upload_particles(cmd, scene, lamps), list_plants(cmd, scene, resources, pixels);
     if (without & Shadows) shadowed_ = false; else draw_shadows(cmd, scene, resources);
     done(cmd, "shadows");
     if (shadowed_) {
@@ -1958,7 +1988,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_BindGPUFragmentSamplers(over_it, 0, t, 11);
     });
     done(cmd, "particles");
-    if (!(without & Glows)) glow_->make(cmd, part, turned), work.passes += Glow::kPasses, work.draws += Glow::kPasses;
+    if (!(without & Glows)) glow_->make(cmd, part, turned, cuts_.glow), work.passes += Glow::passes(cuts_.glow), work.draws += Glow::passes(cuts_.glow);
     done(cmd, "glow");
 }
 
@@ -1977,6 +2007,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::mover_pipeline(const Mesh& mesh, bool sk
 void SceneRenderer::shifted(const Vec3& by) {
     const Mat4 back = gt3r::render::translate({-by.x, -by.y, -by.z});
     for (int k = 0; k < eyes_; k++) last_view_[k] = last_view_[k] * back, last_looks_[k] = last_looks_[k] * back;
+    for (Mat4& s : squares_) s = s * back; // (those that are not drawn anew in this frame)
 }
 
 void SceneRenderer::movers(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, gt3r::render::Temporal& temporal, const EyeViews& views) {
