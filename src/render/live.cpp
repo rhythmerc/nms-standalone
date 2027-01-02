@@ -299,6 +299,31 @@ Effects Live::effects(const Sunlight& sun, float time) {
     return e;
 }
 
+// The wave of a scan: numbers the game gives to the shaders of its sunlight, which are in a list (its numbers among the resources: +0x1ac how many, +0x1b0 where).
+void Live::scan(Scan& to) {
+    const Address of = own.get<Address>(0x146f76958) + 0x930e00, list = own.get<Address>(of + 0x1b0);
+    const auto count = own.get<std::uint32_t>(of + 0x1ac);
+    if (!list || !count || count > 64) return;
+    const Address all = own.get<Address>(0x146f08f20);
+    const auto resource = [&](std::uint32_t k) -> Address {
+        const auto n = own.get<std::uint32_t>(list + 4 * k);
+        return n && n <= own.get<std::uint32_t>(all + 0x5c) ? own.get<Address>(own.get<Address>(all + 0x60) + 8 * Address(n - 1)) : 0;
+    };
+    if (!scan_.in || scan_.again-- <= 0) {
+        scan_ = {.again = 300};
+        for (std::uint32_t k = 0; k < count && !scan_.in; k++) if (const Address r = resource(k); r && !(r & 7)) {
+            scan_.from = number_at(own, r, "gScanParamsPosVec4"), scan_.front = number_at(own, r, "gScanParamsCfg1Vec4"), scan_.inside = number_at(own, r, "gScanParamsCfg2Vec4");
+            if (scan_.from && scan_.front && scan_.inside) scan_.in = r;
+        }
+        static bool told = false;
+        if (scan_.in && !told) told = true, std::fprintf(stderr, "render: the scan's numbers are in %s\n", name_at(scan_.in).c_str());
+        if (!scan_.in) return;
+    }
+    if (own.get<float>(scan_.front + 12) <= 0) return;
+    own.read(scan_.from, to.from.data(), 16), own.read(scan_.front, to.front.data(), 16), own.read(scan_.inside, to.inside.data(), 16);
+    if (!(to.from[3] > 0)) to.front[3] = 0;
+}
+
 void Live::color_galaxy(Galaxy& galaxy) { // its colors are among the numbers of one of the engine's shaders
     if (!graded_ || !of_galaxy(own, graded_)) {
         graded_ = 0;
@@ -608,6 +633,7 @@ Live::Frame Live::take() {
     if (failed_) return f;
     scene.time = own.get<float>(0x14724a004);
     scene.time = even_.at(scene.time);
+    scan(scene.scan);
     if (static const bool tell = std::getenv("NMS_TIMES"); tell && frame_ % 500 < 48) std::fprintf(stderr, "render: clock in frame %u: %.5f, shown %.5f, real %.5f\n", frame_, double(own.get<float>(0x14724a004)), double(scene.time), double(SDL_GetTicksNS() % 1000000000000ull) / 1e9);
     f.world = !scene.meshes.empty() || !scene.grounds.empty();
     if (!f.world) {

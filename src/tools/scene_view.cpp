@@ -197,6 +197,10 @@ int run(int argc, char** argv) {
         if (const char* const breeze = std::getenv("NMS_BREEZE")) sky.clouds.begins[0] += std::stof(breeze), sky.clouds.wind[0] += std::stof(breeze), renderer.light(sky, sun, scene);
         const EyeViews views = SceneRenderer::views(scene);
         renderer.draw(cmd, scene, resources, temporal.jittered(views, how), temporal.color(), temporal.part(), temporal.bias(how));
+        if (const char* const scan = std::getenv("NMS_SCAN")) { // a scan's wave so many meters from the eye
+            const auto views = SceneRenderer::views(scene);
+            scene.scan = {{views.eye[0].x, views.eye[0].y, views.eye[0].z, 0.005f}, {0.3f, 0.9f, 1, 1}, {1, 0.5f, 0.2f, std::cbrt(std::stof(scan) * 0.005f)}};
+        }
         if ((swaying || wind) && !held) renderer.movers(cmd, scene, resources, temporal, views);
         temporal.resolve(cmd, views, target, how, {}, other);
         if ((swaying || wind) && !held && f + 1 == frames) { // how much of the view has the upscaler's dearer shader

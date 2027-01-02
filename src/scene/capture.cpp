@@ -47,7 +47,7 @@ Capture::Capture(const char* file) {
         if (t == "call") {
             Call c;
             c.list.context.assign(reinterpret_cast<const char*>(b.data()), strnlen(reinterpret_cast<const char*>(b.data()), 32));
-            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 || u64(48) == 0x141988f80 ? List::ManyOfOne : u64(48) == 0x14195daf0 ? List::Stars : u64(48) == 0x14196f4b0 ? List::Particles : u64(48) == 0x1419c05d0 ? List::Emitters : u64(48) == 0x1419df790 ? List::Lines : u64(48) == 0x141994fc0 ? List::Paths : List::Meshes, c.at = u64(56);
+            c.list.kind = u64(48) == 0x1419e2c60 ? List::Ground : u64(48) == 0x141988f70 || u64(48) == 0x141988f80 ? List::ManyOfOne : u64(48) == 0x14195daf0 ? List::Stars : u64(48) == 0x14196f4b0 ? List::Particles : u64(48) == 0x1419c05d0 ? List::Emitters : u64(48) == 0x1419df790 ? List::Lines : u64(48) == 0x1419eabf0 ? List::Grids : u64(48) == 0x141994fc0 ? List::Paths : List::Meshes, c.at = u64(56);
             calls_.push_back(std::move(c));
         } else if (t == "state") { // (a call's memory is used again by the next: only the views are wanted)
             memory_[what] = b;

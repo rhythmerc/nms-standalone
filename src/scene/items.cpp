@@ -60,6 +60,7 @@ bool wanted(const List& l) {
     if (l.kind == List::Particles || l.kind == List::Emitters) return (l.context.starts_with("MBOIT_") && !l.context.starts_with("MBOIT_ACM")) // (at High the engine draws them twice: how much they cover, then their colors)
         || l.context == "TRANSLUCENT_SOFT" || l.context == "TRNSLCNT_ADDITIVE" || l.context == "HEAVYAIR_SOFT"; // (at Low and Medium once)
     if (l.kind == List::Lines) return l.context == "LIGHTING";
+    if (l.kind == List::Grids) return l.context == "SUBSTANCES";
     if (l.galaxy()) return true;
     if (l.kind == List::Stars) return l.context == "PSTREAM_SYSTEM";
     if (l.kind == List::ManyOfOne) return l.context == "LIT_DEFER_INSTANCE" || l.context == "LIT_DEFER_ZE_INSTANCE" || l.context == "LIT_DEFER" || l.context == "LIT_DEFER_ZE";
@@ -254,6 +255,22 @@ static Line line_node(const Memory& memory, Address at, const float* moved) {
     return l;
 }
 
+static Grid grid_node(const Memory& memory, Address entry, Address at, const Buffers& b) {
+    Grid g;
+    memory.read(entry, g.world.data(), sizeof g.world);
+    for (const int w : {3, 7, 11}) g.world[std::size_t(w)] = 0;
+    g.world[15] = 1;
+    g.corners = b.vertices, g.indices = b.indices, g.count = memory.get<std::uint32_t>(at + 0x58);
+    const auto material = memory.get<Address>(at + 0x40);
+    each_value(memory, material, [&](std::uint64_t, std::string_view n, const std::array<float, 4>& v) {
+        if (n == "gScanParamsPosVec4") g.from = v;
+        if (n == "gScanParamsCfg1Vec4") g.now = v;
+        if (n == "gScanParamsCfg2Vec4") g.spots = v;
+    });
+    each_picture(memory, material, [&](std::string_view n, std::uint64_t image) { if (n == "gDiffuseMap") g.picture = image; });
+    return g;
+}
+
 // The node of the galaxy's points: how many of the stars, the haze and the dark clouds at +0x5c, 16 bits each; at +0x70 the drift and the time, at +0x80 the fade.
 static Galaxy galaxy_node(const Memory& memory, Address at, const Buffers& b) {
     Galaxy g;
@@ -280,6 +297,23 @@ static bool number_of(const Memory& memory, Address resource, std::string_view n
     if (end - from < 0x60 * 256) for (Address u = from; u < end; u += 0x60)
         if (memory.get<std::uint64_t>(u + 0x50) == hash) return memory.get<std::uint32_t>(u + 0x34) >= count && memory.read(memory.get<Address>(u + 0x38), to, count * sizeof *to);
     return false;
+}
+Address number_at(const Memory& memory, Address resource, std::string_view name) {
+    std::uint64_t hash = 0x1505;
+    for (const char c : name.substr(0, 31)) hash = hash * 33 + std::uint64_t(c);
+    const auto kind = memory.get<std::uint32_t>(resource + 8);
+    if (kind == 7) {
+        const auto from = memory.get<Address>(resource + 0x1f8), end = memory.get<Address>(resource + 0x200);
+        if (end - from < 0x40 * 64) for (Address c = from; c < end; c += 0x40) {
+            char has[64]{};
+            if (memory.read(memory.get<Address>(c + 0x30), has, sizeof has - 1) && has == name) return c + 0x10;
+        }
+    } else if (kind == 6) {
+        const auto from = memory.get<Address>(resource + 0x1c8), end = memory.get<Address>(resource + 0x1d0);
+        if (end - from < 0x60 * 256) for (Address u = from; u < end; u += 0x60)
+            if (memory.get<std::uint64_t>(u + 0x50) == hash) return memory.get<Address>(u + 0x38);
+    }
+    return 0;
 }
 bool Effects::reads() const { return low[0] > 0.002f || low[3] > 0.002f || std::abs(std::abs(low[2]) - 0.5f) < 0.499f || hit[0] > 0.002f || hit[1] > 0.002f || hit[3] > 0; }
 Effects effects_of(const Memory& memory, Address material) {
@@ -397,6 +431,10 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
         if (const Line l = line_node(memory, group, moved); l.length > 0 && l.width > 0 && l.picture) s.lines.push_back(l);
         return;
     }
+    if (kind == List::Grids) {
+        if (const Grid g = grid_node(memory, entry, group, b); g.corners && g.indices && g.count && g.picture) s.grids.push_back(g);
+        return;
+    }
     Item i;
     if (kind == List::Ground) {
         i = ground_item(memory, entry, b.vertices), i.count = there;
@@ -446,8 +484,8 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     }
     if (list.kind == List::Stars) { if (part.stars.places) f.stars = part.stars; f.neighbors.insert(f.neighbors.end(), part.neighbors.begin(), part.neighbors.end()); return; }
     for (Emitter& e : part.emitters) e.added = list.context.find("_ADD") != std::string::npos, f.emitters.push_back(std::move(e));
-    f.lines.insert(f.lines.end(), part.lines.begin(), part.lines.end());
-    if (list.kind == List::Particles || list.kind == List::Emitters || list.kind == List::Lines) return;
+    f.lines.insert(f.lines.end(), part.lines.begin(), part.lines.end()), f.grids.insert(f.grids.end(), part.grids.begin(), part.grids.end());
+    if (list.kind == List::Particles || list.kind == List::Emitters || list.kind == List::Lines || list.kind == List::Grids) return;
     if (list.panel() || list.body()) {
         auto& to = list.panel() ? f.panels : f.body;
         to.insert(to.end(), part.meshes.begin(), part.meshes.end());

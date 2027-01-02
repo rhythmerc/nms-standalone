@@ -197,6 +197,8 @@ private:
     void color_galaxy(Galaxy& galaxy);
     std::unique_ptr<GalaxyPicture> galaxy_; // while it is shown
     int galaxy_w_ = 0, galaxy_h_ = 0;
+    void scan(Scan& to);
+    struct { Address in = 0, from = 0, front = 0, inside = 0; int again = 0; } scan_; // where the game keeps these
     Address graded_ = 0;
     Address rims_ = 0;
     int rims_looked_ = 0;                   // frames until it may be looked for again

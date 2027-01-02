@@ -129,7 +129,7 @@ struct View { std::array<float, 16> view, projection; }; // column-major, depth 
 // One call of a draw function: the entries of its list.
 struct List {
     std::string context; // the shaders asked for, e.g. LIT_DEFER
-    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines, Paths } kind = Meshes;
+    enum Kind { Meshes, Ground, ManyOfOne, Stars, Particles, Emitters, Lines, Paths, Grids } kind = Meshes;
     std::vector<Address> entries;
     std::uint32_t pass = 0; // what the call draws into, of_pass()
     bool around() const { return kind == Ground && context == "REFL_DUALP_GGX"; }
@@ -213,6 +213,16 @@ struct Line { // a beam
     std::array<float, 4> how{}, bolt{}, more{}; // gLaserParams, gTextureParams, gAdditionalParams
 };
 
+struct Grid { // the edges of a deposit in the ground, which a scan shows
+    std::array<float, 16> world{};
+    std::uint64_t corners = 0, indices = 0; // the game's buffers: eight of 24 bytes and 18 numbers of two bytes for each edge
+    std::uint32_t count = 0;                // of the numbers
+    std::uint64_t picture = 0;
+    std::array<float, 4> from{}, now{}, spots{}; // gScanParamsPosVec4, ..Cfg1, ..Cfg2
+};
+
+struct Scan { std::array<float, 4> from{}, front{}, inside{}; }; // the wave of one (shaders/scan.frag); front's [3] 0: there is none
+
 struct Scene {
     std::vector<Cascade> cascades; // the smallest first
     View view{}, right{}; // the eye's; with `eyes` 2 the left one's, and the right one's
@@ -234,6 +244,8 @@ struct Scene {
     std::vector<Path> paths;
     std::vector<Emitter> emitters;
     std::vector<Line> lines;
+    std::vector<Grid> grids;
+    Scan scan;
     std::vector<std::array<float, 4>> bones; // rows of matrices, three a bone; after an item's own as many of the last frame's
     std::unordered_map<Address, Material> materials;
 };
@@ -255,6 +267,7 @@ View view_of(const Memory& memory, Address call);
 std::uint32_t of_pass(const Memory& memory, Address call);
 std::array<View, 2> eyes_of(const Memory& memory, Address frame); // both eyes', from what a call's memory points to; also where no list has them, as in the menus
 Material material_of(const Memory& memory, Address material);
+Address number_at(const Memory& memory, Address resource, std::string_view name); // where a shader or a material keeps four of its numbers, or 0
 bool of_galaxy(const Memory& memory, Address resource); // it holds the numbers galaxy_colors() reads
 void galaxy_colors(const Memory& memory, Address resource, Galaxy& to);
 struct Rims { std::array<std::array<float, 4>, 6> at{}, color{}; }; // of each planet round here: its middle and radius; the color of its air before its own edge, by the sun whatever the time is here

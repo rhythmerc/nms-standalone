@@ -264,8 +264,8 @@ private:
     SDL_GPUShader *particles_vert_ = nullptr, *particles_frag_ = nullptr, *particles_half_frag_ = nullptr, *smoke_frag_ = nullptr, *decal_vert_ = nullptr, *decal_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* decals_ = nullptr;
     SDL_GPUGraphicsPipeline *particles_ = nullptr, *added_ = nullptr, *half_ = nullptr, *smoke_ = nullptr; // half_: for half_picture_; smoke_: that over the scene
-    SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr, *ghost_frag_ = nullptr;
-    SDL_GPUGraphicsPipeline* lines_ = nullptr;
+    SDL_GPUShader *line_vert_ = nullptr, *line_frag_ = nullptr, *ghost_frag_ = nullptr, *grid_vert_ = nullptr, *grid_frag_ = nullptr, *wave_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline *lines_ = nullptr, *grids_ = nullptr, *wave_ = nullptr;
     SDL_GPUBuffer* particle_buffer_ = nullptr;
     SDL_GPUTransferBuffer* particles_up_ = nullptr;
     std::uint32_t particles_room_ = 0; // bytes
