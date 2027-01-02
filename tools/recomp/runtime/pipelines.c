@@ -32,6 +32,7 @@ typedef struct {
     VkDevice device;
     union { VkGraphicsPipelineCreateInfo g; VkComputePipelineCreateInfo c; } info;
     Block* blocks; // what the info points to
+    uint32_t which, length; // of a compute job: its shader (pipelines_compute)
 } Pipeline;
 
 static struct { _Atomic uint32_t asked, made, failed, at_once; _Atomic uint64_t ns, code, notes; } count;
@@ -269,6 +270,15 @@ static void l_create(CPU* c, int compute) { // (device, cache, count, infos, -, 
         }
         VkPipelineShaderStageCreateInfo* s;
         for (uint32_t n = stages_of(p, &s), j = 0; j < n; j++) __atomic_add_fetch(&((Module*)s[j].module)->refs, 1, __ATOMIC_RELAXED);
+        if (compute) {
+            const Module* m = (const Module*)p->info.c.stage.module;
+            p->which = 2166136261u, p->length = (uint32_t)m->size;
+            for (size_t j = 0; j < m->size / 4; j++) p->which = (p->which ^ m->code[j]) * 16777619u;
+            const char* to = getenv("NMS_COMPUTES"); // a folder: each, once, as <number>.spv
+            char path[512]; if (to) snprintf(path, sizeof path, "%s/%08x.spv", to, p->which);
+            FILE* f = to ? fopen(path, "wbx") : NULL;
+            if (f) fwrite(m->code, 1, m->size, f), fclose(f);
+        }
         count.asked++;
         if (!known) { count.at_once++; const VkResult r = make(p); if (r) all = r; }
         wr64(A(5) + 8 * k, PTR(p));
@@ -294,7 +304,13 @@ static uint32_t slot(uint64_t of) {
         if (!is && (__atomic_compare_exchange_n((uint64_t*)&bound[i].of, &is, of, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) || is == of)) return i;
     }
 }
+static _Thread_local Pipeline* computes; // the last one this thread bound for compute jobs
+uint32_t pipelines_compute(uint32_t* size) { // which shader that is: a number made of its code, the same on all machines
+    if (size) *size = computes ? computes->length : 0;
+    return computes ? computes->which : 0;
+}
 static void l_bind(CPU* c) {
+    if (U(1) == VK_PIPELINE_BIND_POINT_COMPUTE) computes = P(Pipeline, 2);
     if (U(1) == VK_PIPELINE_BIND_POINT_GRAPHICS) { bound[slot(A(0))].next = A(2); return; }
     const uint64_t p = made_of(P(Pipeline, 2));
     if (p) HOST(vkCmdBindPipeline)(P(void, 0), (VkPipelineBindPoint)U(1), (VkPipeline)p);

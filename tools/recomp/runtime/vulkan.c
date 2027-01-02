@@ -518,7 +518,21 @@ static void v_pass_end(CPU* c) {
     set_unseen(to, 0);
 }
 static void v_clear_part(CPU* c) { if (!is_unseen(A(0))) v_any(c); }
-static void v_compute(CPU* c) { const VkCommandBuffer b = P(void, 0); if (pass_times()) pass_from(b, 0, 0, 2); v_any(c); if (pass_times()) pass_to(b); }
+// Jobs whose results only the game's own renderer has a use for: which lamps reach which part of the view (two), where the eyes look (its coarse shading), and the fog's cells. Not done while ours draws the world. NMS_ALL_COMPUTES=1: all of them.
+static int only_the_games(uint32_t which) {
+    static int all = -1;
+    if (all < 0) all = getenv("NMS_ALL_COMPUTES") || !render;
+    if (all || theirs_now || (previews_on() && previews_late())) return 0;
+    switch (which) { case 0xc543ff23: case 0x5d42c4ef: case 0xb8d713b5: case 0xa2ceeddb: return 1; }
+    return 0;
+}
+static void v_compute(CPU* c) { // (its "size" in the lists of NMS_TIMES: which shader, and how long that is)
+    const VkCommandBuffer b = P(void, 0);
+    uint32_t size; const uint32_t which = pipelines_compute(&size);
+    if (only_the_games(which)) return;
+    if (!pass_times()) { v_any(c); return; }
+    pass_from(b, which, size, 2), v_any(c), pass_to(b);
+}
 // (Only draws: the buffers that are part of such a pass must still be executed. In them the game begins and ends the queries it counts pixels with, and reading one that never began hangs the card.)
 static void v_draw(CPU* c) { if (!is_unseen(A(0)) && pipelines_draw(A(0))) v_any(c); }
 
