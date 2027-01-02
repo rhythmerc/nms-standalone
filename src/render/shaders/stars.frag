@@ -14,7 +14,7 @@ void main() {
     const float a = clamp(mix(around, 1.0, smoothstep(v_how.x, v_how.x - 0.01, r)) * most * space.x * v_how.y, 0.0, 1.0);
     if (a < 0.002) discard;
     float through;
-    const vec3 behind = heaven(normalize(v_to), through), c = v_color.rgb / most * (a * through);
+    const vec3 d = normalize(v_to), before = heaven(d, through), behind = sky_through_sea(before, d), c = max(sky_through_sea(before + v_color.rgb / most * (a * through), d) - behind, 0.0);
     glows(c, 0.0);
     o_bright.a = 0.0;
     o_color = vec4(max(shown(toned(behind + c)) - shown(toned(behind)), 0.0), 0.0); // (added)

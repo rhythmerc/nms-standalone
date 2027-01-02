@@ -233,6 +233,22 @@ void Live::sea(Address material) {
     *to = {material, 120};
 }
 
+void Live::waves(std::span<const Wave> waves) {
+    if (waves_seen_++ % 64) return; // (they change slowly)
+    if (std::getenv("NMS_WAVES")) { // what there is, by length
+        std::array<std::array<double, 5>, 24> by{};
+        for (const Wave& w : waves) if (w.length > 1e-4f && w.steep != 0) {
+            auto& b = by[std::size_t(std::clamp(std::log2(w.length) + 10, 0.f, 23.f))];
+            b[0]++, b[1] += std::pow(double(w.steep * w.length) / 6.28319, 2) / 2, b[2] += double(w.steep) * double(w.steep) / 2, b[3] += double(w.along[0]), b[4] += double(w.along[2]);
+        }
+        for (std::size_t k = 0; k < by.size(); k++) if (by[k][0] > 0) std::fprintf(stderr, "waves: %.3f m: %.0f, height %.4f, slope %.4f, along %.2f %.2f\n", std::pow(2.0, double(k) - 10), by[k][0], std::sqrt(by[k][1]), std::sqrt(by[k][2]), by[k][3] / by[k][0], by[k][4] / by[k][0]);
+        for (std::size_t k = 0; k < waves.size(); k += 200) std::fprintf(stderr, "waves: %zu: along %.3f %.3f %.3f %.3f steep %.5f length %.3f phase %.3f %g\n", k, double(waves[k].along[0]), double(waves[k].along[1]), double(waves[k].along[2]), double(waves[k].along[3]), double(waves[k].steep), double(waves[k].length), double(waves[k].phase), double(waves[k].pad));
+    }
+    const std::lock_guard hold(next_lock_);
+    waves_.clear();
+    for (const Wave& w : waves) if (w.length > 0.1f && w.steep > 0) waves_.push_back(w);
+}
+
 void Live::space(const float* values) {
     const std::lock_guard hold(next_lock_);
     std::memcpy(static_cast<void*>(&space_), values, sizeof space_);
@@ -521,11 +537,12 @@ Live::Frame Live::take() {
     Scene& scene = f.scene;
     Space space;
     std::vector<Address> seas;
+    std::vector<Wave> waves;
     const auto seas_of_now = [&] { std::vector<Address> all; for (auto& [at, left] : seas_) if (left > 0) left--, all.push_back(at); return all; };
     Address of_frame;
     {
         const std::lock_guard hold(next_lock_);
-        std::swap(scene, next_), f.sun = sun_, space = space_, seas = seas_of_now(), of_frame = of_frame_, f.there = eyes_there_;
+        std::swap(scene, next_), f.sun = sun_, space = space_, waves = waves_, seas = seas_of_now(), of_frame = of_frame_, f.there = eyes_there_;
         if (vr()) scene.view = eyes_views_[0], scene.right = eyes_views_[1], scene.eyes = 2;
         if (vr() && eyes_known_ != 3) scene.meshes.clear(), scene.grounds.clear(), scene.rocks.clear(); // (a menu)
         eyes_known_ = 0;
@@ -541,6 +558,7 @@ Live::Frame Live::take() {
         return f;
     }
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
+    scene.cave = cave_light(own);
     if (torch_on(own)) {
         const Vec3 eye = SceneRenderer::views(scene).eye[0];
         torch_.on++;
@@ -551,7 +569,7 @@ Live::Frame Live::take() {
     if (last_ != frame_ || (frame_ + 1) % 8 == 0) { // (it changes slowly)
         const EyeViews views = SceneRenderer::views(scene);
         find_passes();
-        f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}, seas), f.sky->nebulae = space;
+        f.sky = nearest_sky(own, passes_, {views.eye[0].x, views.eye[0].y, views.eye[0].z}, seas), f.sky->nebulae = space, f.sky->sea.waves = std::move(waves);
     }
     if ((frame_ + 1) % 8 == 0) globes_.clear(), rings_.clear();
     for (const Item& i : scene.globes) {
@@ -584,12 +602,14 @@ void Live::apply(const View& view) {
         else if (what == "msaa") dev_.samples = int(how);
         else if (what == "size") dev_.fixed = how > 0, dev_.size = how;
         else if (what == "shown") dev_.shown = how == 100 ? Dev::All100 : Dev::All120;
+        else if (what == "torch") torch_held_ = int(how); // 0 off, 1 on, -1 as the game has it
         else if (what == "display") dev_.panels = how > 0;
         else if (what == "dots") dev_.evenly = int(how) & 1, dev_.blue = int(how) & 2;
         else std::fprintf(stderr, "render: no setting %s\n", what.c_str());
         std::fprintf(stderr, "render: frame %u: %s %g\n", frame_, what.c_str(), double(how));
     }
     going_.step(own, view);
+    if (torch_held_ >= 0) set_torch(own, torch_held_ > 0);
     if (!tag_wanted_.exchange(false)) return;
     const std::size_t have = std::min(dev_.at, dev_.frames.size());
     double sum = 0;
@@ -844,6 +864,7 @@ void Live::finish(SDL_GPUCommandBuffer* cmd) {
             card_ = 0, card_count_ = 0;
             std::fprintf(stderr, "render: lamps: %zu to %zu; the torch on in %u frames, its lamp there in %u\n", std::min(torch_.fewest, torch_.most), torch_.most, torch_.on, torch_.there);
             torch_ = {};
+            if (renderer_) std::fprintf(stderr, "%s\n", renderer_->surroundings().c_str());
             const Effects& e = effects_said_;
             std::fprintf(stderr, "render: effects: edges %.3f %.3f %.3f, low %.3f, hit %.3f %.3f %.3f, fade %.3f\n", double(e.edges[0]), double(e.edges[1]), double(e.edges[2]), double(e.low[0]), double(e.hit[0]), double(e.hit[1]), double(e.hit[3]), double(e.fade[3]));
             if (learned_) std::fprintf(stderr, "render: known to frame %u: %d meshes, %d pictures, %d pieces of ground, %.0f MB read back, %d waiting; %d too small, %d outside, %d drawn with fewer triangles\n", frame_, learned_->count.meshes, learned_->count.pictures, learned_->count.pieces,

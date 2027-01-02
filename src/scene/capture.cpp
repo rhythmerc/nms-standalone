@@ -162,7 +162,7 @@ Scene Capture::scene() const {
         }
         join(s, std::move(part), c.list, views_.at(c.at));
     }
-    s.lamps = lamps_of(*this, of_frame_);
+    s.lamps = lamps_of(*this, of_frame_), s.cave = cave_light(*this);
     s.time = clock_;
     measure(s);
     return s;

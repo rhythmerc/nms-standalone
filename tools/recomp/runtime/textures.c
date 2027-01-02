@@ -360,11 +360,11 @@ static void before(void) { if (loading && the_queue) textures_before(the_queue);
 void textures_start(VkDevice d, VkPhysicalDevice of, const NmsRender* r) {
     static const NmsGame game = {looked_at, before, player_go};
     device = d, card = of, render = r;
+    if (render) render->game(&game); // (also where its textures stay its own: for the jump to a tag)
     if (!render || !getenv("NMS_VR") || getenv("NMS_GAME_DRAWS") || getenv("NMS_ALL_TEXTURES") || getenv("NMS_SCENE") || getenv("NMS_PASSES")) return;
     views = mmap(NULL, VIEWS * sizeof(View), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (views == MAP_FAILED || opened() < 0) return;
     HOST(vkGetDeviceQueue)(device, 0, 0, &the_queue); // (family 0, as the game's: vulkan.c)
-    render->game(&game);
     on = 1;
 }
 void textures_made(uint64_t image, const VkImageCreateInfo* i) {

@@ -49,6 +49,9 @@ std::string tags_folder() {
     return (std::filesystem::absolute(home ? home : ".").parent_path() / "tags").string();
 }
 
+void set_torch(const Memory& memory, bool on) {
+    if (const auto game = memory.get<Address>(kGame)) *reinterpret_cast<std::uint8_t*>(game + kPlayer + kTorch) = on;
+}
 bool torch_on(const Memory& memory) {
     const auto game = memory.get<Address>(kGame);
     return game && memory.get<std::uint8_t>(game + kPlayer + kTorch);
@@ -100,7 +103,7 @@ void Going::begin(const Memory& memory, int which) {
     const Here h = here(memory);
     if (got != 2 || !h.game) return void(std::fprintf(stderr, "tag: nowhere to go\n"));
     if ((system && system != h.system) || planet != h.which) return void(std::fprintf(stderr, "tag: that is at planet %d of %llx, this is %d of %llx\n", planet, (unsigned long long)system, h.which, (unsigned long long)h.system));
-    dir_ = flat(look_, h.up), left_ = 4, wait_ = 0;
+    dir_ = flat(look_, h.up), left_ = 4, wait_ = 0, again_ = 4;
 }
 
 void Going::put(const Memory& memory) {
@@ -117,6 +120,7 @@ void Going::step(const Memory& memory, const View& view) {
         std::fprintf(stderr, "tag: %.2f m from it, %.1f degrees off\n", double(off), double(by * 57.29578f));
         if (std::abs(by) < 0.01f && off < 1) { left_ = 0; return; }
         dir_ = unit(dir_ * std::cos(by) + cross(up, dir_) * std::sin(by));
+        if (off > 5 && again_-- > 0) left_++; // (not there yet)
     }
     if (--left_) put(memory), wait_ = 60;
 }

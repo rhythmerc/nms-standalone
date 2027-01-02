@@ -1,6 +1,6 @@
 // The game's own picture after each pass of a frame, to see which pass makes what.
 //   NMS_PASSES=<n>:<folder>    the color targets of every pass recorded during frame n, as <order>-<target>-<shader's hash>.ppm (up to 1280 wide; bright
-//                              values are pressed below white), with -a for the alpha of those that have one, and list.txt. tools/assets/frame.py knows the hashes.
+//                              values are pressed below white), with -a for the alpha of those that have one, .raw as it was, and list.txt. tools/assets/frame.py knows the hashes.
 //   NMS_SAMPLED=<hash>         also all that is sampled with that shader, as it is after its pass: in the list, target 100 and up by binding
 #define _GNU_SOURCE
 #include "windows.h"
@@ -104,14 +104,24 @@ void passes_note(CPU* c, const char* name) { // after the call; its arguments ar
     else if (IS("CreateRenderPass2") || IS("CreateRenderPass2KHR")) { const VkRenderPassCreateInfo2* i = T(VkRenderPassCreateInfo2, 1); Thing* t = thing(rd64(A(3))); t->n = i->attachmentCount; for (uint32_t k = 0; k < t->n && k < 8; k++) t->final[k] = i->pAttachments[k].finalLayout; }
     else if (IS("CreateFramebuffer")) { const VkFramebufferCreateInfo* i = T(VkFramebufferCreateInfo, 1); Thing* t = thing(rd64(A(3))); t->n = i->attachmentCount, t->w = i->width, t->h = i->height; for (uint32_t k = 0; k < t->n && k < TARGETS; k++) t->a[k] = (uint64_t)i->pAttachments[k]; }
     else if (IS("CreateShaderModule")) { const VkShaderModuleCreateInfo* i = T(VkShaderModuleCreateInfo, 1); uint64_t h = 14695981039346656037ull; for (size_t k = 0; k < i->codeSize / 4; k++) h = (h ^ i->pCode[k]) * 1099511628211ull; thing(rd64(A(3)))->a[0] = h; }
-    else if (IS("CreateGraphicsPipelines")) { const VkGraphicsPipelineCreateInfo* i = T(VkGraphicsPipelineCreateInfo, 3); for (uint32_t k = 0; k < U(2); k++) for (uint32_t s = 0; s < i[k].stageCount; s++) if (i[k].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT) thing(rd64(A(5) + 8 * k))->a[0] = thing((uint64_t)i[k].pStages[s].module)->a[0]; }
+    else if (IS("CreateGraphicsPipelines")) { const VkGraphicsPipelineCreateInfo* i = T(VkGraphicsPipelineCreateInfo, 3); for (uint32_t k = 0; k < U(2); k++) for (uint32_t s = 0; s < i[k].stageCount; s++) if (i[k].pStages[s].stage == VK_SHADER_STAGE_FRAGMENT_BIT) thing(rd64(A(5) + 8 * k))->a[0] = thing((uint64_t)i[k].pStages[s].module)->a[0]; for (uint32_t k = 0; k < U(2); k++) {
+            const VkPipelineColorBlendStateCreateInfo* b = i[k].pColorBlendState; const VkPipelineDepthStencilStateCreateInfo* d = i[k].pDepthStencilState;
+            Thing* t = thing(((const uint64_t*)A(5))[k]);
+            t->a[1] = 1;
+            if (b && b->attachmentCount) { const VkPipelineColorBlendAttachmentState* o = b->pAttachments; t->a[3] = (uint64_t)o->blendEnable | (uint64_t)o->srcColorBlendFactor << 8 | (uint64_t)o->dstColorBlendFactor << 16 | (uint64_t)o->srcAlphaBlendFactor << 24 | (uint64_t)o->dstAlphaBlendFactor << 32; }
+            if (d) t->a[4] = (uint64_t)d->depthTestEnable | (uint64_t)d->depthWriteEnable << 1 | (uint64_t)d->depthCompareOp << 8;
+        } }
     else if (IS("UpdateDescriptorSets")) {
         const VkWriteDescriptorSet* w = T(VkWriteDescriptorSet, 2);
         for (uint32_t k = 0; k < U(1); k++) if (w[k].pImageInfo && w[k].descriptorType <= VK_DESCRIPTOR_TYPE_STORAGE_IMAGE) for (uint32_t j = 0; j < w[k].descriptorCount && w[k].dstBinding + j < 32; j++) { Set* s = set_of((uint64_t)w[k].dstSet); s->view[w[k].dstBinding + j] = (uint64_t)w[k].pImageInfo[j].imageView, s->layout[w[k].dstBinding + j] = (uint8_t)w[k].pImageInfo[j].imageLayout; }
     }
     if (state == 2) {
         if (!strncmp(name, "vkCmdBeginRenderPass", 20)) { const VkRenderPassBeginInfo* i = T(VkRenderPassBeginInfo, 1); Thing* t = thing(A(0)); t->a[0] = (uint64_t)i->renderPass, t->a[1] = (uint64_t)i->framebuffer, t->a[2] = 0; }
-        else if (IS("CmdBindPipeline")) thing(A(0))->a[2] = A(2);
+        else if (IS("CmdBindPipeline")) {
+            thing(A(0))->a[2] = A(2);
+            const Thing* p = thing(A(2)); // (also those in the command buffers that a pass is put together from: list.txt does not have them)
+            if (p->a[1]) fprintf(stderr, "passes: bound in %#lx: %016lx, blends %s: %lu %lu, alpha %lu %lu; depth test %lu by %lu, writes %lu\n", A(0), p->a[0], p->a[3] & 1 ? "yes" : "no", p->a[3] >> 8 & 255, p->a[3] >> 16 & 255, p->a[3] >> 24 & 255, p->a[3] >> 32 & 255, p->a[4] & 1, p->a[4] >> 8 & 255, p->a[4] >> 1 & 1);
+        }
         else if (!strncmp(name, "vkCmdEndRenderPass", 18)) { Thing* t = thing(A(0)); if (t->a[0]) copy((VkCommandBuffer)A(0), t), t->a[0] = 0; }
         else if (IS("CmdBindDescriptorSets")) { const uint64_t* s = T(uint64_t, 5); for (uint32_t k = 0; k < U(4); k++) if (U(3) + k == 1) thing(A(0))->a[3] = s[k]; }
         else if (sampled && !strncmp(name, "vkCmdDraw", 9)) { Thing* t = thing(A(0)); if (thing(t->a[2])->a[0] == sampled) t->a[4] = t->a[3]; }
@@ -164,6 +174,9 @@ void passes_shown(uint32_t frame, VkDevice device, uint32_t kind, void* (*h)(con
             if (!s->target) n++;
             if (list) fprintf(list, "%03u %u %016lx %ux%u format %u\n", n, s->target, s->shader, s->w, s->h, s->format);
             const uint32_t each = size_of(s->format);
+            snprintf(path, sizeof path, "%s/%03u-%u-%016lx.raw", folder, n, s->target, s->shader);
+            FILE* const raw = fopen(path, "wb");
+            if (raw) fwrite(bytes + s->at, each, (size_t)s->w * s->h, raw), fclose(raw);
             for (int alpha = 0; alpha < (s->format == VK_FORMAT_R16G16B16A16_SFLOAT || s->format == VK_FORMAT_R8G8B8A8_UNORM ? 2 : 1); alpha++) {
                 snprintf(path, sizeof path, "%s/%03u-%u-%016lx%s.ppm", folder, n, s->target, s->shader, alpha ? "-a" : "");
                 FILE* f = fopen(path, "wb");

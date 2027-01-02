@@ -13,6 +13,7 @@ namespace nms {
 std::string drop_tag(const Memory& memory, const View& view, const std::string& settings);
 std::string tags_folder();
 bool torch_on(const Memory& memory); // so the game says
+void set_torch(const Memory& memory, bool on); // (for comparisons: the game may turn it on again by itself)
 
 // To the place in the file `go` there (a tag.txt): puts the player there. It faces what was looked at only once the game has turned the body under the head: called again with what is
 // seen now until that is so. False: done, or no such place here.
@@ -22,7 +23,7 @@ public:
     void step(const Memory& memory, const View& view); // each frame
 private:
     std::array<float, 3> at_{}, look_{}, dir_{};
-    int left_ = 0, wait_ = 0;
+    int left_ = 0, wait_ = 0, again_ = 0;
     void put(const Memory& memory);
 };
 

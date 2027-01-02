@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <bit>
+#include <cstdio>
 #include <cstring>
 #include <string_view>
 #include <unordered_map>
@@ -420,7 +421,7 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
     if (kind == List::Meshes) {
         const Material& its = s.materials.at(i.material);
         if (its.painted()) memory.read(entry + 0xb0, i.paint.data(), sizeof i.paint);
-        if (its.many_pictures()) if (const float l = memory.get<float>(entry + 0xfc); l >= 0 && l < 256) i.layer = l;
+        if (its.many_pictures()) i.layer = float(memory.get<std::uint8_t>(entry + 0xdf) & 0x3f);
     }
     if (kind == List::Meshes) i.fade = memory.get<std::uint8_t>(entry + 0xde);
     if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
@@ -521,6 +522,37 @@ struct Shape {
     Address own = 0, card = 0, sides = 0, layers = 0, flags = 0;
     bool from_below = false;
 };
+}
+CaveLight cave_light(const Memory& memory) {
+    static thread_local struct { Address ground = 0, indoors = 0; std::uint32_t wait = 0; } at; // the shaders
+    constexpr auto key = [](std::string_view name) { std::uint64_t h = 0x1505; for (const char c : name.substr(0, 31)) h = h * 33 + std::uint64_t(c); return h; }; // (the engine's: 0x141883da0)
+    const auto is = [&](Address t, std::string_view name) {
+        char n[48]{};
+        return t && memory.get<std::uint32_t>(t + 8) == 6 && memory.read(t + 0xc, n, sizeof n - 1) && name == n;
+    };
+    const auto value = [&](Address t, std::uint64_t name, std::array<float, 4>& to) { // what the engine has set for a whole shader
+        const auto from = memory.get<Address>(t + 0x1c8), end = memory.get<Address>(t + 0x1d0);
+        if (!from || end <= from || end - from > 0x60 * 512) return;
+        for (Address c = from; c < end; c += 0x60) if (memory.get<std::uint64_t>(c + 0x50) == name) { if (const auto v = memory.get<Address>(c + 0x38)) memory.read(v, to.data(), 16); return; }
+    };
+    constexpr std::string_view kGround = "SHADERS/TERRAIN.SHADER.BIN", kIndoors = "SHADERS/IMAGEBASEDLIGHTING.SHADER.BIN";
+    if (!is(at.ground, kGround) || !is(at.indoors, kIndoors)) { // (looked for now and then: there are tens of thousands of things)
+        if (at.wait && at.wait--) return {};
+        at = {0, 0, 240};
+        const auto all = memory.get<Address>(0x146f08f20);
+        const auto list = memory.get<Address>(all + 0x60);
+        const auto count = std::min(memory.get<std::uint32_t>(all + 0x5c), 1u << 17);
+        for (std::uint32_t k = 0; k < count && !(at.ground && at.indoors); k++) {
+            const auto t = memory.get<Address>(list + 8ull * k);
+            if (is(t, kGround)) at.ground = t;
+            else if (is(t, kIndoors)) at.indoors = t;
+        }
+        std::fprintf(stderr, "render: the caves' light: %s, %s\n", at.ground ? "found" : "not found", at.indoors ? "found" : "not found");
+        if (!at.ground || !at.indoors) return {};
+    }
+    CaveLight l;
+    value(at.ground, key("gAuxLightColourVec4"), l.color), value(at.ground, key("gAuxLightDirectionVec4"), l.along), value(at.indoors, key("gGenericParam1Vec4"), l.indoors);
+    return l;
 }
 Material material_of(const Memory& memory, Address at) {
     Material m;

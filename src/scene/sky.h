@@ -29,9 +29,12 @@ struct Space {
 };
 static_assert(sizeof(Space) == 19 * 16);
 // The sea, from the material the engine draws it with. Per meter; w's: shares of what it scatters back.
+// One of the 2048 the game adds up to a planet's waves, as its own memory has it.
+struct Wave { std::array<float, 4> along; float steep, length, phase, pad; }; // along: in the planet's space; the height is steep * length / (2 pi)
 struct Water {
     bool known = false;
     std::array<float, 4> absorbs{}, scatters{}, fades{}, glows{}, how{}, foam{}, foam_glow{}; // fades: daylight, with the depth; how: [1] of absorbs, [3] the planet's radius
+    std::vector<Wave> waves;                 // empty: not known
     std::array<std::uint64_t, 3> pictures{}; // its small waves; two kinds of foam
 };
 struct Sky {
@@ -105,6 +108,6 @@ struct Around {
     std::array<float, 3> side{}, ahead{}, up{};
     std::vector<std::array<std::uint16_t, 4>> half; // none: not known
 };
-SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const std::array<float, 3>& eye, const std::array<float, 3>& ground, const Around& around = {});
+SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const std::array<float, 3>& eye, const std::array<float, 3>& ground, const Around& around = {}, const std::array<float, 4>& indoors = {}); // `indoors`: CaveLight's
 
 } // namespace nms

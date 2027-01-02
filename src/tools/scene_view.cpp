@@ -6,6 +6,9 @@
 // NMS_TEXELS=<n>: without the levels of textures that are wider or higher.
 // NMS_SHOWN=<n>: shown so many times as large as drawn, a side (else 1.2). NMS_SWAY=<n>: so many things sway; NMS_WIND=1: so do the plants; and NMS_HELD=1: they stand where they are in frame 59 (so: the other with 60 frames), and the picture is the plain mean of all frames, to compare with; =2: with the usual blending.
 // NMS_BREEZE=<meters a frame>: the clouds drift; NMS_EACH=<n>: the last n frames' pictures, too, as <picture>.<frame>.ppm, one eye's.
+// NMS_WHAT=<x>,<y>: names the meshes there, from 0 to 1 over the left eye's picture, by where their middles and sizes are.
+// NMS_SKIP=<n>: without the meshes of so many indices.
+// NMS_INDOORS=<r>,<g>,<b>,<share>: a light as under a roof (items.h, CaveLight).
 // NMS_USED=<file>: writes down what of the capture was drawn (tools/quest/pack.py).
 
 #include "render/gpu_context.h"
@@ -64,10 +67,49 @@ int run(int argc, char** argv) {
     const Vec3 eye = SceneRenderer::views(scene).eye[0];
     Sky sky = capture.sky({eye.x, eye.y, eye.z});
     if (sky.sea.known) std::printf("%.2f m above the sea\n", std::hypot(double(eye.x) - double(sky.planet[0]), double(eye.y) - double(sky.planet[1]), double(eye.z) - double(sky.planet[2])) - double(sky.radius) - double(sky.water[0]));
+    if (sky.sea.known) for (const auto& [name, v] : {std::pair{"absorbs", sky.sea.absorbs}, {"scatters", sky.sea.scatters}, {"fades", sky.sea.fades}, {"glows", sky.sea.glows}, {"how", sky.sea.how}, {"foam", sky.sea.foam}, {"foam glows", sky.sea.foam_glow}})
+        std::printf("its water %s: %.5f %.5f %.5f %.5f\n", name, double(v[0]), double(v[1]), double(v[2]), double(v[3]));
     const int width = argc > 4 ? std::atoi(argv[3]) : 1280, height = argc > 4 ? std::atoi(argv[4]) : 720, frames = argc > 5 ? std::atoi(argv[5]) : 32;
     std::printf("%zu meshes, %zu pieces of ground, %zu kinds of plants, %zu materials; ground colors %s; planet %.0f %.0f %.0f; sun %.2f %.2f %.2f, %.2f %.2f %.2f x%.1f; sky %s\n", scene.meshes.size(), scene.grounds.size(), scene.many.size(), scene.materials.size(),
                 sky.ground.known ? "found" : "not found", double(sky.ground.planet[0]), double(sky.ground.planet[1]), double(sky.ground.planet[2]), double(sun.towards[0]), double(sun.towards[1]), double(sun.towards[2]), double(sun.color[0]), double(sun.color[1]), double(sun.color[2]), double(sun.strength), sky.known ? "found" : "not found");
 
+    if (const char* const n = std::getenv("NMS_SKIP")) std::erase_if(scene.meshes, [&](const Item& i) { return i.count == std::uint32_t(std::atoi(n)); });
+    if (const char* const at = std::getenv("NMS_WHAT")) {
+        float x = 0, y = 0;
+        std::sscanf(at, "%f,%f", &x, &y);
+        const auto& v = scene.view.view;
+        const auto& p = scene.view.projection;
+        for (const nms::Many& m : scene.many) {
+            const Material& o = scene.materials.at(m.item.material);
+            std::printf("there, of many: %s, variant %llx, flags %x, rough %.2f metal %.2f glows %.2f, seen %u, paint %08x %08x %08x %08x, past %.1f %.1f %.1f %.1f, layers %d, ground %d, images %llx %llx %llx %llx, fade %d\n", o.name.c_str(), (unsigned long long)o.variant, o.flags, double(o.how[0]), double(o.how[2]), double(o.how[3]), m.seen, m.item.paint[0], m.item.paint[1], m.item.paint[2], m.item.paint[3], double(o.past[0]), double(o.past[1]), double(o.past[2]), double(o.past[3]), o.many_pictures(), o.ground_tinted(), (unsigned long long)o.color, (unsigned long long)o.normal, (unsigned long long)o.masks, (unsigned long long)o.paints, m.item.fade);
+        }
+        for (const auto* const all : {&scene.meshes, &scene.over}) for (const Item& i : *all) {
+            const float w[3] = {i.world[12], i.world[13], i.world[14]};
+            float e[3];
+            for (std::size_t r = 0; r < 3; r++) e[r] = v[r] * w[0] + v[4 + r] * w[1] + v[8 + r] * w[2] + v[12 + r];
+            const float deep = -e[2], r = std::max(i.radius, 1.5f);
+            if (deep < 0.1f || std::abs(e[0] - (2 * x - 1) / p[0] * deep) > r || std::abs(e[1] - (1 - 2 * y) / p[5] * deep) > r || deep > 30) continue;
+            const Material& m = scene.materials.at(i.material);
+            std::printf("there: %.2f m, %.2f large, way %d, %s, variant %llx, flags %x, rough %.2f mirrors %.2f metal %.2f glows %.2f; tint %.2f %.2f %.2f; paint %08x %08x %08x %08x; times %.2f %.2f %.2f; fade %d; past %.1f %.1f %.1f %.1f; images %llx %llx %llx %llx; %u indices\n", double(deep), double(i.radius), int(i.way), m.name.c_str(), (unsigned long long)m.variant, m.flags, double(m.how[0]), double(m.how[1]), double(m.how[2]), double(m.how[3]), double(m.tint[0]), double(m.tint[1]), double(m.tint[2]), i.paint[0], i.paint[1], i.paint[2], i.paint[3], double(i.times[0]), double(i.times[1]), double(i.times[2]), i.fade, double(m.past[0]), double(m.past[1]), double(m.past[2]), double(m.past[3]), (unsigned long long)m.color, (unsigned long long)m.normal, (unsigned long long)m.masks, (unsigned long long)m.paints, i.count);
+        }
+    }
+    if (const char* const n = std::getenv("NMS_NO_CAST")) for (Cascade& c : scene.cascades) { // ground, plants, or pieces by a part of their material's name
+        const std::string_view what = n;
+        if (what == "ground") c.grounds.clear();
+        else if (what == "pieces") { // which ground casts, and whether that piece is drawn too
+            std::size_t shared = 0;
+            for (const Item& i : c.grounds) {
+                const bool drawn = std::ranges::any_of(scene.grounds, [&](const Item& o) { return o.mesh.vertices == i.mesh.vertices; });
+                shared += drawn;
+                std::printf("piece: %s, %.0f large, %u corners, at %.0f %.0f %.0f, %s\n", drawn ? "drawn" : "only casts", double(i.radius), i.count, double(i.world[12] - eye.x), double(i.world[13] - eye.y), double(i.world[14] - eye.z), scene.materials.at(i.material).name.c_str());
+            }
+            std::printf("pieces: %zu cast, %zu of them drawn, of %zu drawn\n", c.grounds.size(), shared, scene.grounds.size());
+        }
+        else if (what == "plants") c.many.clear();
+        else if (what == "list") for (const Item& i : c.meshes) std::printf("casts: %s, %.1f large, %u indices, at %.0f %.0f %.0f, fade %d\n", scene.materials.at(i.material).name.c_str(), double(i.radius), i.count, double(i.world[12] - eye.x), double(i.world[13] - eye.y), double(i.world[14] - eye.z), int(i.fade));
+        else if (what.starts_with("LOD")) std::erase_if(c.grounds, [&](const Item& i) { return scene.materials.at(i.material).name.find(what) != std::string::npos; });
+        else std::erase_if(c.meshes, [&](const Item& i) { return scene.materials.at(i.material).name.find(what) != std::string::npos; });
+    }
     for (const Cascade& c : scene.cascades) std::printf("shadows of %.0f m: %zu meshes, %zu kinds of plants, %zu pieces of ground\n", double(1 / c.view.projection[0]), c.meshes.size(), c.many.size(), c.grounds.size());
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     if (!SDL_Init(SDL_INIT_VIDEO)) throw std::runtime_error(SDL_GetError());
@@ -95,6 +137,7 @@ int run(int argc, char** argv) {
     if (const char* const d = std::getenv("NMS_DOTS")) renderer.dots = std::uint32_t(std::atoi(d)); // SceneRenderer::Dots
     Loaded resources(device, capture);
     const Uint64 before = SDL_GetTicksNS();
+    if (const char* const v = std::getenv("NMS_INDOORS")) { auto& i = scene.cave.indoors; std::sscanf(v, "%f,%f,%f,%f", &i[0], &i[1], &i[2], &i[3]); } // (captures do not have it)
     renderer.light(sky, sun, scene);
     std::printf("the sky's picture: %.2f ms\n", double(SDL_GetTicksNS() - before) / 1e6);
     const SDL_GPUTextureCreateInfo ti{SDL_GPU_TEXTURETYPE_2D_ARRAY, SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Uint32(shown_w), Uint32(shown_h), Uint32(eyes), 1, SDL_GPU_SAMPLECOUNT_1, 0};
@@ -215,6 +258,7 @@ int run(int argc, char** argv) {
         std::printf("crawls: %.3f levels of 255, %.2f%% by more than 6\n", all / double(sums.size()), 100 * double(much) / double(sums.size()));
     }
     SDL_WaitForGPUIdle(device);
+    std::printf("%s\n", renderer.surroundings().c_str());
     std::printf("%d drawn, %d left out, %d particles, %.2f M triangles, %d meshes simpler, %d too small, %d walls; %.2f ms a frame (%dx%d shown as %dx%d)\n", renderer.drawn, renderer.left_out, renderer.work.particles, renderer.work.triangles / 1e6, renderer.work.simpler, renderer.work.small, renderer.work.walls, frames > 1 ? double(SDL_GetTicksNS() - start) / 1e6 / (frames - 1) : 0, width, height, shown_w, shown_h);
     const auto* const px = static_cast<const Uint8*>(SDL_MapGPUTransferBuffer(device, back, false));
     std::FILE* const out = std::fopen(argv[2], "wb");

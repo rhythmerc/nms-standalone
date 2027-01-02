@@ -149,6 +149,14 @@ falling off and layers, 16 of color. A material's `gLightLayers`, among its whol
 (context `REFL_DUALP_GGX`, 273 pieces, no plants or buildings), drawn 64x64 as seen upwards; again after 25 m, when the sun has turned, and every 300 frames. The engine puts its sky into that picture without turning it from Rec. 709 to ACEScg, and so do we. Its light on
 rough surfaces is made from small copies of the picture: against an exact sum it has the same average, 80% of what changes from one side to the other and 47% of the next order, by day and night (measured from its own passes). What a rough surface
 mirrors is a formula fitted by `tools/render/fit_gloss.py`.
+Under a roof the engine lays one more light over that whole picture (`IMAGEBASEDLIGHTING_FRAG_BLEND_INDOORS`, no depth test): `mix(0.15, 0.4, 0.5 y + 0.5)` times a color, by a share. Both are `gGenericParam1Vec4` of the shader `IMAGEBASEDLIGHTING`; the caves' own
+light is `gAuxLightColourVec4` and `gAuxLightDirectionVec4` of `TERRAIN`. The engine sets these for a whole shader, not a material (`0x141883da0`; `cave_light()`). In one cave the share is 0.35 and the picture's mean 0.118 0.122 0.110; without this light ours was 0.059 0.055 0.030.
+The torch hardly changes it: the game's rock outside the beam is the same within 5% with the torch off (`dev.torch=0`).
+
+**The sea**: what is seen through it takes the color tables by the distance to its surface. It mirrors the whole sky with the nebulae (`heaven.glsl`), its waves are the sum of the game's own spectrum (`waves.frag`), and the light on its bed fades with the depth. Its surface stays even: the waves only turn
+the light. The moving light on its bed (the game's `gCausticMap`) is not drawn.
+
+**Ground in the shadows** casts from one side only: the rims that hang down between its pieces threw stripes on the slopes beside them, which came and went with the pieces in the squares.
 
 **What is near** (the engine submodule's `render/occlusion.h`, 3 passes at half size): how much round a place is free, in which direction that is, and contact shadows, from the last frame's depth and a 16-bit picture of each surface's direction and translucency. The game's rules: what lets
 light through hides up to 75% less; the light from all round is looked up towards what is free; a contact shadow's ray goes evenly in distance over the screen, not as a straight line would, which is what brings it to the foot of the grass. It is blurred before use, as `Temporal` keeps

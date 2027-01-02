@@ -472,6 +472,13 @@ PASSING Vectors __wrap_N_141704FF0(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t 
     return r;
 }
 
+// A planet's waves, as the game is about to add them up for the card: 2048 of them in r8, what src/scene/sky.h calls Wave.
+PASSING Vectors __real_N_1419FCBC0(CPU*, uint64_t rsp, uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9, VF);
+PASSING Vectors __wrap_N_1419FCBC0(CPU* c, uint64_t rsp, uint64_t rcx, uint64_t rdx, uint64_t r8, uint64_t r9, VF a) {
+    if (render && r8) render->waves((const float*)r8, 2048);
+    return __real_N_1419FCBC0(c, rsp, rcx, rdx, r8, r9, a);
+}
+
 // To put the player somewhere (src/render/tags.cpp): as they are about to be moved, by the game's own way of doing that, cGcPlayer::SetToPosition(where: two vectors whose sum it is, facing, speed).
 static struct { _Alignas(16) float at[8], facing[4], speed[4]; _Atomic int wanted; } going;
 void player_go(const float at[3], const float facing[3]) { memcpy(going.at, at, 12), memcpy(going.facing, facing, 12), going.wanted = 1; }

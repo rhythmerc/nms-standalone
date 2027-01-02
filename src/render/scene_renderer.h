@@ -85,6 +85,7 @@ public:
     void use(const Cuts& cuts) { cuts_ = cuts; }
     static gt3r::render::EyeViews views(const Scene& scene); // without jitter
     void light(const Sky& sky, const Sunlight& sun, const Scene& scene); // for the draws from now on; again when they have changed
+    std::string surroundings() const; // what the light from all sides was last made of, for the log
     // `part`: of `color`. `views`: what is drawn from, with jitter.
     void shifted(const gt3r::render::Vec3& by); // the world's origin moved since the last frame: what was at p is at p + by now
     void draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resources& resources, const gt3r::render::EyeViews& views, SDL_GPUTexture* color, const SDL_Rect& part, float bias);
@@ -148,6 +149,7 @@ private:
     void draw_around(const Scene& scene, Resources& resources, const void* light, std::uint32_t light_size, const SDL_GPUTextureSamplerBinding (&maps)[11]);
     bool fetch_around();
     void picture(); // of the sky, for the light it has now
+    void draw_waves(SDL_GPUCommandBuffer* cmd, float time, const gt3r::render::Vec3& x, const gt3r::render::Vec3& z);
     void draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time);
     void upload_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene);
     void draw_particles(SDL_GPUCommandBuffer* cmd, const Scene& scene, Resources& resources, SDL_GPUTexture* color, const SDL_Rect& part, const Plan& over, const std::function<void(SDL_GPURenderPass*, const Resources::Texture&)>& bind); // over what draw() has made: they need its depth
@@ -211,6 +213,14 @@ private:
     void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }
     std::uint32_t frame_ = 0, around_frame_ = 0;
     std::array<float, 3> around_eye_{}, around_sun_{}, eye_{}, ground_is_{};
+    std::array<std::array<float, 4>, 3> around_light_{};
+    unsigned around_pieces_ = 0, around_taken_ = 0;
+    static constexpr Uint32 kWaves = 128;
+    SDL_GPUShader* waves_frag_ = nullptr;
+    SDL_GPUGraphicsPipeline* waves_ = nullptr;
+    SDL_GPUTexture* waves_map_ = nullptr;
+    std::array<float, 4> indoors_{}; // CaveLight's
+    float around_cave_ = 0; // how much of the caves' own light was in it
     Sky sky_is_;
     Sunlight sun_is_;
     SkyPicture picture_;

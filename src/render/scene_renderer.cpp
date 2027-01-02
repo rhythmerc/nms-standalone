@@ -17,6 +17,7 @@
 #include "render/shaders/compiled/clouds_vert.h"
 #include "render/shaders/compiled/space_frag.h"
 #include "render/shaders/compiled/around_frag.h"
+#include "render/shaders/compiled/waves_frag.h"
 #include "render/shaders/compiled/around_vert.h"
 #include "render/shaders/compiled/ground_frag.h"
 #include "render/shaders/compiled/ground_frag_eyes.h"
@@ -152,7 +153,7 @@ static std::optional<std::array<double, 16>> carried(const Scene& scene, const V
     }
     return std::nullopt;
 }
-struct LightBlock { float sun[4], sun_color[4], up[4], eye[2][4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> upright, fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how, cloud_sun; Mat4 last_view[2], carried_view[2]; float glow_how[4]; std::array<float, 4> sea_lost, sea_sent, sea_dims, sea_how, sea_x, sea_z; float dots_now[4], dots_how[4]; };
+struct LightBlock { float sun[4], sun_color[4], up[4], eye[2][4], forward[4]; std::array<std::array<float, 4>, 3> ambient; std::array<float, 4> upright, fog, fog_color, low, low_color; float planet[4], tables[4]; Mat4 shadow[3]; float shadow_how[4]; std::array<float, 4> cloud_x, cloud_z, cloud_how, cloud_sun; Mat4 last_view[2], carried_view[2]; float glow_how[4]; std::array<float, 4> sea_lost, sea_sent, sea_dims, sea_how, sea_glows, sea_x, sea_z; float dots_now[4], dots_how[4]; };
 struct SeaBlock { float under[4], aside[4], ahead[4], rings[4]; };
 constexpr int kSeaRings = 40, kSeaAround = 64;
 struct CloudBlock { std::array<float, 4> light, sun_color, base_color, eye, heights, shape, step, at, at_noise, at_detail, then; };
@@ -261,7 +262,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
     ring_frag_ = cuts.lean ? shader(gpu, ring_frag_eyes_lean_spv, false) : shader(gpu, ring_frag_spv, ring_frag_eyes_spv, eyes, false);
     globe_ = make(globe_vert_, globe_frag_, {});
     sea_vert_ = shader(gpu, sea_vert_spv, sea_vert_eyes_spv, eyes, true), sea_mark_frag_ = shader(gpu, sea_frag_mark_spv, sea_frag_mark_eyes_spv, eyes, false);
-    sea_frag_ = cuts.lean ? shader(gpu, sea_frag_eyes_lean_spv, false) : shader(gpu, sea_frag_spv, sea_frag_eyes_spv, eyes, false);
+    sea_frag_ = cuts.lean ? shader(gpu, sea_frag_eyes_lean_spv, false, 0, 15) : shader(gpu, sea_frag_spv, sea_frag_eyes_spv, eyes, false, 0, 15);
     sea_ = make(sea_vert_, sea_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, false, false, Depth::After), sea_mark_ = make(sea_vert_, sea_mark_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Solid, false, false, Depth::Mark);
     clouds_over_frag_ = cuts.lean ? shader(gpu, sky_frag_over_eyes_lean_spv, false, 0, 14) : shader(gpu, sky_frag_over_spv, sky_frag_over_eyes_spv, eyes, false, 0, 14);
     clouds_over_ = make(globe_vert_, clouds_over_frag_, {}, SDL_GPU_TEXTUREFORMAT_INVALID, SDL_GPU_TEXTUREFORMAT_INVALID, false, Item::Through, false, false, Depth::After);
@@ -308,6 +309,15 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
         space_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
         SDL_GPUTextureCreateInfo m{SDL_GPU_TEXTURETYPE_2D, c.format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, kClouds, kClouds, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         for (SDL_GPUTexture** const map : {&cloud_maps_[0], &cloud_maps_[1], &cloud_shown_[0], &cloud_shown_[1]}) *map = SDL_CreateGPUTexture(device_, &m);
+        {
+            waves_frag_ = shader(gpu, waves_frag_spv, false, 0, 0, 1), info.fragment_shader = waves_frag_;
+            SDL_GPUColorTargetDescription w = c;
+            w.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, info.target_info.color_target_descriptions = &w;
+            waves_ = SDL_CreateGPUGraphicsPipeline(device_, &info);
+            const SDL_GPUTextureCreateInfo t{SDL_GPU_TEXTURETYPE_2D_ARRAY, w.format, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER, kWaves, kWaves, 3, 8, SDL_GPU_SAMPLECOUNT_1, 0};
+            waves_map_ = SDL_CreateGPUTexture(device_, &t);
+            if (!waves_ || !waves_map_) throw std::runtime_error(std::string("waves: ") + SDL_GetError());
+        }
         m.width = m.height = kNebulae;
         nebula_map_ = SDL_CreateGPUTexture(device_, &m);
         SDL_GPUSamplerCreateInfo s{};
@@ -332,7 +342,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
 
     ground_shadow_ = make(ground_cast_vert_, shadow_solid_frag_, {pieces, 2, cast, 2}, SDL_GPU_TEXTUREFORMAT_INVALID, kDepth, true);
     {
-        around_vert_ = shader(gpu, around_vert_spv, true, 0, 0, 2, 1), around_frag_ = shader(gpu, around_frag_spv, false, 0, 11, 1);
+        around_vert_ = shader(gpu, around_vert_spv, true, 0, 0, 2, 1), around_frag_ = shader(gpu, around_frag_spv, false, 0, 11, 2);
         around_ = make(around_vert_, around_frag_, {&buffer, 1, attributes, 3}, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, kDepth, false, Item::Solid, false, true);
         SDL_GPUTextureCreateInfo t{SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT, SDL_GPU_TEXTUREUSAGE_COLOR_TARGET, Around::kSize, Around::kSize, 1, 1, SDL_GPU_SAMPLECOUNT_1, 0};
         around_map_ = SDL_CreateGPUTexture(device_, &t);
@@ -421,7 +431,7 @@ SceneRenderer::SceneRenderer(gt3r::render::GpuContext& gpu, SDL_GPUTextureFormat
 
 SceneRenderer::~SceneRenderer() {
     for (const auto* all : {&meshes_, &movers_}) for (const auto& [key, p] : *all) SDL_ReleaseGPUGraphicsPipeline(device_, p);
-    SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_even_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_over_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_mark_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
+    SDL_ReleaseGPUGraphicsPipeline(device_, waves_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_even_), SDL_ReleaseGPUGraphicsPipeline(device_, sky_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_over_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_), SDL_ReleaseGPUGraphicsPipeline(device_, sea_mark_), SDL_ReleaseGPUGraphicsPipeline(device_, globe_air_), SDL_ReleaseGPUGraphicsPipeline(device_, rings_), SDL_ReleaseGPUGraphicsPipeline(device_, ground_shadow_), SDL_ReleaseGPUGraphicsPipeline(device_, clouds_), SDL_ReleaseGPUGraphicsPipeline(device_, space_), SDL_ReleaseGPUGraphicsPipeline(device_, stars_), SDL_ReleaseGPUGraphicsPipeline(device_, particles_), SDL_ReleaseGPUGraphicsPipeline(device_, added_), SDL_ReleaseGPUGraphicsPipeline(device_, lines_), SDL_ReleaseGPUGraphicsPipeline(device_, around_);
     if (around_fence_) SDL_ReleaseGPUFence(device_, around_fence_);
     if (heights_fence_) SDL_ReleaseGPUFence(device_, heights_fence_);
     SDL_ReleaseGPUTransferBuffer(device_, heights_back_), SDL_ReleaseGPUTexture(device_, heights_map_), SDL_ReleaseGPUGraphicsPipeline(device_, weigh_), SDL_ReleaseGPUShader(device_, heights_frag_);
@@ -431,10 +441,10 @@ SceneRenderer::~SceneRenderer() {
     for (SDL_GPUShader* const s : {mesh_dark_frag_, mesh_whole_dark_frag_, ground_dark_frag_, cover_frag_, ghost_frag_}) SDL_ReleaseGPUShader(device_, s);
     SDL_ReleaseGPUGraphicsPipeline(device_, decals_);
     SDL_ReleaseGPUGraphicsPipeline(device_, half_), SDL_ReleaseGPUGraphicsPipeline(device_, smoke_), SDL_ReleaseGPUTexture(device_, half_picture_);
-    for (SDL_GPUShader* s : {many_cast_vert_, particles_half_frag_, smoke_frag_, clouds_over_frag_, decal_vert_, decal_frag_, sea_vert_, sea_frag_, sea_mark_frag_, globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, clouds_even_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
+    for (SDL_GPUShader* s : {waves_frag_, many_cast_vert_, particles_half_frag_, smoke_frag_, clouds_over_frag_, decal_vert_, decal_frag_, sea_vert_, sea_frag_, sea_mark_frag_, globe_vert_, globe_frag_, globe_air_frag_, ring_vert_, ring_frag_, card_vert_, card_frag_, rock_vert_, rock_frag_, mesh_vert_, cast_vert_, many_vert_, skinned_vert_, mesh_frag_, mover_vert_, mover_skinned_vert_, mover_many_vert_, mover_frag_, ground_vert_, ground_cast_vert_, ground_frag_, sky_vert_, sky_frag_, stars_vert_, stars_frag_, particles_vert_, particles_frag_, line_vert_, line_frag_, shadow_frag_, shadow_solid_frag_, clouds_vert_, clouds_frag_, clouds_even_frag_, space_frag_, around_vert_, around_frag_}) SDL_ReleaseGPUShader(device_, s);
     for (SDL_GPUTexture* t : samples_) if (t) SDL_ReleaseGPUTexture(device_, t);
     if (unsampled_) SDL_ReleaseGPUGraphicsPipeline(device_, unsampled_), SDL_ReleaseGPUShader(device_, unsampled_frag_);
-    for (SDL_GPUTexture* t : {cloud_maps_[0], cloud_maps_[1], cloud_shown_[0], cloud_shown_[1], nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, even_noise_, around_map_, around_depth_, baked_, baked_near_}) SDL_ReleaseGPUTexture(device_, t);
+    for (SDL_GPUTexture* t : {waves_map_, cloud_maps_[0], cloud_maps_[1], cloud_shown_[0], cloud_shown_[1], nebula_map_, shadows_, depth_, surface_, none_, sky_map_, mirrored_, no_table_, film_, even_noise_, around_map_, around_depth_, baked_, baked_near_}) SDL_ReleaseGPUTexture(device_, t);
     SDL_ReleaseGPUTransferBuffer(device_, sky_up_), SDL_ReleaseGPUSampler(device_, clamped_), SDL_ReleaseGPUSampler(device_, compared_), SDL_ReleaseGPUSampler(device_, nearest_), SDL_ReleaseGPUSampler(device_, wrapped_);
     if (sampler_) SDL_ReleaseGPUSampler(device_, sampler_);
     SDL_ReleaseGPUComputePipeline(device_, lister_), SDL_ReleaseGPUBuffer(device_, lists_);
@@ -459,7 +469,7 @@ SDL_GPUGraphicsPipeline* SceneRenderer::make(SDL_GPUShader* vertex, SDL_GPUShade
     info.vertex_shader = vertex, info.fragment_shader = fragment;
     info.vertex_input_state = input;
     info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
-    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL, info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL, info.rasterizer_state.cull_mode = shadow && vertex == ground_cast_vert_ ? SDL_GPU_CULLMODE_FRONT : SDL_GPU_CULLMODE_NONE; // (ground casts from one side: the rims between its pieces, which hang down to hide gaps, would throw stripes on what is beside them)
     info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
     info.rasterizer_state.enable_depth_clip = true;
     info.depth_stencil_state.compare_op = shadow ? SDL_GPU_COMPAREOP_LESS_OR_EQUAL : SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
@@ -1103,6 +1113,44 @@ void SceneRenderer::draw_clouds(SDL_GPUCommandBuffer* cmd, Resources& resources)
     }
 }
 
+void SceneRenderer::draw_waves(SDL_GPUCommandBuffer* cmd, float time, const Vec3& x, const Vec3& z) {
+    static const std::vector<Wave> usual = [] { // as steep by length as a lake's were: for a scene without the game's own
+        std::vector<Wave> all;
+        constexpr float steep[] = {0.034f, 0.068f, 0.110f, 0.135f, 0.145f, 0.106f, 0.038f, 0.043f, 0.048f, 0.016f};
+        for (int k = 0; k < 10; k++) for (int i = 0; i < 12; i++) {
+            const float turn = float(all.size()) * 2.3999632f;
+            all.push_back({{std::cos(turn), std::sin(turn), 0, 0}, steep[k] * std::sqrt(2 / 12.f), 0.125f * std::exp2(float(k) + float(i) / 12), turn * 3.7f, 0});
+        }
+        return all;
+    }();
+    const bool known = !sky_is_.sea.waves.empty();
+    struct { float waves[64][4], how[4]; } b[3]{};
+    constexpr double kSizes[] = {500, 50, 6.25}, kTurn = 2 * std::numbers::pi;
+    constexpr float kDeep = 8; // (near a shore the game's waves get lower the longer they are. How deep it is where is not known here: as over this much everywhere)
+    for (const Wave& w : known ? sky_is_.sea.waves : usual) {
+        const std::size_t to = w.length > 12.5f ? 0 : w.length > 1.5625f ? 1 : 2;
+        int n = int(b[to].how[0]);
+        if (n >= 64) continue;
+        const double k = kTurn / double(w.length), a = known ? double(gt3r::render::dot({w.along[0], w.along[1], w.along[2]}, x)) : double(w.along[0]), c = known ? double(gt3r::render::dot({w.along[0], w.along[1], w.along[2]}, z)) : double(w.along[1]);
+        const double i = std::round(a * kSizes[to] / double(w.length)), j = std::round(c * kSizes[to] / double(w.length)); // (so that it goes on where the picture repeats)
+        if (i == 0 && j == 0) continue;
+        float* const o = b[to].waves[n];
+        o[0] = float(i), o[1] = float(j), o[2] = w.steep * std::clamp(float(k) * kDeep / std::numbers::pi_v<float>, 0.08f, 1.f), o[3] = float(std::fmod(double(w.phase) - std::sqrt(9.81 * k) * double(time), kTurn));
+        b[to].how[0] = float(n + 1);
+    }
+    for (Uint32 k = 0; k < 3; k++) {
+        b[k].how[1] = float(kSizes[k] / kTurn);
+        SDL_GPUColorTargetInfo ct{};
+        ct.texture = waves_map_, ct.layer_or_depth_plane = k, ct.load_op = SDL_GPU_LOADOP_DONT_CARE, ct.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* const pass = SDL_BeginGPURenderPass(cmd, &ct, 1, nullptr);
+        if (!pass) throw std::runtime_error(std::string("waves: ") + SDL_GetError());
+        SDL_BindGPUGraphicsPipeline(pass, waves_), SDL_PushGPUFragmentUniformData(cmd, 0, &b[k], sizeof b[k]);
+        SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0), work.passes++, work.draws++;
+        SDL_EndGPURenderPass(pass);
+    }
+    SDL_GenerateMipmapsForGPUTexture(cmd, waves_map_);
+}
+
 void SceneRenderer::draw_nebulae(SDL_GPUCommandBuffer* cmd, Resources& resources, float time) {
     const Space& s = sky_is_.nebulae;
     const SDL_GPUTextureSamplerBinding noise{resources.texture(sky_is_.noise).texture, wrapped_};
@@ -1137,6 +1185,7 @@ void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scen
         }
         ground = wide(sum);
     }
+    indoors_ = scene.cave.indoors;
     sky_is_ = sky, sun_is_ = sun, eye_ = {eye.x, eye.y, eye.z}, ground_is_ = ground;
     if (const float out = above_air(sky, eye_); out > 0) { // no haze but the air's, and no clouds from their own side
         sky_is_.fog[1] *= 1 - out, sky_is_.low_fog[3] *= 1 - out;
@@ -1145,9 +1194,18 @@ void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scen
     fetch_around();
     picture();
 }
-void SceneRenderer::picture() { picture_ = sky_picture(sky_is_, sun_is_, eye_, ground_is_, around_is_), sky_new_ = true;
+void SceneRenderer::picture() { picture_ = sky_picture(sky_is_, sun_is_, eye_, ground_is_, around_is_, indoors_), sky_new_ = true;
     // By day no star shines through the air: where it hides at least 0.998 of what is behind it on all sides (0x3bfc as a half float) none can change a pixel.
     starry_ = std::ranges::any_of(picture_.half, [](const auto& t) { return t[3] < 0x3bfc || t[3] > 0x7c00; });
+}
+
+std::string SceneRenderer::surroundings() const {
+    std::size_t rock = 0;
+    for (const auto& t : around_is_.half) rock += t[3] > 0x3800 && t[3] < 0x7c00;
+    const auto &c = around_light_[0], &a = around_light_[1], &in = around_light_[2];
+    char s[400];
+    std::snprintf(s, sizeof s, "render: surroundings: %u pictures, the last of %u pieces, %zu of %zu places rock; caves' light %.3f %.3f %.3f x %.3f along %.2f %.2f %.2f, %.2f of it; indoors %.4f %.4f %.4f x %.3f; from all sides %.4f %.4f %.4f", around_taken_, around_pieces_, rock, around_is_.half.size(), double(c[0]), double(c[1]), double(c[2]), double(c[3]), double(a[0]), double(a[1]), double(a[2]), double(a[3]), double(in[0]), double(in[1]), double(in[2]), double(in[3]), double(picture_.ambient[0][3]), double(picture_.ambient[1][3]), double(picture_.ambient[2][3]));
+    return s;
 }
 
 bool SceneRenderer::fetch_around() {
@@ -1158,6 +1216,10 @@ bool SceneRenderer::fetch_around() {
     around_is_ = around_next_, around_is_.half.resize(Around::kSize * Around::kSize);
     std::memcpy(around_is_.half.data(), from, Around::kSize * Around::kSize * 8);
     SDL_UnmapGPUTransferBuffer(device_, around_back_);
+    if (const char* const file = std::getenv("NMS_AROUND")) if (std::FILE* const f = std::fopen(file, "wb")) { // to compare with the game's own (runtime/passes.c)
+        for (const auto* v : {&around_is_.side, &around_is_.ahead, &around_is_.up}) std::fwrite(v->data(), 4, 3, f);
+        std::fwrite(around_is_.half.data(), 8, around_is_.half.size(), f), std::fclose(f);
+    }
     return true;
 }
 
@@ -1199,9 +1261,11 @@ void SceneRenderer::draw_around(const Scene& scene, Resources& resources, const 
     // (From the second frame on: the first has the uploads in it. The second picture has the first one's light in its own.)
     const Vec3 eye{eye_[0], eye_[1], eye_[2]}, was{around_eye_[0], around_eye_[1], around_eye_[2]};
     const auto &s = sun_is_.towards, &o = around_sun_;
-    const bool old = around_is_.half.empty() || frame_ - around_frame_ > (around_frame_ < 16 ? 4u : 300u) || gt3r::render::length(eye - was) > 25 || s[0] * o[0] + s[1] * o[1] + s[2] * o[2] < 0.9995f;
+    const Material* const rock = scene.around.empty() ? nullptr : &scene.materials.at(scene.around.front().material);
+    const float in_cave = rock ? std::clamp(scene.cave.along[3], 0.f, 1.f) : 0;
+    const bool old = around_is_.half.empty() || frame_ - around_frame_ > (around_frame_ < 16 ? 4u : 300u) || gt3r::render::length(eye - was) > 25 || s[0] * o[0] + s[1] * o[1] + s[2] * o[2] < 0.9995f || std::abs(in_cave - around_cave_) > 0.04f;
     if (frame_ < 2 || around_fence_ || !old || scene.around.empty() || !sky_is_.ground.known) return;
-    around_frame_ = frame_, around_eye_ = eye_, around_sun_ = sun_is_.towards;
+    around_frame_ = frame_, around_eye_ = eye_, around_sun_ = sun_is_.towards, around_cave_ = in_cave;
     const auto& g = sky_is_.ground;
     const Vec3 up = gt3r::render::normalize(eye - Vec3{sky_is_.planet[0], sky_is_.planet[1], sky_is_.planet[2]}), ahead{picture_.forward[0], picture_.forward[1], picture_.forward[2]}, side = gt3r::render::cross(up, ahead);
     around_next_.up = {up.x, up.y, up.z}, around_next_.ahead = picture_.forward, around_next_.side = {side.x, side.y, side.z};
@@ -1220,6 +1284,10 @@ void SceneRenderer::draw_around(const Scene& scene, Resources& resources, const 
     bind_perlin(pass, resources);
     SDL_BindGPUFragmentSamplers(pass, 0, maps, 11);
     SDL_PushGPUVertexUniformData(cmd, 0, &b, sizeof b), SDL_PushGPUFragmentUniformData(cmd, 0, light, light_size);
+    const auto shines = wide({scene.cave.color[0], scene.cave.color[1], scene.cave.color[2]});
+    float cave[2][4] = {{shines[0] * scene.cave.color[3], shines[1] * scene.cave.color[3], shines[2] * scene.cave.color[3], in_cave}, {scene.cave.along[0], scene.cave.along[1], scene.cave.along[2], 0}};
+    SDL_PushGPUFragmentUniformData(cmd, 1, cave, sizeof cave);
+    around_light_ = {scene.cave.color, scene.cave.along, scene.cave.indoors}, around_pieces_ = unsigned(scene.around.size()), around_taken_++;
     for (const Item& i : scene.around) {
         SDL_GPUBuffer* const vertices = resources.buffer(i.mesh.vertices);
         if (!vertices || !i.count) continue;
@@ -1475,7 +1543,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
     const double sea_high = std::sqrt(std::pow(double(eye.x) - planet.x, 2) + std::pow(double(eye.y) - planet.y, 2) + std::pow(double(eye.z) - planet.z, 2)) - double(light.planet[3]);
     if (const Water& sea = sky_is_.sea; sea.known && sky_is_.known && sky_is_.water[0] > 0 && sea_high < 4000) {
         for (std::size_t k = 0; k < 3; k++) light.sea_lost[k] = sea.absorbs[k] * sea.how[1] + sea.scatters[k];
-        light.sea_sent = sea.scatters, light.sea_dims = sea.fades, light.sea_lost[3] = sea.glows[3];
+        light.sea_sent = sea.scatters, light.sea_dims = sea.fades, light.sea_lost[3] = sea.glows[3], light.sea_glows = sea.glows;
         const float down = gt3r::render::dot({light.sun[0], light.sun[1], light.sun[2]}, gt3r::render::normalize(eye - planet)), level = std::sqrt(std::max(1 - down * down, 0.f)) * 0.7518f;
         light.sea_how = {1, 1, std::max(std::sqrt(1 - level * level), 0.1f), float(sea_high)};
         for (std::size_t k = 0; k < 2; k++) {
@@ -1483,6 +1551,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             to = sky_is_.clouds.axis[2 * k];
             to[3] = float(std::fmod(double(sky_is_.clouds.begins[2 * k]), 12500.0));
         }
+        draw_waves(cmd, scene.time, {light.sea_x[0], light.sea_x[1], light.sea_x[2]}, {light.sea_z[0], light.sea_z[1], light.sea_z[2]});
     }
     const std::uint32_t turn = near_frame_++;
     light.glow_how[2] = float(turn % 64);
@@ -1714,6 +1783,28 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
             SDL_DrawGPUPrimitives(pass, 96, 1, 0, 0), work.draws++, work.triangles += 32, drawn++;
         }
     }
+    // What shaders/heaven.glsl reads.
+    SDL_GPUTexture *const high = clouded_ ? resources.texture(sky_is_.clouds.pictures[3]).texture : nullptr, *const around = clouded_ ? resources.texture(sky_is_.clouds.pictures[2]).texture : nullptr;
+    const SDL_GPUTextureSamplerBinding heaven_maps[] = {{cloud_shown_[cloud_from_], clamped_}, {nebula_map_, clamped_}}, heaven_more[] = {{cloud_shown_[1 - cloud_from_], clamped_}, {high ? high : none_, wrapped_}, {around ? around : none_, clamped_}};
+    SpaceBlock space{{}, {}, sky_is_.clouds.axis, {}, {}, {}, {}, {}, {}, {}, {}};
+    std::copy(suns.begin(), suns.end(), space.suns);
+    for (std::size_t k = 0; k < 3; k++) {
+        const auto& f = sky_is_.nebulae.frame[k];
+        const Vec3 a = gt3r::render::normalize({f[0], f[1], f[2]});
+        space.far[k] = {a.x, a.y, a.z, nebula_frame_ ? 1.f : 0.f};
+    }
+    space.cloud_axis[0][3] = clouded_ ? kCloudReach : 0, space.cloud_axis[1][3] = cloud_frame_ < 8 ? 1 : float((cloud_frame_ - 8) % kCloudStrips) / kCloudStrips;
+    if (const Clouds& c = sky_is_.clouds; clouded_) {
+        const auto part = [](double x) { x *= 8e-5; return float(x - std::floor(x)); };
+        space.cloud_now = {c.eye[1], sky_is_.radius + c.heights[1] * 0.7f + c.heights[2] * 0.3f};
+        space.cloud_then[0] = cloud_then(cloud_now_, cloud_shown_at_[cloud_from_]), space.cloud_then[1] = cloud_then(cloud_now_, cloud_shown_at_[1 - cloud_from_]);
+        space.high_light = c.light, space.high_sun = c.sun_color, space.high_base = c.base_color;
+        for (float& v : space.high_base) v *= 0.5f;
+        space.high_how = {sky_is_.radius + c.heights[3], c.shape[3], c.detail[3], c.how[0]}, space.high_at = {part(cloud_rest_.x), part(cloud_rest_.z), sky_is_.radius};
+    }
+    const float larger = std::clamp(1080.f / float(part.h), 0.5f, 2.f); // (stars, where a pixel is wider)
+    set(space.how, {0.5f / (larger * larger), std::max(sky_is_.space[1][3], 1e-3f), float(sun_count)}, 0);
+    const auto heavens = [&] { SDL_BindGPUFragmentSamplers(pass, 0, heaven_maps, 2), SDL_BindGPUFragmentSamplers(pass, 11, heaven_more, 3), SDL_PushGPUFragmentUniformData(cmd, 1, &space, sizeof space); };
     if (sky_is_.known && !(without & Heaven)) { // last: only where nothing stands before it
         CornersBlock corners{};
         const auto row = [](const View& v, std::size_t r) { return Vec3{v.view[r], v.view[4 + r], v.view[8 + r]}; };
@@ -1725,28 +1816,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         }
         SDL_BindGPUGraphicsPipeline(pass, sky_);
         bind({}, {});
-        SDL_GPUTexture *const high = clouded_ ? resources.texture(sky_is_.clouds.pictures[3]).texture : nullptr, *const around = clouded_ ? resources.texture(sky_is_.clouds.pictures[2]).texture : nullptr;
-        const SDL_GPUTextureSamplerBinding maps[] = {{cloud_shown_[cloud_from_], clamped_}, {nebula_map_, clamped_}}, more[] = {{cloud_shown_[1 - cloud_from_], clamped_}, {high ? high : none_, wrapped_}, {around ? around : none_, clamped_}};
-        SDL_BindGPUFragmentSamplers(pass, 0, maps, 2), SDL_BindGPUFragmentSamplers(pass, 11, more, 3);
-        SpaceBlock space{{}, {}, sky_is_.clouds.axis, {}, {}, {}, {}, {}, {}, {}, {}};
-        std::copy(suns.begin(), suns.end(), space.suns);
-        for (std::size_t k = 0; k < 3; k++) {
-            const auto& f = sky_is_.nebulae.frame[k];
-            const Vec3 a = gt3r::render::normalize({f[0], f[1], f[2]});
-            space.far[k] = {a.x, a.y, a.z, nebula_frame_ ? 1.f : 0.f};
-        }
-        space.cloud_axis[0][3] = clouded_ ? kCloudReach : 0, space.cloud_axis[1][3] = cloud_frame_ < 8 ? 1 : float((cloud_frame_ - 8) % kCloudStrips) / kCloudStrips;
-        if (const Clouds& c = sky_is_.clouds; clouded_) {
-            const auto part = [](double x) { x *= 8e-5; return float(x - std::floor(x)); };
-            space.cloud_now = {c.eye[1], sky_is_.radius + c.heights[1] * 0.7f + c.heights[2] * 0.3f};
-            space.cloud_then[0] = cloud_then(cloud_now_, cloud_shown_at_[cloud_from_]), space.cloud_then[1] = cloud_then(cloud_now_, cloud_shown_at_[1 - cloud_from_]);
-            space.high_light = c.light, space.high_sun = c.sun_color, space.high_base = c.base_color;
-            for (float& v : space.high_base) v *= 0.5f;
-            space.high_how = {sky_is_.radius + c.heights[3], c.shape[3], c.detail[3], c.how[0]}, space.high_at = {part(cloud_rest_.x), part(cloud_rest_.z), sky_is_.radius};
-        }
-        const float larger = std::clamp(1080.f / float(part.h), 0.5f, 2.f); // (stars, where a pixel is wider)
-        set(space.how, {0.5f / (larger * larger), std::max(sky_is_.space[1][3], 1e-3f), float(sun_count)}, 0);
-        SDL_PushGPUFragmentUniformData(cmd, 1, &space, sizeof space);
+        heavens();
         SDL_PushGPUVertexUniformData(cmd, 1, &corners, sizeof corners);
         SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0), work.draws++;
         if (SDL_GPUBuffer* const places = starry_ && scene.stars.places && scene.stars.side && scene.stars.side * 20 <= scene.stars.count ? resources.buffer(scene.stars.places) : nullptr) {
@@ -1775,7 +1845,7 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         if (clouded_) for (const auto& [ball, b] : far_off) if (b.how[2] <= 0) { // the clouds here go before the planets there
             SDL_BindGPUGraphicsPipeline(pass, clouds_over_);
             bind({}, {});
-            SDL_BindGPUFragmentSamplers(pass, 0, maps, 2), SDL_BindGPUFragmentSamplers(pass, 11, more, 3);
+            SDL_BindGPUFragmentSamplers(pass, 0, heaven_maps, 2), SDL_BindGPUFragmentSamplers(pass, 11, heaven_more, 3);
             SDL_PushGPUVertexUniformData(cmd, 1, &ball, sizeof ball);
             SDL_DrawGPUPrimitives(pass, 96, 1, 0, 0), work.draws++, work.triangles += 32;
         }
@@ -1811,7 +1881,8 @@ void SceneRenderer::draw(SDL_GPUCommandBuffer*& cmd, const Scene& scene, Resourc
         SDL_PushGPUVertexUniformData(cmd, 1, &b, sizeof b);
         for (SDL_GPUGraphicsPipeline* const p : {sea_mark_, sea_}) {
             SDL_BindGPUGraphicsPipeline(pass, p);
-            bind(resources.texture(sky_is_.sea.pictures[0]), {});
+            const SDL_GPUTextureSamplerBinding waves{waves_map_, wrapped_};
+            if (p == sea_) heavens(), SDL_BindGPUFragmentSamplers(pass, 14, &waves, 1);
             SDL_DrawGPUPrimitives(pass, 6 * kSeaRings * kSeaAround, 1, 0, 0), work.draws++, work.triangles += 2 * kSeaRings * kSeaAround;
         }
     }

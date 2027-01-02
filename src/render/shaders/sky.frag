@@ -11,10 +11,10 @@ void main() {
     const vec4 cloud = clouds_there(d);
     const float a = clamp(cloud.a, 0.0, 1.0);
     if (a < 0.002) discard;
-    o_color = vec4(seen(wide(cloud.rgb) / a, eye.xyz + d * 1e5, 0.0) * a, a), o_bright *= a;
+    o_color = vec4(seen(sky_through_sea(wide(cloud.rgb) / a, d), eye.xyz + d * 1e5, 0.0) * a, a), o_bright *= a;
 #else
     float through;
-    const vec3 c = heaven(d, through);
+    const vec3 c = sky_through_sea(heaven(d, through), d);
     o_color = vec4(seen(c, eye.xyz + d * 1e5, 0.0), 0.0);
 #endif
 }

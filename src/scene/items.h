@@ -25,6 +25,12 @@ public:
     template <class T> T get(Address at) const { T v{}; read(at, &v, sizeof v); return v; }
 };
 
+// A light of their own inside caves: its color and strength; where it shines, and how much of it there is instead of the sun. The engine sets it in the one shader
+// with which it draws what is all round for the light from there.
+// `indoors`: a light from all sides that it lays over that picture under a roof, its color and how much of it (0: none).
+struct CaveLight { std::array<float, 4> color{}, along{}, indoors{}; };
+CaveLight cave_light(const Memory& memory);
+
 struct Material {
     std::string name;
     std::uint64_t variant = 0; // of the shader it is made for: its features' bits, or for some a hash
@@ -201,6 +207,7 @@ struct Scene {
     int eyes = 1;
     const View& eye(int k) const { return k ? right : view; }
     float time = -1; // the engine's clock for what moves by it, seconds; less than 0: not known
+    CaveLight cave;
     std::vector<Item> meshes, grounds, over; // over: what is drawn after all that is solid
     std::vector<Item> rocks;                 // asteroids: pieces as the ground's
     Ground rock;                             // their color (its first tile)

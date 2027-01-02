@@ -271,7 +271,7 @@ float above_air(const Sky& sky, const std::array<float, 3>& eye) {
     return clamp01((std::sqrt(dot(from, from)) - 1.04f) / 0.06f);
 }
 
-SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground, const Around& around) {
+SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, const V& ground, const Around& around, const std::array<float, 4>& indoors) {
     SkyPicture p;
     const V from = (eye - sky.planet) * (1 / sky.radius), up = normal(from);
     p.forward = normal(sky.sun - up * dot(sky.sun, up));
@@ -311,15 +311,18 @@ SkyPicture sky_picture(const Sky& sky, const Sunlight& light, const V& eye, cons
     };
     V below{};
     const bool on_ground = dot(from, from) < 1.01f * 1.01f;
-    const auto look = [&](V d) {
+    const auto outside = [&](V d) {
         const auto h = hill(d);
         const V c = (on_ground ? dot(d, up) > 0 : !through_air(from, d).ground) ? look_up(d) : below;
         return h[3] > 0.5f ? V{h[0], h[1], h[2]} : c;
     };
+    // (Under a roof the engine lays a light from all sides over the whole picture, by the world's own upright.)
+    const float roofed = clamp01(indoors[3]);
+    const auto look = [&](V d) { return outside(d) * (1 - roofed) + V{indoors[0], indoors[1], indoors[2]} * (roofed * (0.15f + 0.25f * clamp01(d[1] * 0.5f + 0.5f))); };
     constexpr int kRays = 512;
     const auto ray = [&](int i) { const float z = 1 - (float(i) + 0.5f) * 2 / float(kRays), r = std::sqrt(1 - z * z), a = float(i) * 2.3999632f; return V{r * std::cos(a), r * std::sin(a), z}; };
     V above{};
-    for (int i = 0; i < kRays; i++) if (const V d = ray(i); dot(d, up) > 0) above = above + look(d) * (4 * dot(d, up) / float(kRays)); // over pi
+    for (int i = 0; i < kRays; i++) if (const V d = ray(i); dot(d, up) > 0) above = above + outside(d) * (4 * dot(d, up) / float(kRays)); // over pi
     below = ground * (above + wide(light.color) * (light.strength * std::max(dot(light.towards, up), 0.f) / std::numbers::pi_v<float>));
     for (int i = 0; i < kRays; i++) {
         const V d = ray(i), c = look(d);

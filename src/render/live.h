@@ -43,6 +43,7 @@ public:
     void beside(float ms) { beside_ = beside_ + (std::min(ms, 14.f) - beside_) / 8; } // each frame, what the card did for the game itself (no more than half a frame: with a slower game than that a smaller picture is no help)
     void space(const float* values);
     void sea(Address material);
+    void waves(std::span<const Wave> waves);
 
     // What the lists since the last time hold, drawn into `target`; false: nothing, and `cmd` is as it was. Then `cmd` is to be
     // submitted, and waited for, by finish() or otherwise, and done() called: until then nothing the game has is destroyed.
@@ -106,6 +107,7 @@ private:
     std::string tag_, tag_seen_; // the last one's folder, and its picture's
     bool tagged_ = false;        // the picture is still to be made
     std::vector<std::pair<std::string, float>> asked_; // dev()'s, with next_lock_
+    int torch_held_ = -1;
     Going going_;
     void apply(const View& view); // at a frame of the world's
     // NMS_TUNE=<file>, read again whenever it changes: settings to measure in the running game, a line each, 150 frames long, 40 of them before it counts: size=0.5 cuts=quest,dark=0
@@ -154,6 +156,8 @@ private:
     Scene next_;
     Sunlight sun_;
     Space space_;
+    std::vector<Wave> waves_;
+    std::uint32_t waves_seen_ = 0;
     std::array<std::pair<Address, int>, 8> seas_{}; // of the planets, and for how many frames more that counts
     Address of_frame_ = 0;
     View eyes_views_[2]{}; // with NMS_VR

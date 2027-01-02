@@ -134,7 +134,7 @@ void main() {
         c = mix(c, wide(mixed_space(d)), how.w);
     }
     if (how.y < 1.0) c = mix(how.z > 0.5 ? hazed(near_, at.xyz + n * at.w) : near_, c, how.y);
-    c = mix(c, before.rgb, before.a);
+    c = sky_through_sea(mix(c, before.rgb, before.a), d);
     o_color = vec4(seen(c, eye.xyz + d * 1e5, 0.0), sqrt(gl_FragCoord.z));
 #endif
 }
