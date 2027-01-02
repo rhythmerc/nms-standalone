@@ -118,6 +118,7 @@ Several threads draw lists at once.
 **The light** (`src/scene/sky.cpp`, `src/render/shaders/light.glsl`): the engine keeps a planet's sky, fog, sun and ground colors on a material per planet, `PLANET<n>ATMOS`, and the last pass's color tables on `POSTPROCESS`; both are found
 by name among its resources. The light that casts shadows, a moon's at night, is in the state of the `LIT_DEFER` draws. The colors are worked with in ACEScg, as the game does. The sky is worked out on the processor into a 64x64 picture (1.3 ms on this PC,
 every eighth frame), which also gives the light from all round and the haze's color.
+The headset's shaders have the color tables and the film in one (`bake.frag`), for four distances: the game mixes its near and far table before the film, and a mix of only the two finished ones turned sand at some tens of meters pink.
 
 **The ground** (`ground.frag`): a triangle has two tiles and a share of the second at each corner. A tile is four pictures: slope, slope's second kind, flat, flat's second kind (numbers +0, +2, +1, +3), the kinds spread by noise with the planet's scales;
 within 64 m there are finer ones (+8). Where any two meet, the higher shows, by the heights in the normal maps. Two sizes by distance are mixed. That can be up to 32 lookups where two tiles meet, so the Quest may need less.
@@ -154,18 +155,26 @@ light is `gAuxLightColourVec4` and `gAuxLightDirectionVec4` of `TERRAIN`. The en
 The torch is not what lights a cave: on the PC the game's rock outside the beam is the same within 5% with the torch off (`dev.torch=0`).
 **The game's own renderer shows wrong colors on the headset** (orange grass where the PC has yellow-green; why is not known): colors are compared with it on the PC only.
 
-**The sea**: what is seen through it takes the color tables by the distance to its surface. It mirrors the whole sky with the nebulae (`heaven.glsl`), its waves are the sum of the game's own spectrum (`waves.frag`), and the light on its bed fades with the depth. Its surface stays even: the waves only turn
-the light. The moving light on its bed (the game's `gCausticMap`) is not drawn.
+**The sea**: what is seen through it takes the color tables by the distance to its surface. It mirrors what is all round it, blurred by how rough the waves are, as the game does (the bare sky in that direction is the horizon's color, and made the sea lilac), its waves are the sum of the game's own spectrum (`waves.frag`), and the light on its bed fades with the depth. Its surface stays even: the waves only turn
+the light.
 
 At night most of the color of the game's deep water is the sky it mirrors; ours mirrors less of the glow, and so the bed, and gaps in it, show more.
+The sun on its bed is multiplied by `caustics.frag`'s picture, made of the game's two in each frame. The game loads those only once it has drawn its own sea: we ask for them (`Live::find_passes`).
+To compare light with the game's passes: `NMS_RAW` shows ours after the first film curve, the game's is before it, so the same curve has to go over theirs (and a build with `RAW` defined for the headset's shaders).
 
 **The ground's pictures** (`ground_lean.glsl`): one surface, and where two meet the color of the other one on top. At one place on the headset (599 MHz, half size) a frame takes 22.1 ms with this, 22.0 with dots instead, and 27.1 with all of both mixed.
 
 **Ground in the shadows** casts from one side only: the rims that hang down between its pieces threw stripes on the slopes beside them, which came and went with the pieces in the squares.
 
+**A square's far side**: what lies deeper than the square reaches is lit unless something in it casts (`sunlit()` cuts the depth off at 1). Without that it was dark: large patches that moved with the head, as the squares do.
+
+**What casts now and then**: the game's list for a square has things in single frames (in a cockpit in space the seat, in some 3% of them). Its own picture hardly shows that; ours flickered. A thing casts from the third frame in a row on (`Live::steady`). In space the square of far things, in the list once in some 40 frames, is left out.
+The blue light that comes and goes in that cockpit is the game's own lamp.
+
 **What is near** (the engine submodule's `render/occlusion.h`, 3 passes at half size): how much round a place is free, in which direction that is, and contact shadows, from the last frame's depth and a 16-bit picture of each surface's direction and translucency. The game's rules: what lets
 light through hides up to 75% less; the light from all round is looked up towards what is free; a contact shadow's ray goes evenly in distance over the screen, not as a straight line would, which is what brings it to the foot of the grass. It is blurred before use, as `Temporal` keeps
 the bright among noise and would lose the shadows.
+The headset's shaders have none of it: at a quarter of the size and without contact shadows it still took 2.0 ms of 29 (599 MHz). Grass is darker towards its foot instead, by corner (`mesh.vert`).
 
 **Leaves and skin** let light through by the material's masks (`gBuffer` alpha of the game); plants have normals turned upwards, more so far away.
 

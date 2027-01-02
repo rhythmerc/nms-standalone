@@ -15,7 +15,11 @@ layout(set = 2, binding = 5) uniform sampler2DArrayShadow shadows; // three squa
 layout(set = 2, binding = 6) uniform sampler2DArray cloud_cover;
 layout(set = 2, binding = 7) uniform sampler2D mirrored; // scene/sky.h, SkyPicture::mirrored
 layout(set = 2, binding = 8) uniform OF_EYES glow;       // of the last frame (render/glow.h)
+#ifdef LEAN
+layout(set = 2, binding = 10) uniform sampler2D caustics; // caustics.frag's: how much of the sun gets through the waves, above
+#else
 layout(set = 2, binding = 10) uniform sampler3D film;    // scene/film.h
+#endif
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_bright;                 // what will glow
 #ifndef LEAN
@@ -44,7 +48,7 @@ layout(set = 3, binding = 0) uniform Light {
     mat4 carried_views[2];    // the same for what goes along with the player's ship: from where it is now
     vec4 glow_how;            // is there a last frame's glow; and its picture of what is near; a number that changes with each frame; how near that is that goes along (0: nothing does)
     vec4 sea_lost, sea_sent, sea_dims; // of the sea, per meter: what gets lost, what is sent back, how daylight fades with the depth; w: shares of the light from the ground below
-    vec4 sea_how;             // is there one; how high its waves are; the sun's height as seen from in it
+    vec4 sea_how;             // is there one; how many meters the picture of its caustics is wide (0: there is none); the sun's height as seen from in it
     vec4 sea_glows;           // what it shines by itself, per meter
     vec4 sea_x, sea_z;        // two ways along it, and where its waves' picture begins
     vec4 dots_now, dots_how;  // dither.glsl: what this frame adds to each of the four; blue noise; how far the slope is moved; what is added for what comes or goes
@@ -76,6 +80,7 @@ float table_share(vec3 at) { // how much of table_over's own share counts there:
     }
     return clamp(tables.z * far, 0.0, 1.0);
 }
+#ifndef LEAN
 vec3 developed(vec3 c, float share) { // from the logarithm on
     if (tables.y > 0.0) {
         const vec3 at = c * (32.0 / 33.0) + 0.5 / 33.0;
@@ -84,14 +89,20 @@ vec3 developed(vec3 c, float share) { // from the logarithm on
     }
     return textureLod(film, (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0, 0.0).rgb;
 }
+#endif
 vec3 shown(vec3 c, float share) {
     c = max(c, 0.0);
+#if !defined(LEAN) || defined(RAW)
+    if (tables.w > 0.0) return c; // (NMS_RAW: the light as it is before the color tables)
+#endif
     c = mix((log2(max(c, 1e-6)) + 9.72) / 17.52, c * 10.5402377 + 0.0729055, lessThanEqual(c, vec3(0.0078125)));
-#ifdef LEAN // (`table` is all of it as far off, `table_over` as right here: bake.frag)
-    const vec3 at = (c - kDark) / (kBright - kDark) * (47.0 / 48.0) + 0.5 / 48.0;
-    if (share > 0.997) return textureLod(table, at, 0.0).rgb;
-    c = textureLod(table_over, at, 0.0).rgb;
-    return share < 0.003 ? c : mix(c, textureLod(table, at, 0.0).rgb, share);
+#ifdef LEAN // (`table` has four of them above one another, from right here to far off: bake.frag. The film bends, so that a mix of only the first and the last is another color)
+    vec3 at = clamp((c - kDark) / (kBright - kDark), 0.0, 1.0) * (47.0 / 48.0) + 0.5 / 48.0;
+    at.z *= 0.25;
+    if (share > 0.997) return textureLod(table, vec3(at.xy, at.z + 0.75), 0.0).rgb;
+    const float of = share * 3.0, first = min(floor(of), 2.0);
+    at.z += first * 0.25;
+    return mix(textureLod(table, at, 0.0).rgb, textureLod(table, vec3(at.xy, at.z + 0.25), 0.0).rgb, of - first);
 #else
     return developed(c, share);
 #endif
@@ -125,12 +136,12 @@ vec3 seen(vec3 c, vec3 at, float shines, float share) {
     return shown(c, share);
 }
 vec3 seen(vec3 c, vec3 at, float shines) { return seen(c, at, shines, table_share(at)); }
-// Light that comes `way` meters through the sea, the eye's side of it `deep` below the surface, looking down by `down`: what is sent towards the eye on that way.
-vec3 sea_color(float way, float deep, float down) {
+// Light that comes `way` meters through the sea, the eye's side of it `deep` below the surface, looking down by `down`, where the sea's ground is `ground` below it: what is sent towards the eye on that way.
+vec3 sea_color(float way, float deep, float down, float ground) {
     const vec3 l = forward.w > 0.5 ? vec3(0.5) : max(sun_color.rgb * (3.14159265 * 0.9), 0.5), k = sea_lost.rgb; // (the sun's: none of the light at night)
     const float passed = way + deep / sea_how.z, c = clamp(dot(normalize(eye.xyz - planet.xyz), sun.xyz) * down, 0.0, 1.0);
     const vec3 from_sun = l * (0.0286 * pow(1.64 - 1.6 * c, -1.5)) * (1.0 - exp(-k * passed)) / (k * passed) * way;
-    const vec3 r = k + sea_dims.rgb * max(down, 0.1), all_ = l * (1.0 - exp(-r * way)) / (r * 12.5663706) * (1.0 + vec3(sea_sent.w, sea_dims.w, sea_lost.w) * exp(-2.0 * sea_dims.rgb * deep));
+    const vec3 r = k + sea_dims.rgb * max(down, 0.1), all_ = l * (1.0 - exp(-r * way)) / (r * 12.5663706) * (1.0 + vec3(sea_sent.w, sea_dims.w, sea_lost.w) * exp(-2.0 * sea_dims.rgb * max(ground, 0.01)));
     return sea_sent.rgb * (from_sun + all_) + sea_glows.rgb * ((1.0 - exp(-k * way)) / k);
 }
 void through_sea(vec3 at, out vec3 left, out vec3 sent_) { // how much of the light from there gets to the eye, and what comes on the way
@@ -138,7 +149,7 @@ void through_sea(vec3 at, out vec3 left, out vec3 sent_) { // how much of the li
     const float high = distance(at, planet.xyz) - planet.w, from = sea_how.w; // (meters above it)
     if (sea_how.x <= 0.0 || (high >= 0.0 && from >= 0.0)) return;
     const float d = distance(at, eye.xyz), way = d * (high < 0.0 && from < 0.0 ? 1.0 : min(high, from) / (min(high, from) - max(high, from)));
-    left = exp(-sea_lost.rgb * way), sent_ = sea_color(min(way, 100.0), max(-from, 0.0), abs(high - from) / max(d, 1e-3));
+    left = exp(-sea_lost.rgb * way), sent_ = sea_color(min(way, 100.0), max(-from, 0.0), abs(high - from) / max(d, 1e-3), max(-high, 0.0));
 }
 vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the rougher
     const float level = clamp(rough, 0.0, 1.0) * 4.0, k = min(floor(level), 3.0);
@@ -155,6 +166,14 @@ vec3 mirror(vec3 d, float rough) { // what comes from round `d`, the wider the r
 void under_sea(vec3 at, out vec3 of_sun, out vec3 of_all) {
     const float deep = sea_how.x > 0.0 ? max(planet.w - distance(at, planet.xyz), 0.0) : 0.0;
     of_sun = exp(-sea_lost.rgb * (deep / max(sea_how.z, 0.1))), of_all = exp(-sea_dims.rgb * deep);
+#ifdef LEAN
+    if (deep > 0.0 && sea_how.y > 0.0) { // (by where the sun's way down to it meets the surface)
+        const vec3 p = at - planet.xyz + sun.xyz * (deep * 0.75 / max(sea_how.z, 0.1));
+        const vec2 on = (vec2(dot(p, sea_x.xyz), dot(p, sea_z.xyz)) + vec2(sea_x.w, sea_z.w)) / sea_how.y;
+        const float full = clamp(deep + 0.15, 0.0, 1.0);
+        of_sun *= mix(vec3(1.0), textureLod(caustics, on, log2(max(distance(at, eye.xyz) * 0.6 / sea_how.y, 1.0))).rgb, full * full);
+    }
+#endif
 }
 // What a sea with even waves mirrors, seen from above along `d`: its light, a: its share. In sea.frag the waves that can be seen come on top of this.
 vec4 sea_mirrors(vec3 d, vec3 upward) {
@@ -169,9 +188,9 @@ vec3 sky_through_sea(vec3 c, vec3 d) {
     if (way < 0.0) return c;
     if (h >= 0.0) {
         const vec4 m = sea_mirrors(d, normalize(eye.xyz + d * way - planet.xyz));
-        return mix(sea_color(100.0, 0.0, -b), m.rgb, m.a);
+        return mix(sea_color(100.0, 0.0, -b, 100.0), m.rgb, m.a);
     }
-    return c * exp(-sea_lost.rgb * way) + sea_color(min(way, 100.0), -h, abs(b)); // (downwards to its other side, as good as without end)
+    return c * exp(-sea_lost.rgb * way) + sea_color(min(way, 100.0), -h, abs(b), 100.0); // (downwards to its other side, as good as without end)
 }
 vec3 hazed(vec3 c, vec3 at) {
     const vec3 to = at - eye.xyz;
@@ -207,7 +226,8 @@ float sunlit(vec3 at, vec3 n) { // 0 in the shadow
     for (int k = 0; k < 3; k++) {
         // (Off the surface by about a texel, by how slanted the light is on it: else it would shade itself.)
         const float texel = shadow_how.y / length(vec3(shadow[k][0][0], shadow[k][1][0], shadow[k][2][0]));
-        const vec3 p = (shadow[k] * vec4(at + n * (texel * (1.0 + 1.5 * (1.0 - abs(dot(n, sun.xyz))))), 1.0)).xyz;
+        vec3 p = (shadow[k] * vec4(at + n * (texel * (1.0 + 1.5 * (1.0 - abs(dot(n, sun.xyz))))), 1.0)).xyz;
+        p.z = min(p.z, 1.0); // (past the square's far side: what is in it still casts there, and where nothing is, it is light)
         const vec2 edge = min(p.xy, 1.0 - p.xy);
         if (min(edge.x, edge.y) < shadow_how.y * 2.5) continue;
 #ifdef LEAN // (four samples, blended)
@@ -228,10 +248,11 @@ float sunlit(vec3 at, vec3 n) { // 0 in the shadow
 #ifdef LAMPS
 layout(set = 2, binding = 9) uniform OF_EYES near_map; // the engine's render/occlusion.h
 float through = 0.0; // how much light the surface lets through
+float foot = 1.0;    // LEAN: how much of what is round it is free, as grass has it from its height (mesh.vert)
 // How much of what is round a place is free, and how much of the sun something close keeps away: from the last frame, where it saw the same.
 vec2 close_by(vec3 at, inout vec3 open_to) { // open_to: from the surface's direction to where what is free lies
-#ifdef LEAN
-    return vec2(1.0, 0.0);
+#ifdef LEAN // (looking it up cost a Quest 3 2 ms of 29, its own passes most of it)
+    return vec2(foot, 0.0);
 #else
     if (glow_how.y == 0.0) return vec2(1.0, 0.0);
     const vec4 p = last_place(at);

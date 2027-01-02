@@ -92,7 +92,6 @@ Seen color_towards(const Sky& s, const Shade& shade, V from, V d) {
 
 constexpr std::string_view kNoise = kNoises[0], kPerlin = kNoises[1];
 constexpr std::string_view kCloudMaterial = "MATERIALS/NEWCLOUD.MATERIAL.MBIN";
-constexpr std::string_view kSeaMaterial = "MATERIALS/MESHWATER.MATERIAL.MBIN";
 constexpr std::string_view kCloudPictures[] = {"TEXTURES/SHADER/COVERAGE_SDF.DDS", "TEXTURES/LUT/HEIGHT_GRADIENTS_LUT.DDS", "TEXTURES/LUT/MIE_LUT_CUSTOM.DDS", "TEXTURES/SHADER/CLOUDSHIGHRGB.DDS", "TEXTURES/SHADER/SQUASHED_PERLIN_WORLEY.DDS", "TEXTURES/SHADER/DETAILWORLEY3D.DDS"};
 
 // The names' hashes, as the materials have them.
@@ -224,7 +223,7 @@ Clouds clouds_of(const Memory& memory, const std::map<std::string, Address>& pas
 Water water_of(const Memory& memory, Address material) {
     Water w;
     const std::pair<std::string_view, std::array<float, 4>*> all[] = {{"gWaterAbsorptionVec4", &w.absorbs}, {"gWaterScatterVec4", &w.scatters}, {"gWaterKFunctionVec4", &w.fades}, {"gWaterEmissionVec4", &w.glows},
-        {"gWaterFogVec4", &w.how}, {"gFoamColourVec4", &w.foam}, {"gFoamEmissionVec4", &w.foam_glow}};
+        {"gWaterFogVec4", &w.how}, {"gFoamColourVec4", &w.foam}, {"gFoamEmissionVec4", &w.foam_glow}, {"gWaterCausticsColourVec4", &w.caustics}};
     each_value(memory, material, [&](std::uint64_t, std::string_view name, const std::array<float, 4>& v) {
         for (const auto& [n, to] : all) if (n == name) *to = v;
     });
@@ -247,8 +246,8 @@ Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& pass
     for (const auto& [name, at] : passes) if (name.starts_with("SEA")) seas.push_back(at); // (a captured scene's)
     if (nearest.water[0] > 0) for (const Address at : seas) if (const Water w = water_of(memory, at); w.known && std::abs(w.how[3] - nearest.radius - nearest.water[0]) < 1) nearest.sea = w;
     if (const auto m = passes.find(std::string(kSeaMaterial)); m != passes.end()) each_picture(memory, m->second, [&](std::string_view name, std::uint64_t image) {
-        constexpr std::string_view names[] = {"gNormalMap", "gFoam1Map", "gFoam2Map"};
-        for (std::size_t k = 0; k < 3; k++) if (name == names[k]) nearest.sea.pictures[k] = image;
+        constexpr std::string_view names[] = {"gNormalMap", "gFoam1Map", "gFoam2Map", "gCausticMap", "gCausticOffsetMap"};
+        for (std::size_t k = 0; k < 5; k++) if (name == names[k]) nearest.sea.pictures[k] = image;
     });
     if (const auto n = passes.find(std::string(kNoise)); n != passes.end()) nearest.noise = memory.get<std::uint64_t>(n->second + 0x268);
     if (const auto n = passes.find(std::string(kPerlin)); n != passes.end()) nearest.perlin = memory.get<std::uint64_t>(n->second + 0x268);

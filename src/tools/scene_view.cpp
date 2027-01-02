@@ -93,8 +93,8 @@ int run(int argc, char** argv) {
             std::printf("there: %.2f m, %.2f large, way %d, %s, variant %llx, flags %x, rough %.2f mirrors %.2f metal %.2f glows %.2f; tint %.2f %.2f %.2f; paint %08x %08x %08x %08x; times %.2f %.2f %.2f; fade %d; past %.1f %.1f %.1f %.1f; images %llx %llx %llx %llx; %u indices\n", double(deep), double(i.radius), int(i.way), m.name.c_str(), (unsigned long long)m.variant, m.flags, double(m.how[0]), double(m.how[1]), double(m.how[2]), double(m.how[3]), double(m.tint[0]), double(m.tint[1]), double(m.tint[2]), i.paint[0], i.paint[1], i.paint[2], i.paint[3], double(i.times[0]), double(i.times[1]), double(i.times[2]), i.fade, double(m.past[0]), double(m.past[1]), double(m.past[2]), double(m.past[3]), (unsigned long long)m.color, (unsigned long long)m.normal, (unsigned long long)m.masks, (unsigned long long)m.paints, i.count);
         }
     }
-    if (const char* const n = std::getenv("NMS_NO_CAST")) for (Cascade& c : scene.cascades) { // ground, plants, or pieces by a part of their material's name
-        const std::string_view what = n;
+    if (const char* const n = std::getenv("NMS_NO_CAST")) for (std::string_view left = n; !left.empty(); left.remove_prefix(std::min(left.size(), left.find(',') + 1 ? left.find(',') + 1 : left.size()))) for (Cascade& c : scene.cascades) { // ground, plants, or pieces by a part of their material's name; several, with commas
+        const std::string_view what = left.substr(0, left.find(','));
         if (what == "ground") c.grounds.clear();
         else if (what == "pieces") { // which ground casts, and whether that piece is drawn too
             std::size_t shared = 0;

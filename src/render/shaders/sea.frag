@@ -29,8 +29,7 @@ void main() {
     if (!below) back = normalize(back + upward * max(max(0.05, sqrt(rough)) - dot(back, upward), 0.0)); // (never into the sea; and off small waves seen flatly it goes up)
     const float out_ = 1.07 * sqrt(1.0 - nv * nv); // (from below: beyond 1 nothing gets out)
     const float mirrors = below && out_ >= 1.0 ? 1.0 : 0.02 + 0.98 * pow(1.0 - (below ? sqrt(1.0 - out_ * out_) : nv), 5.0);
-    float unused;
-    const vec3 l = below ? sea_color(1e3, 10.0, 0.5) : heaven(back, unused);
+    const vec3 l = below ? sea_color(1e3, 10.0, 0.5, 10.0) : mirror(back, sqrt(rough)); // (as the game: all that is round it, and blurred by the waves. The bare sky at the horizon is another color)
     if (below) { // (what is beyond has the way through the sea in it already)
         vec3 through, sent_;
         through_sea(v_world, through, sent_);
@@ -39,7 +38,7 @@ void main() {
     }
     // (What is below has an even sea's mirror image in it already. The color tables may turn hues round, so what the waves change is found after them, as over a deep sea:
     // that is multiplied by what is darker with them, and the rest added.)
-    const vec3 deep = sea_color(100.0, 0.0, abs(dot(to, upward)));
+    const vec3 deep = sea_color(100.0, 0.0, abs(dot(to, upward)), 100.0);
     const float share = table_share(v_world);
     const vec4 even = sea_mirrors(-to, upward);
     const vec3 before = shown(toned(mix(deep, even.rgb, even.a)), share), now = seen(mix(deep, l, mirrors), v_world, 0.0, share), r = now / max(before, 1e-4);

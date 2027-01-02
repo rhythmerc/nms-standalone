@@ -33,9 +33,9 @@ static_assert(sizeof(Space) == 19 * 16);
 struct Wave { std::array<float, 4> along; float steep, length, phase, pad; }; // along: in the planet's space; the height is steep * length / (2 pi)
 struct Water {
     bool known = false;
-    std::array<float, 4> absorbs{}, scatters{}, fades{}, glows{}, how{}, foam{}, foam_glow{}; // fades: daylight, with the depth; how: [1] of absorbs, [3] the planet's radius
+    std::array<float, 4> absorbs{}, scatters{}, fades{}, glows{}, how{}, foam{}, foam_glow{}, caustics{}; // fades: daylight, with the depth; how: [1] of absorbs, [3] the planet's radius
     std::vector<Wave> waves;                 // empty: not known
-    std::array<std::uint64_t, 3> pictures{}; // its small waves; two kinds of foam
+    std::array<std::uint64_t, 5> pictures{}; // its small waves; two kinds of foam; the lines of light on its ground, and what moves them about
 };
 struct Sky {
     Water sea;
@@ -82,6 +82,7 @@ struct Sunlight { std::array<float, 3> towards{}, color{}; float strength = 0; }
 
 Sky sky_of(const Memory& memory, Address atmosphere, Address last_pass);
 Sky nearest_sky(const Memory& memory, const std::map<std::string, Address>& passes, const std::array<float, 3>& eye, std::vector<Address> seas = {}); // of the planet; `seas`: materials with the planets' water; `passes`: materials by name (scene.c, write_passes)
+inline constexpr std::string_view kSeaMaterial = "MATERIALS/MESHWATER.MATERIAL.MBIN";
 inline constexpr std::string_view kNoises[] = {"TEXTURES/SHADER/CLOUDNOISE.DDS", "TEXTURES/SHADER/NOISEHALF.DDS"}; // the clouds'; what mixes the ground's tiles, and is in the clouds, too
 bool is_of_sky(std::string_view name);                                             // among the engine's resources: which `passes` are
 bool all_of_sky(const std::map<std::string, Address>& passes); // are all pictures among them (some are loaded later than others)

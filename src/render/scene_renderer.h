@@ -206,8 +206,10 @@ private:
     SDL_GPUGraphicsPipeline* bake_ = nullptr;
     SDL_GPUShader* clouds_over_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* clouds_over_ = nullptr; // the sky's clouds, before a planet
-    SDL_GPUTexture *baked_ = nullptr, *baked_near_ = nullptr;
-    SDL_GPUTexture *baked_of_[2]{}, *baked_near_of_ = nullptr;
+    static constexpr int kBaked = 4; // the color tables and the film in one, for so many shares of the second table, above one another (light.glsl, shown())
+    SDL_GPUTexture* baked_ = nullptr;
+    SDL_GPUTexture* baked_of_[2]{};
+    int to_bake_ = 0; // a bit for each
     float baked_over_ = -1;
     SDL_GPURenderPass* begin(SDL_GPUCommandBuffer* cmd, const SDL_GPUColorTargetInfo* colors, Uint32 count, const SDL_GPUDepthStencilTargetInfo* depth, const SDL_Rect& part) const; // of all eyes; nothing outside `part`, where it begins at the top left
     void done(SDL_GPUCommandBuffer*& cmd, const char* part) const { if (part_done) part_done(cmd, part); }
@@ -215,7 +217,11 @@ private:
     std::array<float, 3> around_eye_{}, around_sun_{}, eye_{}, ground_is_{};
     std::array<std::array<float, 4>, 3> around_light_{};
     unsigned around_pieces_ = 0, around_taken_ = 0;
-    static constexpr Uint32 kWaves = 128;
+    static constexpr Uint32 kWaves = 128, kCaustics = 256;
+    SDL_GPUTexture* caustics_map_ = nullptr;
+    SDL_GPUGraphicsPipeline* caustics_ = nullptr;
+    SDL_GPUShader* caustics_frag_ = nullptr;
+    bool draw_caustics(SDL_GPUCommandBuffer* cmd, Resources& resources, float time); // false: its pictures are not there
     SDL_GPUShader* waves_frag_ = nullptr;
     SDL_GPUGraphicsPipeline* waves_ = nullptr;
     SDL_GPUTexture* waves_map_ = nullptr;

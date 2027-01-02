@@ -78,6 +78,9 @@ void main() {
     here = vec4(here, 1.0) * bone, n = vec4(n, 0.0) * bone;
 #endif
     const vec4 at = place * vec4(here, 1.0);
+#if defined(MANY) && !defined(CAST)
+    if (scales.x > 0.0) v_up *= mix(0.38, 1.0, clamp(dot(at.xyz - which[k].at.xyz - moved.xyz, v_up) / 0.45, 0.0, 1.0)); // (between the blades it is darker: what LEAN has of occlusion)
+#endif
     v_uv = a_uv;
 #ifndef CAST
     v_world = at.xyz;

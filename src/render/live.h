@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace gt3r::render { class Temporal; }
@@ -166,6 +167,10 @@ private:
     std::unique_ptr<Panels> panels_;
     Effects effects(const Sunlight& sun, float time);
     struct { std::uint32_t on = 0, there = 0; std::size_t fewest = ~std::size_t{}, most = 0; } torch_; // since it was last told
+    void steady(Scene& scene);
+    struct Casts { std::uint32_t last = 0, times = 0; };
+    std::unordered_map<std::uint64_t, Casts> casts_; // by mesh: the last frame it was to cast a shadow in, and how many in a row
+    std::uint32_t casting_ = 0;
     Effects effects_said_; // the last frame's, for NMS_TIMES
     std::array<std::atomic<Address>, NMS_ASKS> asks_{}; // the effects'; the noises of the clouds and the ground
     SDL_GPUTexture* before_ = nullptr; // the picture without its effects, while they need it

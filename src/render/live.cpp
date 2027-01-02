@@ -266,6 +266,7 @@ void Live::find_passes() { // among the engine's resources; they stay where they
     if (!resources.empty() && careful(table, resources.data(), resources.size() * sizeof(Address))) for (const Address r : resources) if (const std::string n = name_at(r); is_of_sky(n) || n == kEffects) passes_[n] = r;
     // The game asks for these only once it has drawn its own ground and clouds with them, which it does not here: they stayed at their smallest, and the ground's tiles unmixed.
     for (unsigned k = 0; k < std::size(kNoises); k++) if (const auto n = passes_.find(std::string(kNoises[k])); n != passes_.end()) asks_[k + 1] = n->second;
+    if (const auto n = passes_.find(std::string(kSeaMaterial)); n != passes_.end()) asks_[std::size(kNoises) + 1] = n->second; // (its caustics, the same)
     std::fprintf(stderr, "render: %zu materials and pictures of skies\n", passes_.size());
 }
 
@@ -532,6 +533,19 @@ static gt3r::render::Vec3 origin_shift(const Scene& scene) {
     return {std::round(by[0]), std::round(by[1]), std::round(by[2])}; // (it goes by whole meters, hundreds at a time)
 }
 
+// What the game has cast shadows now and then, which its own picture hardly shows, would flicker in ours: in a cockpit in space the seat does in some 3% of the frames, one or two at a time.
+// So a thing casts from the third frame in a row on. And a square of the far things there is drawn in one frame of some 40: not at all, then.
+void Live::steady(Scene& scene) {
+    if (scene.cascades.size() == 2 && scene.cascades[1].view.projection[0] * 20 < scene.cascades[0].view.projection[0]) scene.cascades.pop_back();
+    casting_++;
+    for (Cascade& c : scene.cascades) std::erase_if(c.meshes, [&](const Item& i) {
+        Casts& o = casts_[i.mesh.vertices ^ i.mesh.indices << 20 ^ i.mesh.places << 40];
+        if (o.last != casting_) o.times = o.last + 1 == casting_ ? o.times + 1 : 1, o.last = casting_;
+        return o.times < 3;
+    });
+    if (casting_ % 256 == 0) std::erase_if(casts_, [&](const auto& o) { return o.second.last + 1 < casting_; });
+}
+
 Live::Frame Live::take() {
     Frame f;
     Scene& scene = f.scene;
@@ -558,6 +572,7 @@ Live::Frame Live::take() {
         return f;
     }
     if (of_frame) scene.lamps = lamps_of(own, of_frame);
+    steady(scene);
     scene.cave = cave_light(own);
     if (torch_on(own)) {
         const Vec3 eye = SceneRenderer::views(scene).eye[0];

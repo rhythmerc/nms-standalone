@@ -64,6 +64,9 @@ void main() {
         const float most = max(dot(s, s), dot(u, u));
         if (most > 0.0) n = normalize(n * sqrt(max(1.0 - dot(m, m), 0.01)) + (s * m.x + u * m.y) * inversesqrt(most));
     }
+#ifdef LEAN
+    if (has.w > 1.5) foot = length(v_up);
+#endif
     if (has.w > 1.5) t.rgb = linear(mix(ground[0].rgb, ground[1].rgb, v_color.a) * mix(1.0, min(max(t.r, max(t.g, t.b)) * 2.0, 1.0), clamp(1.75 - distance(v_world, eye.xyz) / 32.0, 0.0, 1.0)));
     else if (has.w > 0.5) t.rgb *= v_color.rgb;
     if (fade.z > 0.0) {

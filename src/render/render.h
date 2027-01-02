@@ -16,7 +16,7 @@ extern "C" {
 
 // A picture the game draws into and the renderer reads: an SDL texture of ours. Between frames it is SDL's; `to_game` hands it over,
 // from then on it is in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, and `to_us` takes it back from there. Both are to be submitted to the shared queue.
-enum { NMS_ASKS = 3 };
+enum { NMS_ASKS = 4 };
 typedef struct NmsTarget {
     VkImage image;
     VkDeviceMemory memory;
