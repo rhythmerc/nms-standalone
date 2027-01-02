@@ -318,7 +318,100 @@ static void v_copy_image(CPU* c) { // vkCmdCopyImage(commands, from, layout, to,
     v_any(c);
 }
 static void v_from(CPU* c) { textures_use(A(1)); if (!strcmp(import_name(import_now()), "vkCmdBlitImage")) textures_use(A(3)); v_any(c); }
-static void v_view(CPU* c) { if (textures_view(P(VkImageViewCreateInfo, 1), P(uint64_t, 3))) GIVE(0); const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)); }
+static void note_view(const VkImageViewCreateInfo* i, uint64_t view);
+static void v_view(CPU* c) { if (textures_view(P(VkImageViewCreateInfo, 1), P(uint64_t, 3))) GIVE(0); const uint64_t image = (uint64_t)P(VkImageViewCreateInfo, 1)->image, to = A(3); v_any(c); if (!(uint32_t)c->rax) set_unseen(rd64(to), is_unseen(image)), note_view(P(VkImageViewCreateInfo, 1), rd64(to)); }
+// Such a pass is not even begun, unless something in it counts (note_counts): two thirds of a frame's passes, each of which costs the processor and the card some hundredths of a millisecond. What it
+// would have done to its pictures' layouts a barrier does. For that, what the views, frame buffers and passes are made of: by the last ones made, and one that is not found is begun after all.
+// NMS_EMPTY_PASSES=1: all are begun.
+enum { MOST_IN = 12, VIEWS = 1 << 13, PICTURES = 1 << 11, WAYS = 1 << 12 };
+typedef struct { uint64_t image; VkImageSubresourceRange part; } Seen;
+static struct { uint64_t of; Seen is; } view_is[VIEWS];
+static struct { uint64_t of; uint32_t n; Seen in[MOST_IN]; } pictures_of[PICTURES];
+static struct { uint64_t of; uint32_t n; VkImageLayout from[MOST_IN], to[MOST_IN]; VkImageAspectFlags both[MOST_IN]; } way_of[WAYS];
+static uint64_t deep[64]; // images in 3D, whose views' layers are not theirs
+static _Atomic uint32_t deeps;
+static uint32_t place_of(uint64_t h, uint32_t room) { return ((uint32_t)((h ^ h >> 21) * 2654435761u) >> 8) & (room - 1); }
+static uint32_t way_at(uint64_t pass) { uint32_t k = place_of(pass, WAYS), n = 0; while (way_of[k].of && way_of[k].of != pass && n++ < WAYS) k = (k + 1) % WAYS; return k; } // (they are never destroyed: all stay)
+static int passes_empty(void) { static int on = -1; if (on < 0) on = render && !getenv("NMS_EMPTY_PASSES"); return on; }
+static void note_view(const VkImageViewCreateInfo* i, uint64_t view) {
+    if (!passes_empty() || !is_unseen((uint64_t)i->image)) return;
+    for (uint32_t k = 0; k < deeps && k < 64; k++) if (deep[k] == (uint64_t)i->image) return;
+    pthread_mutex_lock(&unseeing);
+    const uint32_t k = place_of(view, VIEWS);
+    view_is[k].of = view, view_is[k].is = (Seen){(uint64_t)i->image, i->subresourceRange};
+    pthread_mutex_unlock(&unseeing);
+}
+static void note_framebuffer(const VkFramebufferCreateInfo* i, uint64_t f) {
+    if (!passes_empty() || i->attachmentCount > MOST_IN) return;
+    pthread_mutex_lock(&unseeing);
+    const uint32_t k = place_of(f, PICTURES);
+    pictures_of[k].of = f, pictures_of[k].n = i->attachmentCount;
+    for (uint32_t a = 0; a < i->attachmentCount; a++) {
+        const uint64_t v = (uint64_t)i->pAttachments[a];
+        const uint32_t at = place_of(v, VIEWS);
+        if (view_is[at].of == v) pictures_of[k].in[a] = view_is[at].is; else pictures_of[k].of = 0;
+    }
+    pthread_mutex_unlock(&unseeing);
+}
+static void note_way(const VkRenderPassCreateInfo* i, uint64_t pass) {
+    if (!passes_empty() || i->attachmentCount > MOST_IN) return;
+    pthread_mutex_lock(&unseeing);
+    const uint32_t k = way_at(pass);
+    way_of[k].of = pass, way_of[k].n = i->attachmentCount;
+    for (uint32_t a = 0; a < i->attachmentCount; a++) {
+        const VkFormat f = i->pAttachments[a].format;
+        way_of[k].from[a] = i->pAttachments[a].initialLayout, way_of[k].to[a] = i->pAttachments[a].finalLayout;
+        way_of[k].both[a] = f == VK_FORMAT_D32_SFLOAT_S8_UINT || f == VK_FORMAT_D24_UNORM_S8_UINT || f == VK_FORMAT_D16_UNORM_S8_UINT ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : 0;
+    }
+    pthread_mutex_unlock(&unseeing);
+}
+static _Thread_local struct { VkCommandBuffer of; VkRenderPassBeginInfo how; VkClearValue clear[MOST_IN]; VkSubpassContents contents; VkImageMemoryBarrier to[MOST_IN]; uint32_t n; } later; // the pass this thread has yet to begin
+static _Atomic uint32_t passes_out, passes_after;
+static int begin_later(VkCommandBuffer b, const VkRenderPassBeginInfo* i, VkSubpassContents contents, uint64_t pass, int seldom) { // `pass`: the game's own
+    if (!passes_empty() || i->pNext || i->clearValueCount > MOST_IN || later.of) {
+        static _Atomic uint32_t said;
+        if (getenv("NMS_TIMES") && said++ < 20) fprintf(stderr, "vulkan: an unseen pass is begun: more to it %d, %u clears, another waits %d\n", i->pNext != NULL, i->clearValueCount, later.of != NULL);
+        return 0;
+    }
+    const uint32_t f = place_of((uint64_t)i->framebuffer, PICTURES), w = way_at(pass);
+    pthread_mutex_lock(&unseeing);
+    const int known = pictures_of[f].of == (uint64_t)i->framebuffer && way_of[w].of == pass && way_of[w].n == pictures_of[f].n;
+    later.n = 0;
+    for (uint32_t a = 0; known && a < way_of[w].n; a++) {
+        const VkImageLayout from = way_of[w].from[a], to = way_of[w].to[a];
+        if (from == to || (seldom && from == VK_IMAGE_LAYOUT_UNDEFINED)) continue; // (the second: it keeps what it has, and is there already)
+        VkImageMemoryBarrier* const m = &later.to[later.n++];
+        *m = (VkImageMemoryBarrier){VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, from, to,
+            VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, (VkImage)pictures_of[f].in[a].image, pictures_of[f].in[a].part};
+        if (way_of[w].both[a]) m->subresourceRange.aspectMask = way_of[w].both[a];
+    }
+    pthread_mutex_unlock(&unseeing);
+    if (!known) {
+        static _Atomic uint32_t said;
+        if (getenv("NMS_TIMES") && said++ < 40) fprintf(stderr, "vulkan: an unseen pass is begun: %ux%u, its pictures %s, its way %s\n", i->renderArea.extent.width, i->renderArea.extent.height, pictures_of[f].of == (uint64_t)i->framebuffer ? "known" : "not known", way_of[w].of == pass ? "known" : "not known");
+        return 0;
+    }
+    later.of = b, later.how = *i, later.contents = contents;
+    if (i->clearValueCount) memcpy(later.clear, i->pClearValues, i->clearValueCount * sizeof *later.clear), later.how.pClearValues = later.clear;
+    return 1;
+}
+static void begin_now(VkCommandBuffer b) {
+    if (!b || later.of != b) return;
+    later.of = NULL, passes_after++;
+    HOST(vkCmdBeginRenderPass)(b, &later.how, later.contents);
+}
+enum { COUNTS = 2 }; // of a command buffer that is part of such a pass: it is to be carried out all the same
+void note_counts(uint64_t commands) { begin_now((VkCommandBuffer)commands); if (is_unseen(commands)) set_unseen(commands, COUNTS); }
+static void v_counts(CPU* c) { note_counts(A(0)); v_any(c); }
+static void v_carry_out(CPU* c) { // vkCmdExecuteCommands(commands, count, those)
+    if (later.of && later.of == P(void, 0)) {
+        int any = 0;
+        for (uint32_t k = 0; k < U(1); k++) any |= is_unseen(rd64(A(2) + 8 * k)) != 1;
+        if (!any) return;
+        begin_now(later.of);
+    }
+    v_any(c);
+}
 static _Atomic uint32_t* seldom_made(uint64_t h);
 static void v_framebuffer(CPU* c) {
     const VkFramebufferCreateInfo* i = P(VkFramebufferCreateInfo, 1);
@@ -328,6 +421,7 @@ static void v_framebuffer(CPU* c) {
     v_any(c);
     if (!(uint32_t)c->rax && all == SELDOM) { _Atomic uint32_t* const made = seldom_made(rd64(to)); if (made) *made = 0; }
     if (!(uint32_t)c->rax) set_unseen(rd64(to), all == SOMETIMES && i->attachmentCount > 5 ? WORLD : all);
+    if (!(uint32_t)c->rax && all) note_framebuffer(i, rd64(to));
 }
 uint32_t vulkan_frame(void);
 static _Atomic uint32_t world_begun; // the last frame whose world's first pass has begun, plus 1
@@ -363,7 +457,7 @@ static int hidden_now(uint64_t framebuffer) { if (theirs_now) return 0; const in
 static void v_begin(CPU* c) { // (one that is to be part of a pass)
     const VkCommandBufferBeginInfo* i = P(VkCommandBufferBeginInfo, 1);
     pipelines_begin(A(0)), textures_begin(A(0));
-    set_unseen(A(0), i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && hidden_now((uint64_t)i->pInheritanceInfo->framebuffer));
+    set_unseen(A(0), (i->flags & VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT && i->pInheritanceInfo && hidden_now((uint64_t)i->pInheritanceInfo->framebuffer)) ? 1 : 0);
     v_any(c);
 }
 static int pass_times(void) { static int on = -1; if (on < 0) { const char* s = getenv("NMS_TIMES"); on = s && atoi(s) > 1; } return on; }
@@ -385,6 +479,7 @@ static void v_make_pass(CPU* c) {
         a[k].loadOp = a[k].stencilLoadOp = VK_ATTACHMENT_LOAD_OP_LOAD, a[k].storeOp = a[k].stencilStoreOp = VK_ATTACHMENT_STORE_OP_STORE;
     }
     v_any(c);
+    if (!(uint32_t)c->rax) note_way(&i, rd64(to));
     if (!fits || (uint32_t)c->rax) return;
     VkRenderPassCreateInfo mine = i;
     mine.pAttachments = a;
@@ -396,18 +491,32 @@ static void v_make_pass(CPU* c) {
 static VkRenderPass keeps_of(uint64_t pass) { for (uint32_t k = keepings; k--;) if (keeping[k].of == pass) return keeping[k].keeps; return NULL; }
 static void v_pass(CPU* c) {
     VkRenderPassBeginInfo i = *P(VkRenderPassBeginInfo, 1);
+    const uint64_t pass = (uint64_t)i.renderPass;
     pass_size = i.renderArea.extent;
     if (is_unseen((uint64_t)i.framebuffer) == WORLD) world_begun = vulkan_frame() + 1;
     alone_from(&i, is_unseen((uint64_t)i.framebuffer));
     int hidden = hidden_now((uint64_t)i.framebuffer);
     if (hidden && is_unseen((uint64_t)i.framebuffer) == SELDOM) { const VkRenderPass keeps = keeps_of((uint64_t)i.renderPass); if (keeps) i.renderPass = keeps; else hidden = 0; }
-    set_unseen(A(0), hidden);
+    set_unseen(A(0), hidden ? 1 : 0);
     if (pass_times()) pass_from(P(void, 0), i.renderArea.extent.width, i.renderArea.extent.height, hidden);
     // (Nothing is drawn in it, but a card that draws in tiles would still load and store all that it covers.)
     if (hidden) i.renderArea = (VkRect2D){{0, 0}, {i.renderArea.extent.width < 8 ? i.renderArea.extent.width : 8, i.renderArea.extent.height < 8 ? i.renderArea.extent.height : 8}};
+    if (hidden && !pass_times() && begin_later(P(void, 0), &i, U(2), pass, is_unseen((uint64_t)i.framebuffer) == SELDOM)) return;
     HOST(vkCmdBeginRenderPass)(P(void, 0), &i, U(2));
 }
-static void v_pass_end(CPU* c) { const uint64_t to = A(0); v_any(c); if (pass_times()) pass_to((VkCommandBuffer)to); set_unseen(to, 0); }
+static void v_pass_end(CPU* c) {
+    const uint64_t to = A(0);
+    if (later.of && later.of == P(void, 0)) {
+        later.of = NULL, passes_out++;
+        if (later.n) HOST(vkCmdPipelineBarrier)(P(void, 0), VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+            VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, later.n, later.to);
+        set_unseen(to, 0);
+        return;
+    }
+    v_any(c); 
+    if (pass_times()) pass_to((VkCommandBuffer)to);
+    set_unseen(to, 0);
+}
 static void v_clear_part(CPU* c) { if (!is_unseen(A(0))) v_any(c); }
 static void v_compute(CPU* c) { const VkCommandBuffer b = P(void, 0); if (pass_times()) pass_from(b, 0, 0, 2); v_any(c); if (pass_times()) pass_to(b); }
 // (Only draws: the buffers that are part of such a pass must still be executed. In them the game begins and ends the queries it counts pixels with, and reading one that never began hangs the card.)
@@ -421,6 +530,7 @@ static void v_image(CPU* c) {
     if (hidden == NEVER) i.flags |= VK_IMAGE_CREATE_ALIAS_BIT;
     const VkResult r = HOST(vkCreateImage)(P(void, 0), &i, NULL, P(VkImage, 3));
     if (!r) set_unseen(rd64(A(3)), hidden);
+    if (!r && hidden && i.imageType == VK_IMAGE_TYPE_3D) { const uint32_t k = deeps++; if (k < 64) deep[k] = rd64(A(3)); }
     if (!r && (!hidden || hidden == SELDOM)) textures_made(rd64(A(3)), &i);
     if (!r && hidden != NEVER && memory_wanted()) count_image(*P(VkImage, 3), &i);
     if (!r && scene_wanted()) scene_image(*P(VkImage, 3), &i);
@@ -564,6 +674,7 @@ static void times_shown(uint32_t frame) { // (with `queues` held)
     static double all, one;
     const double now = spent(CLOCK_PROCESS_CPUTIME_ID), here_ = spent(CLOCK_THREAD_CPUTIME_ID);
     fprintf(stderr, "vulkan: times to frame %u, a frame: card %.2f ms (%.1f submissions; %.1f to other queues, %u without times), processor %.2f ms on all threads, %.2f on the one that presents\n", frame, times.card / 100, times.counted / 100.0, times.others / 100.0, times.passed, (now - all) / 100, (here_ - one) / 100);
+    fprintf(stderr, "vulkan: of the passes nobody sees, a frame: %.1f left out, %.1f begun for what counts in them\n", passes_out / 100.0, passes_after / 100.0), passes_out = passes_after = 0;
     times.card = 0, times.counted = times.others = times.passed = 0, all = now, one = here_;
 }
 // NMS_TIMES=2: also what each kind of pass costs, by how large it is; the most expensive every 100 frames. (The times are written between passes: slower than without.)
@@ -841,7 +952,7 @@ static const Entry own[] = {{"vkAllocateMemory", v_allocate}, {"vkFreeMemory", v
     {"vkDestroyBuffer", v_gone}, {"vkDestroyImage", v_gone}, {"vkCreateBuffer", v_buffer}, {"vkCreateImage", v_image}, {"vkGetDeviceQueue", v_queue}, {"vkQueueSubmit", v_submit}, {"vkQueueSubmit2", v_locked}, {"vkQueueSubmit2KHR", v_locked}, {"vkQueueWaitIdle", v_locked}, {"vkDeviceWaitIdle", v_locked}, {"vkQueueBindSparse", v_locked},
     {"vkQueuePresentKHR", v_present}, {"vkCmdSetDepthBias", v_bias}, {"vkGetImageMemoryRequirements", v_needs}, {"vkGetImageMemoryRequirements2", v_needs2}, {"vkGetImageMemoryRequirements2KHR", v_needs2}, {"vkBindImageMemory", v_bind}, {"vkBindImageMemory2", v_bind2}, {"vkBindImageMemory2KHR", v_bind2},
     {"vkCreateImageView", v_view}, {"vkCreateRenderPass", v_make_pass}, {"vkCmdCopyBufferToImage", v_fill}, {"vkCmdCopyImage", v_copy_image}, {"vkCmdBlitImage", v_from}, {"vkCmdCopyImageToBuffer", v_from}, {"vkCmdClearColorImage", v_from}, {"vkCmdResolveImage", v_from}, {"vkCreateFramebuffer", v_framebuffer}, {"vkBeginCommandBuffer", v_begin}, {"vkCmdBeginRenderPass", v_pass}, {"vkCmdEndRenderPass", v_pass_end},
-    {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line}, {"vkCmdClearAttachments", v_clear_part}, {"vkCmdDispatch", v_compute}, {"vkCmdDispatchIndirect", v_compute},
+    {"vkCmdBeginQuery", v_counts}, {"vkCmdEndQuery", v_counts}, {"vkCmdNextSubpass", v_counts}, {"vkCmdWriteTimestamp", v_counts}, {"vkCmdExecuteCommands", v_carry_out}, {"vkCmdDraw", v_draw}, {"vkCmdDrawIndexed", v_draw}, {"vkCmdDrawIndirect", v_draw}, {"vkCmdDrawIndexedIndirect", v_draw}, {"vkCmdSetLineWidth", v_line}, {"vkCmdClearAttachments", v_clear_part}, {"vkCmdDispatch", v_compute}, {"vkCmdDispatchIndirect", v_compute},
     {"vkCmdSetDepthBounds", v_bounds}, {"vkDestroyDevice", v_kept}, {"vkDestroyInstance", v_kept}, {0}};
 static Import* own_of(const char* name) { Import* like = pipelines_import(name); if (!like) like = textures_import(name); if (!like) like = card_import(name); if (like) return like; for (const Entry* e = own; e->name; e++) if (!strcmp(e->name, name)) return e->does; return NULL; }
 static void v_noted(CPU* c) {

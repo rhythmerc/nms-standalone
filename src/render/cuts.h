@@ -39,7 +39,7 @@ inline Cuts cuts_of(std::string names) {
         if (all || n == "depth-first") c.depth_first = true;
         if (all) c.shadow_size = 1024;
         if (n == "shadow-seen=0") { c.shadow_seen = false; continue; }
-        if (all) c.shadow_seen = true, c.shadow_small = 6, c.shadow_detail = 4, c.shadow_rest = 4;
+        if (all) c.shadow_seen = true, c.shadow_small = 6, c.shadow_detail = 4, c.shadow_rest = 4, c.sky_rest = 16;
         if (n == "shadow-seen") { c.shadow_seen = true; continue; }
         if (n.starts_with("shadow-detail=")) { c.shadow_detail = std::stof(n.substr(14)); continue; }
         if (n.starts_with("shadow-small=")) { c.shadow_small = std::stof(n.substr(13)); continue; }
@@ -57,6 +57,7 @@ inline Cuts cuts_of(std::string names) {
         if (n.starts_with("smoke=")) { c.smoke = std::stof(n.substr(6)); continue; }
         if (n.starts_with("walls=")) { c.walls = std::stof(n.substr(6)); continue; }
         if (n.starts_with("shadow-rest=")) { c.shadow_rest = std::clamp(std::stoi(n.substr(12)), 1, 8); continue; }
+        if (n.starts_with("sky-rest=")) { c.sky_rest = std::clamp(std::stoi(n.substr(9)), 1, 64); continue; }
         if (n.starts_with("puffs=")) { c.puffs = n != "puffs=0"; continue; }
         if (n.starts_with("glow=")) { c.glow = n != "glow=0"; continue; }
         if (n.starts_with("meadow=")) { c.meadow = n != "meadow=0"; continue; }

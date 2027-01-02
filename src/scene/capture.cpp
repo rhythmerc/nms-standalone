@@ -71,7 +71,7 @@ Capture::Capture(const char* file) {
     }
 }
 
-bool Capture::read(Address at, void* to, std::size_t size) const {
+bool Capture::fetch(Address at, void* to, std::size_t size) const {
     auto i = memory_.upper_bound(at);
     for (int back = 0; back < 64 && i != memory_.begin(); back++) { // (pieces overlap)
         --i;

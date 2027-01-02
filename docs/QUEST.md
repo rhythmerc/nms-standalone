@@ -313,7 +313,14 @@ Android allows an app 6.58 GB, processor and graphics together. On the planet it
     of small lights; on average under 0.2.
   - **0.2 to 0.35 ms: shadows**: simpler shapes in the two larger squares (`shadow-detail=4`, `shadow-small=6`), and the largest, from 80 m on, in every eighth frame (`shadow-rest=4`). The middle one stays at every second: it begins at 22 m, and a walking animal's shadow would be seen to go in steps.
     The nearest, and the only one there is in space, keep what they had: with `shadow-detail=4` a belt's buckle in the cockpit stood in the shade. Squares that are not drawn anew now follow when the game moves the world's origin.
-  - The final build, a third run: 25.62 to 23.67 ms. **A whole frame takes 33 ms there all the same** (34 to 36 before), and as long at size 0.4 with the card at 21.7: the processor is what it waits for at this spot now. Our part of it is 8 ms reading lists and 13 drawing, one after the other.
+  - The final build, a third run: 25.62 to 23.67 ms. **A whole frame takes 33 ms there all the same** (34 to 36 before), and as long at size 0.4 with the card at 21.7: the processor is what it waits for at this spot now. Our part of it is 8 ms reading lists, on the game's own main thread, and 13 drawing, on ours beside it.
+- **The processor at the wreck** (2027-01-02; the same spot, 599 MHz; the version before measured again the same night, so that both are of one session):
+  - Whole frames: at 0.5 of the size 31.5 to 30.6 ms, at 0.4 30.0 to 27.9, which is the cap of 36 a second (27.8). The game's main thread 24.9 to 22.2 ms of work a frame, lists read in 5.5 ms instead of 7.5, ours drawn in about 11.5 instead of 12.5.
+  - The app has three cores. Its threads use 2.3 of them and wait for one almost as long again: work saved on any thread counts. At 0.5 the card is busy 87% of the time, so at most 4 ms a frame are left for the processor to give there.
+  - What was done: a material is read once a frame, not once for each list it is in; the game's memory is read in place; the sky's picture is made again only when what it comes from has changed, or after 16 frames (`sky-rest=`; 2 ms of our
+    thread each time); a jump into the game's functions looks in one place, not three; passes that nobody sees, about 75 of 130 a frame, are not begun unless something in them counts pixels (`NMS_EMPTY_PASSES=1`: as before; `NMS_TIMES=1` says how many).
+  - Alone, neither the passes nor the sky change a whole frame by what can be measured. Asking for the lists' memory ahead of time did nothing and is not in.
+  - Code that a profile shows without a name (`unknown`) is the game's: pages of it that `unaligned.h` has replaced by copies.
   - The profiler counts what the headset's own compositor does in the middle of a pass ("Preempt"): 0.6 ms of a pass that took 0.5.
   - To measure: `without=smoke`, `specks` (the other particles), `shadow-0` to `shadow-2`, `shadow-plants`, `shadow-ground`, `shadow-skinned`.
 - **Profiling**: `adb shell setprop security.perf_harden 0`, `simpleperf record --app org.nmsstandalone.app -e cpu-cycles:u ...`, then back to 1.

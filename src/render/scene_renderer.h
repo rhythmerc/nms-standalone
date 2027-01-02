@@ -42,6 +42,7 @@ struct Cuts {
     bool shadow_plants = false; // plants cast shadows only on the nearest square
     bool shadow_turns = false;  // the two larger squares are drawn in turns, one a frame
     int shadow_rest = 1;        // and with that, the largest only in one of so many of its turns (it begins 80 m off; what moves nearer by would be seen to go in steps)
+    int sky_rest = 1;           // the sky's picture and the light from it are made again only when what they come from has changed, or after so many frames
     int shadow_size = 2048;     // a square's side
     bool shadow_seen = false;   // nothing casts in a square whose shadow is wholly in the next smaller one, or where the eyes do not look nor soon may
     float shadow_detail = 0;    // as `detail`, in a square's texels
@@ -83,7 +84,7 @@ public:
 
     // Whether one can go over to other cuts as it is, and that.
     static bool alike(Cuts a, const Cuts& b) {
-        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.grass = b.grass, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
+        a.walls = b.walls, a.smoke = b.smoke, a.lists = b.lists, a.empty = b.empty, a.empty_over = b.empty_over, a.coarse = b.coarse, a.grass = b.grass, a.meadow = b.meadow, a.shadow_rest = b.shadow_rest, a.sky_rest = b.sky_rest, a.shadow_detail = b.shadow_detail, a.shadow_small = b.shadow_small, a.glow = b.glow, a.puffs = b.puffs, a.detail = b.detail, a.small = b.small, a.lamp_small = b.lamp_small, a.sway = b.sway, a.nearest_first = b.nearest_first;
         return a == b;
     }
     void use(const Cuts& cuts) { cuts_ = cuts; }
@@ -237,6 +238,8 @@ private:
     Sunlight sun_is_;
     SkyPicture picture_;
     bool sky_new_ = false, starry_ = true;
+    std::vector<float> sky_from_; // what the picture was made from, and how many frames ago
+    int sky_age_ = 0;
     SDL_GPUTexture *sky_map_ = nullptr, *mirrored_ = nullptr, *no_table_ = nullptr, *film_ = nullptr, *even_noise_ = nullptr;
     bool filmed_ = false; // film_ is made
     SDL_GPUTransferBuffer* sky_up_ = nullptr;

@@ -1252,7 +1252,17 @@ void SceneRenderer::light(const Sky& sky, const Sunlight& sun, const Scene& scen
         sky_is_.fog[1] *= 1 - out, sky_is_.low_fog[3] *= 1 - out;
         if (out >= 1) sky_is_.clouds.known = false;
     }
-    fetch_around();
+    const bool around = fetch_around();
+    // (All but the places are colors, strengths and directions: a 250th of one cannot be seen. The eye's place counts from the planet's middle, in its radii.)
+    std::vector<float> from;
+    const auto add = [&](const auto& v) { from.insert(from.end(), v.begin(), v.end()); };
+    const Sky& s = sky_is_;
+    for (const auto* v : {&s.scattering, &s.horizon, &s.color, &s.upper, &s.upper_how, &s.solar, &s.sunlight, &s.gradient, &s.space[0], &s.space[1]}) add(*v);
+    add(indoors_), add(s.sun), add(sun.towards), add(sun.color), add(ground_is_), from.push_back(sun.strength), from.push_back(s.strength);
+    for (std::size_t k = 0; k < 3; k++) from.push_back((eye_[k] - s.planet[k]) / s.radius);
+    const bool same = from.size() == sky_from_.size() && std::ranges::equal(from, sky_from_, [](float a, float b) { return std::abs(a - b) <= 0.004f * std::max(std::abs(a), std::abs(b)) + 1e-4f; });
+    if (same && !around && ++sky_age_ < cuts_.sky_rest) return;
+    sky_from_ = std::move(from), sky_age_ = 0;
     picture();
 }
 void SceneRenderer::picture() { picture_ = sky_picture(sky_is_, sun_is_, eye_, ground_is_, around_is_, indoors_), sky_new_ = true;

@@ -16,7 +16,7 @@ struct Picture { std::uint32_t format = 0, width = 0, height = 0, levels = 0, la
 class Capture : public Memory {
 public:
     explicit Capture(const char* file); // throws std::runtime_error
-    bool read(Address at, void* to, std::size_t size) const override;
+    bool fetch(Address at, void* to, std::size_t size) const override;
     std::span<const std::byte> buffer(std::uint64_t which) const;
     Picture picture(std::uint64_t which) const;
     Shape shape(const Item& i) const;

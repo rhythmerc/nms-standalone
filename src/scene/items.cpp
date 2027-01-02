@@ -151,6 +151,12 @@ bool mesh_layout(const Memory& memory, Address entry, Mesh& mesh) {
     return found;
 }
 
+static const Material& known_material(const Memory& memory, Address at, Scene& s) { // read once
+    const auto [m, fresh] = s.materials.try_emplace(at);
+    if (fresh) m->second = material_of(memory, at);
+    return m->second;
+}
+
 // The engine's record of an emitter of a planet's weather, for drawing: how many at +0x50; at +0x60, +0x70 and +0x80 their places, sizes and colors, two of each, and at +0x94 which.
 static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
     Emitter e;
@@ -163,8 +169,7 @@ static Emitter emitter_of(const Memory& memory, Address at, Scene& s) {
         if (!from || !memory.read(from, all[k].data(), count * sizeof all[k][0])) return e;
     }
     e.material = memory.get<Address>(at + 0xe0), e.air = true;
-    if (!s.materials.contains(e.material)) s.materials[e.material] = material_of(memory, e.material);
-    const Material& m = s.materials.at(e.material);
+    const Material& m = known_material(memory, e.material, s);
     if (const auto more = memory.get<Address>(at + 0xd0)) e.soft = memory.get<float>(more + 0xd4);
     for (std::size_t i = 0; i < count; i++) {
         const auto &p = all[0][i], &size = all[1][i], &c = all[2][i]; // (size: half a side, degrees, seconds)
@@ -189,8 +194,7 @@ static Emitter emitter_node(const Memory& memory, Address entry, Address at, con
         if (!from || !memory.read(from, all[k].data(), count * sizeof all[k][0])) return e;
     }
     e.material = memory.get<Address>(at + 0x190);
-    if (!s.materials.contains(e.material)) s.materials[e.material] = material_of(memory, e.material);
-    const Material& m = s.materials.at(e.material);
+    const Material& m = known_material(memory, e.material, s);
     const auto made = memory.get<Address>(at + 0x178);
     const auto number = [&](Address o) { return memory.get<std::uint32_t>(made + o); };
     e.soft = memory.get<float>(made + 0x5b8);
@@ -399,32 +403,31 @@ void add_entry(const Memory& memory, List::Kind kind, Address entry, Address gro
         if (kind == List::ManyOfOne && b.many.size() >= 48 && std::to_integer<unsigned>(b.many[44]) & 1) { // (its flat pictures: no mesh)
             const Many card = many_item(memory, entry, {}, b.many);
             if (!card.item.count || std::any_of(s.cards.begin(), s.cards.end(), [&](const Many& o) { return same_draw(o, card); })) return;
-            if (!s.materials.contains(card.item.material)) s.materials[card.item.material] = material_of(memory, card.item.material);
-            if (s.materials.at(card.item.material).card[0] > 0) s.cards.push_back(card);
+            if (known_material(memory, card.item.material, s).card[0] > 0) s.cards.push_back(card);
             return;
         }
         if (!b.vertices || !b.places || !b.indices || !mesh_layout(memory, entry, m)) return;
         if (kind == List::ManyOfOne) {
             if (b.many.empty()) return;
-            const Many m2 = many_item(memory, entry, m, b.many);
+            Many m2 = many_item(memory, entry, m, b.many);
             if (!m2.item.count) return;
             // The engine's list has an entry for each patch of ground they stand on, all with the same draw; it is made once.
             if (std::any_of(s.many.begin(), s.many.end(), [&](const Many& o) { return same_draw(o, m2); })) return;
-            if (!s.materials.contains(m2.item.material)) s.materials[m2.item.material] = material_of(memory, m2.item.material);
+            m2.item.decal = known_material(memory, m2.item.material, s).decal;
             s.many.push_back(m2);
             return;
         }
         i = mesh_item(memory, entry, m);
     }
-    if (!s.materials.contains(i.material)) s.materials[i.material] = material_of(memory, i.material);
-    if (kind == List::Meshes) i.times = times_of(memory, entry, s.materials.at(i.material));
+    const Material& its = known_material(memory, i.material, s);
+    i.decal = its.decal;
     if (kind == List::Meshes) {
-        const Material& its = s.materials.at(i.material);
+        i.times = times_of(memory, entry, its);
         if (its.painted()) memory.read(entry + 0xb0, i.paint.data(), sizeof i.paint);
         if (its.many_pictures()) i.layer = float(memory.get<std::uint8_t>(entry + 0xdf) & 0x3f);
+        i.fade = memory.get<std::uint8_t>(entry + 0xde);
+        if (its.skinned()) add_bones(memory, entry, s, i);
     }
-    if (kind == List::Meshes) i.fade = memory.get<std::uint8_t>(entry + 0xde);
-    if (kind == List::Meshes && s.materials.at(i.material).skinned()) add_bones(memory, entry, s, i);
     (kind == List::Ground ? s.grounds : s.meshes).push_back(i);
 }
 
@@ -432,7 +435,7 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
     const auto bones = std::uint32_t(f.bones.size());
     for (Item& i : part.meshes) i.bones += bones;
     f.bones.insert(f.bones.end(), part.bones.begin(), part.bones.end());
-    f.materials.merge(part.materials);
+    if (f.materials.empty()) std::swap(f.materials, part.materials); else f.materials.merge(part.materials);
     if (list.galaxy()) {
         if (list.kind == List::Stars) f.galaxy = part.galaxy;
         for (Path& p : part.paths) f.paths.push_back(std::move(p));
@@ -464,9 +467,10 @@ void join(Scene& f, Scene&& part, const List& list, const View& view) {
         }
         return;
     }
-    for (Item& i : part.meshes) if (f.materials.at(i.material).decal) { if (i.way = Item::Decal; !list.casts() && !list.around()) f.over.push_back(i); }
-    std::erase_if(part.meshes, [](const Item& i) { return i.way == Item::Decal; });
-    std::erase_if(part.many, [&](const Many& m) { return f.materials.at(m.item.material).decal; }); // (many of one decal, as in some buildings: not drawn yet)
+    bool decals = false;
+    for (Item& i : part.meshes) if (i.decal) { if (decals = true, i.way = Item::Decal; !list.casts() && !list.around()) f.over.push_back(i); }
+    if (decals) std::erase_if(part.meshes, [](const Item& i) { return i.decal; });
+    std::erase_if(part.many, [](const Many& m) { return m.item.decal; }); // (many of one decal, as in some buildings: not drawn yet)
     std::vector<Item>*meshes = &f.meshes, *grounds = &f.grounds;
     std::vector<Many>* many = &f.many;
     if (list.casts()) {

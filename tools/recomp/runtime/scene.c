@@ -191,7 +191,9 @@ static void note_texture(uint64_t texture) {
     pthread_mutex_unlock(&noted.lock);
 }
 static void note_textures(uint64_t material) {
-    if (!dropping() || !material || atomic_exchange(&noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED], material) == material) return; // (or another took its place: then it is only looked at again)
+    if (!dropping() || !material) return;
+    _Atomic uint64_t* const had = &noted.materials[(uint32_t)((material >> 4) * 2654435761u) % NOTED];
+    if (atomic_load_explicit(had, memory_order_relaxed) == material || atomic_exchange(had, material) == material) return; // (or another took its place: then it is only looked at again)
     const uint64_t from = rd64(material + 0x268), end = rd64(material + 0x270);
     if (end - from > 0x68 * 32) return;
     for (uint64_t s = from; s < end; s += 0x68) note_texture(rd64(s + 0x48));

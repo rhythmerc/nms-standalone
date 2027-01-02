@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <span>
 #include <string>
@@ -21,8 +22,18 @@ using Address = std::uint64_t;
 class Memory {
 public:
     virtual ~Memory() = default;
-    virtual bool read(Address at, void* to, std::size_t size) const = 0;
+    bool read(Address at, void* to, std::size_t size) const {
+        if (!here_) return fetch(at, to, size);
+        if (at < 0x10000 || at >> 47) return false;
+        std::memcpy(to, reinterpret_cast<const void*>(at), size);
+        return true;
+    }
     template <class T> T get(Address at) const { T v{}; read(at, &v, sizeof v); return v; }
+protected:
+    explicit Memory(bool here = false) : here_(here) {}
+private:
+    virtual bool fetch(Address at, void* to, std::size_t size) const = 0;
+    const bool here_; // the addresses are this process's: read in place, without a call (there are tens of thousands a frame)
 };
 
 // A light of their own inside caves: its color and strength; where it shines, and how much of it there is instead of the sun. The engine sets it in the one shader
@@ -87,6 +98,7 @@ struct Item {
     std::array<std::uint32_t, 4> paint{};   // Material::painted(): red in the highest byte, then green, blue
     float layer = 0;                        // Material::many_pictures()
     bool gas = false;             // of Scene::globes: it has no ground
+    bool decal = false;           // its material's
     float radius = 0;             // of a ball round its place that holds it, meters; 0: not known
     std::uint8_t fade = 255;      // how much of it is there while it comes or goes, or changes for a finer one: 170 none, 255 all; from 0 on the other's share, all at 85
     std::uint32_t bones = 0, bone_rows = 0; // where in Scene::bones; 0 rows: not moved by any

@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -195,6 +196,7 @@ private:
     SDL_GPUTextureFormat format_ = SDL_GPU_TEXTUREFORMAT_INVALID;
     std::uint32_t frame_ = 0, last_ = 0;
     bool failed_ = false;
+    std::atomic<std::thread::id> taker_; // who calls take()
     std::atomic<std::uint64_t> reading_{0}, waited_{0}, drawing_time_{0};
     std::uint64_t card_ = 0; // with NMS_TIMES: what ours took on the card, ns, and for how many frames
     unsigned card_count_ = 0;

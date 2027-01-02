@@ -496,6 +496,7 @@ static void t_unmap(CPU* c) {
     if (on) { pthread_mutex_lock(&lock); Mapped* m = find(&memories, A(1)); put(&memories, A(1), NULL), free(m); pthread_mutex_unlock(&lock); }
     HOST(vkUnmapMemory)(P(void, 0), P(void, 1));
 }
+void note_counts(uint64_t commands); // vulkan.c
 static void t_barrier(CPU* c) { // (commands, from, to, flags, n, memory, n, buffers, n, images)
     const uint32_t n = U(8);
     const VkImageMemoryBarrier* all = P(VkImageMemoryBarrier, 9);
@@ -513,6 +514,7 @@ static void t_barrier(CPU* c) { // (commands, from, to, flags, n, memory, n, buf
         kept[k++] = all[i];
     }
     if (n && !k && !U(4) && !U(6)) return;
+    note_counts(A(0));
     HOST(vkCmdPipelineBarrier)(P(void, 0), U(1), U(2), U(3), U(4), P(void, 5), U(6), P(void, 7), k, kept);
 }
 static void t_descriptors(CPU* c) { // (device, n, writes, n, copies)

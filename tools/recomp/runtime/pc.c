@@ -111,16 +111,16 @@ static int first_from(int i, uint64_t from) { // NMS_TRACE=<library>: its functi
 void dispatch(CPU* c, uint64_t to) {
     if (to - BASE < SIZE) {
         const uint32_t at = (uint32_t)(to - BASE);
-        static _Atomic uint32_t known[1 << 16]; // (where the search ended the last time for one like it: whatever another thread writes, it is checked)
-        _Atomic uint32_t* const guess = &known[at * 2654435761u >> 16];
-        uint32_t lo = atomic_load_explicit(guess, memory_order_relaxed);
-        if (guest_at[lo] != at) {
-            uint32_t hi = guest_count;
-            lo = 0;
-            while (hi - lo > 1) { const uint32_t mid = (lo + hi) / 2; if (guest_at[mid] <= at) lo = mid; else hi = mid; }
-            if (guest_at[lo] != at) stop(c, "no function starts", to);
-            atomic_store_explicit(guess, lo, memory_order_relaxed);
-        }
+        // Where the search ended the last time for one like it: the function's place in the game, and ours from this one's. Both in one word, so that what another thread writes is whole or not there.
+        static _Atomic uint64_t known[1 << 16];
+        _Atomic uint64_t* const guess = &known[at * 2654435761u >> 16];
+        const uint64_t was = atomic_load_explicit(guess, memory_order_relaxed);
+        if ((uint32_t)was == at && was >> 32) { ((void (*)(CPU*))((uintptr_t)dispatch + (uintptr_t)((int64_t)was >> 32)))(c); return; }
+        uint32_t lo = 0, hi = guest_count;
+        while (hi - lo > 1) { const uint32_t mid = (lo + hi) / 2; if (guest_at[mid] <= at) lo = mid; else hi = mid; }
+        if (guest_at[lo] != at) stop(c, "no function starts", to);
+        const int64_t by = (int64_t)((uintptr_t)guest_lifted[lo] - (uintptr_t)dispatch);
+        if (by == (int32_t)by) atomic_store_explicit(guess, (uint64_t)by << 32 | at, memory_order_relaxed);
         guest_lifted[lo](c);
         return;
     }

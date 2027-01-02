@@ -33,11 +33,9 @@ namespace {
 using namespace gt3r::render;
 
 struct Own : Memory { // the lifted game's addresses are our process's
-    bool read(Address at, void* to, std::size_t size) const override {
-        if (at < 0x10000 || at >> 47) return false;
-        std::memcpy(to, reinterpret_cast<const void*>(at), size);
-        return true;
-    }
+    Own() : Memory(true) {}
+private:
+    bool fetch(Address, void*, std::size_t) const override { return false; }
 } const own;
 bool careful(Address at, void* to, std::size_t size) { // (says no where a plain read would fault)
     const iovec t{to, size}, from{reinterpret_cast<void*>(at), size};
@@ -168,12 +166,13 @@ void Live::learn(Scene& scene) {
     }
 }
 
+static const char* views_at() { static const char* const at = std::getenv("NMS_VIEWS"); return at; } // (not as the library loads: on the headset args.txt is read after that)
 bool vr() { static const bool on = std::getenv("NMS_VR") != nullptr; return on; }
 
 bool Live::wants(int kind, const char* context, Address call) const {
     const List l{context, List::Kind(kind), {}, of_pass(own, call)};
     const bool w = !failed_ && wanted(l);
-    if (const char* const at = std::getenv("NMS_VIEWS"); at && !w && !failed_ && frame_ == std::uint32_t(std::atoi(at))) return true; // (list() says what is in it)
+    if (const char* const at = views_at(); at && !w && !failed_ && frame_ == std::uint32_t(std::atoi(at))) return true; // (list() says what is in it)
     return w;
 }
 
@@ -181,6 +180,24 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
     if (const Address m = forced ? forced_at.load() : 0) put_effects(m); // (after it set them, before it draws with them)
     const Timed timed{reading_};
     Scene part;
+    // The lists of a frame have most of their materials in common (each thing is in up to five). They are read on the thread that takes the frame, too: to it those it has read so far are lent.
+    struct Lent {
+        Live& of;
+        Scene& to;
+        const bool is = of.taker_ == std::this_thread::get_id();
+        Lent(Live& l, Scene& s) : of(l), to(s) {
+            if (!is) return;
+            const std::lock_guard hold(of.next_lock_);
+            std::swap(of.next_.materials, to.materials);
+        }
+        ~Lent() {
+            if (!is || to.materials.empty()) return;
+            const std::lock_guard hold(of.next_lock_);
+            if (of.next_.materials.empty()) std::swap(of.next_.materials, to.materials); else of.next_.materials.merge(to.materials);
+        }
+    };
+    const Lent lent(*this, part);
+    (kind == NMS_GROUND ? part.grounds : part.meshes).reserve(entries.size());
     for (const NmsEntry& e : entries) {
         std::uint32_t there = 0;
         if (kind == NMS_GROUND) {
@@ -190,15 +207,15 @@ void Live::list(int kind, const char* context, Address call, std::span<const Nms
         add_entry(own, List::Kind(kind), e.entry, e.group, {e.vertices, e.places, e.indices, e.many.which ? std::as_bytes(std::span(&e.many, 1)) : std::span<const std::byte>{}}, there, part);
     }
     const View view = view_of(own, call);
-    if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at))) {
+    if (const char* const at = views_at(); at && frame_ == std::uint32_t(std::atoi(at))) {
         const auto &p = view.projection, &w = view.view;
         std::fprintf(stderr, "render: list %d %s, %zu entries, call %#lx: projection %.4f %.4f, %.4f %.4f, %.4f %.4f; view %.3f %.3f %.3f | %.3f %.3f %.3f\n", kind, context, entries.size(), call, double(p[0]), double(p[5]), double(p[8]), double(p[9]), double(p[10]), double(p[14]), double(w[0]), double(w[4]), double(w[8]), double(w[12]), double(w[13]), double(w[14]));
     }
     if (const auto& p = view.projection; vr() && p[11] == -1 && p[8] == 0 && p[0] > 0 && p[0] != p[5]) return; // (a thing alone, for the display: the game draws it, preview() in tools/recomp/runtime/scene.c)
     const List about{context, List::Kind(kind), {}, of_pass(own, call)};
-    if (const char* const at = std::getenv("NMS_VIEWS"); at && about.rocks() && frame_ == std::uint32_t(std::atoi(at))) for (const Item& i : part.grounds)
+    if (const char* const at = views_at(); at && about.rocks() && frame_ == std::uint32_t(std::atoi(at))) for (const Item& i : part.grounds)
         std::fprintf(stderr, "render:   asteroid: %u corners at %.0f %.0f %.0f, axis %.3f %.3f %.3f\n", i.count, double(i.world[12]), double(i.world[13]), double(i.world[14]), double(i.world[0]), double(i.world[1]), double(i.world[2]));
-    if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at)) && kind == NMS_MESHES && !about.casts()) for (const NmsEntry& e : entries) { // (what each is, and its pictures)
+    if (const char* const at = views_at(); at && frame_ == std::uint32_t(std::atoi(at)) && kind == NMS_MESHES && !about.casts()) for (const NmsEntry& e : entries) { // (what each is, and its pictures)
         const Address m = own.get<Address>(e.entry + 0x60);
         const auto known = part.materials.find(m);
         const auto size = [&](std::uint64_t which) { const std::lock_guard hold(things_lock_); const auto t = things_.find(which); return t == things_.end() ? std::string("none") : std::to_string(t->second.image.extent.width) + "x" + std::to_string(t->second.image.extent.height) + (which ? " (format " + std::to_string(int(t->second.image.format)) + ", levels " + std::to_string(t->second.image.mipLevels) + ", from " + std::to_string(int(t->second.least)) + ")" : ""); };
@@ -547,6 +564,7 @@ void Live::steady(Scene& scene) {
 }
 
 Live::Frame Live::take() {
+    taker_ = std::this_thread::get_id();
     Frame f;
     Scene& scene = f.scene;
     Space space;
@@ -768,7 +786,7 @@ bool Live::draw(SDL_GPUCommandBuffer*& cmd, const Goal& goal, Frame&& frame) {
         temporal_->resolve(cmd, views, both_ ? both_ : reads ? before_ : target, how, {}, other);
         if (in_parts) renderer_->part_done(cmd, "the upscaler");
         if (frame_ % 100 == 0) std::fprintf(stderr, "render: frame %u: %zu pieces of the display, %zu of the body before it%s%s\n", frame_, scene.panels.size(), scene.body.size(), laid.any() ? ", effects" : "", reads ? " that read the picture" : "");
-        if (const char* const at = std::getenv("NMS_VIEWS"); at && frame_ == std::uint32_t(std::atoi(at))) for (const auto* all : {&scene.body, &scene.panels}) for (const Item& i : *all) {
+        if (const char* const at = views_at(); at && frame_ == std::uint32_t(std::atoi(at))) for (const auto* all : {&scene.body, &scene.panels}) for (const Item& i : *all) {
             const std::uint64_t picture = scene.materials.at(i.material).color;
             const std::lock_guard hold(things_lock_);
             const auto t = things_.find(picture);
